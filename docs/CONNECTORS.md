@@ -33,3 +33,9 @@ Provider writes are disabled unless the operator explicitly enables the separate
 The dev8 package retains the original formats and adds bounded current public layouts/search forms, with 28 additive parser hooks. These apply to evidenced source routes and preserve partial coverage, unknown fields and mixed record kinds; they do not establish complete upstream catalogs or live vendor write acceptance. The unchanged application review, durable record, restart and export workflows retain their earlier acceptance evidence; the exact dev8 installed checks are recorded separately.
 
 Dev8 corrects stale implementation labels for already-implemented routes. Executable SDK modules equal dev7 except the version label and capability data; existing dev7 application-workflow evidence is reused with targeted installed version/capability checks. This metadata correction does not promote complete catalog or live write acceptance.
+
+## Current application source: supplied text without files
+
+The review stage uses supplied SDK text segments when no downloaded document has readable paragraphs. Each excerpt keeps its supplied citation, or the record's citations when the segment has none; native prose does not receive an invented PDF page number. The full segment provenance remains in connector evidence. Only records with neither readable document paragraphs nor supplied text receive the metadata-only message. These excerpts remain unapproved review evidence with checks incomplete, and producer edits remain protected.
+
+This application-source correction does not change the pinned dev8 wheel. Source-only verification used a saved Novus MeetingView capture with native text and no document files: the existing review item was updated, reopened and retried without duplication or publication. It is separate from installed-candidate acceptance and from transcription or generated reporting.

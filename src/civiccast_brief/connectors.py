@@ -368,6 +368,19 @@ class CivicSources:
         if not paragraphs:
             paragraphs = [
                 {
+                    "text": segment["text"],
+                    "cites": [segment["citation_url"]]
+                    if segment.get("citation_url")
+                    else record["citation_urls"] or [record["source_url"]],
+                }
+                for segment in record.get("text", [])
+                if isinstance(segment, dict)
+                and isinstance(segment.get("text"), str)
+                and segment["text"].strip()
+            ]
+        if not paragraphs:
+            paragraphs = [
+                {
                     "text": "Source metadata only: " + record["normalized"]["title"],
                     "cites": record["citation_urls"] or [record["source_url"]],
                 }

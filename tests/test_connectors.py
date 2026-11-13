@@ -316,6 +316,58 @@ def test_saved_capture_escape_and_unconfigured_write_rejected(tmp_path):
         client.commit("unknown", "0" * 64, approved=False)
 
 
+@pytest.mark.parametrize("citation", [BASE + "/Meeting.aspx?Id=meeting-42", None])
+def test_supplied_text_without_files_enters_review_with_source_citation(tmp_path, citation):
+    client, config, _ = setup(tmp_path)
+    result = client.discover(config, FIRST, LAST)
+    record = result.data["records"][0]
+    record["normalized"]["documents"] = []
+    record["normalized"]["recordings"] = []
+    segment = {
+        "text": "Native agenda: Harbor sidewalk allocation.",
+        "provenance": {
+            "method": "provider_supplied",
+            "capture_sha256": record["capture_sha256"],
+        },
+    }
+    if citation:
+        segment["citation_url"] = citation
+    record["text"] = [segment, {"text": "  "}]
+    evidence = client.prepare(config, record, tmp_path / "work")
+    assert evidence["documents"] == []
+    assert evidence["record"]["text"] == record["text"]
+    db = tmp_path / "review.db"
+    item_id = client.stage_evidence(db, evidence, "City Council")
+    assert client.stage_evidence(db, evidence, "City Council") == item_id
+    with ReviewStore(db) as store:
+        item = store.get_item(item_id)
+        assert item.status == "review" and not item.checks_passed
+        paragraphs = item.article["sections"][0]["paragraphs"]
+        assert paragraphs == [
+            {
+                "text": segment["text"],
+                "cites": [citation]
+                if citation
+                else record["citation_urls"] or [record["source_url"]],
+            }
+        ]
+        assert len(store.list_items()) == 1
+    assert not export_published(db, tmp_path / "published").exported
+
+
+def test_metadata_only_review_requires_no_file_or_supplied_text(tmp_path):
+    client, config, _ = setup(tmp_path)
+    record = client.discover(config, FIRST, LAST).data["records"][0]
+    record["normalized"].update(documents=[], recordings=[])
+    record["text"] = []
+    evidence = client.prepare(config, record, tmp_path / "work")
+    db = tmp_path / "review.db"
+    item_id = client.stage_evidence(db, evidence, "City Council")
+    with ReviewStore(db) as store:
+        paragraphs = store.get_item(item_id).article["sections"][0]["paragraphs"]
+        assert paragraphs[0]["text"] == "Source metadata only: " + record["normalized"]["title"]
+
+
 def test_same_external_id_isolated_by_city_and_producer_edits_preserved(tmp_path):
     a, config, _ = setup(tmp_path / "a")
     b, _, _ = setup(tmp_path / "b")
