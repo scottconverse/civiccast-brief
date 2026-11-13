@@ -509,7 +509,7 @@ requires-dist = [
     { name = "pyannote-audio", marker = "extra == 'diarize'", specifier = ">=4.0" },
     { name = "pypdf", specifier = ">=6.19.0" },
     { name = "python-multipart", specifier = ">=0.0.9" },
-    { name = "quorumrelay", path = "vendor/quorumrelay-0.1.0.dev9-py3-none-any.whl" },
+    { name = "quorumrelay", path = "vendor/quorumrelay-0.1.0.dev11-py3-none-any.whl" },
     { name = "soundfile", marker = "extra == 'diarize'", specifier = ">=0.13" },
     { name = "tzdata", specifier = ">=2025.1" },
     { name = "uvicorn", specifier = ">=0.30" },
@@ -2951,13 +2951,13 @@ wheels = [
 
 [[package]]
 name = "quorumrelay"
-version = "0.1.0.dev9"
-source = { path = "vendor/quorumrelay-0.1.0.dev9-py3-none-any.whl" }
+version = "0.1.0.dev11"
+source = { path = "vendor/quorumrelay-0.1.0.dev11-py3-none-any.whl" }
 dependencies = [
     { name = "pdfplumber" },
 ]
 wheels = [
-    { filename = "quorumrelay-0.1.0.dev9-py3-none-any.whl", hash = "sha256:0bdd7b8b0a72a09d81e87154317083b31cf58b73a520d44610294adba969f4da" },
+    { filename = "quorumrelay-0.1.0.dev11-py3-none-any.whl", hash = "sha256:93c1736ab71bc1310c371d44a2a01d56425621625f012c8e4bc0ef4eddc25551" },
 ]
 
 [package.metadata]

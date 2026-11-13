@@ -1,6 +1,6 @@
 # QuorumRelay in CivicCast Brief
 
-The candidate pins `quorumrelay==0.1.0.dev9` to the included wheel, SHA-256 `0bdd7b8b0a72a09d81e87154317083b31cf58b73a520d44610294adba969f4da`, built from core commit `0ebc8806c28c65a90e40851b6b1bf8706a2342f3`. The lockfile records that exact hash. The package retains 31 provider families and 34 baseline source/input pairs; those counts are parsing coverage, not a claim that every provider has complete live discovery, native search, export or writes.
+The candidate pins `quorumrelay==0.1.0.dev11` to the included wheel, SHA-256 `93c1736ab71bc1310c371d44a2a01d56425621625f012c8e4bc0ef4eddc25551`, built from core commit `b71e9450b1742c1f87d5c7cdcb5cf212381cebed`. The lockfile records that exact hash. The package retains 31 provider families and 34 baseline source/input pairs; those counts are parsing coverage, not a claim that every provider has complete live discovery, native search, export or writes.
 
 ## Account read fields and limits
 
@@ -30,7 +30,7 @@ The connector CLI supports discover/search/export/plan/commit/receipt; account f
 
 Provider writes are disabled unless the operator explicitly enables the separate controls (`--connector-writes` on the desk or `--enable-writes` on the connector CLI) with suitable private server policy. Planning does not mutate; commit requires the exact reviewed plan hash, and ingestion does not call commit. Receipt retrieval uses the same explicitly enabled write controls and current provider credential authorization. A configured synthetic native-adapter check covers plan, producer/hash guards, commit/readback, duplicate suppression and receipt retrieval; live test-tenant acceptance remains not run. Source evidence enters review with checks incomplete; approval and existing publication flows are unchanged.
 
-The local dev9 test package retains the original formats and adds bounded current public layouts/search forms, with 42 additive parser hooks and 15 native-search handlers. These apply to evidenced source routes and preserve partial coverage, unknown fields and mixed record kinds; they do not establish complete upstream catalogs or live vendor write acceptance. The unchanged application review, durable record, restart and export workflows retain their earlier acceptance evidence; the exact dev9 installed checks are recorded separately.
+The local dev11 test package retains the original formats and adds bounded current public layouts/search forms, with 42 additive parser hooks and 15 native-search handlers. These apply to evidenced source routes and preserve partial coverage, unknown fields and mixed record kinds; they do not establish complete upstream catalogs or live vendor write acceptance. The unchanged application review, durable record, restart and export workflows retain their earlier acceptance evidence; the exact dev11 installed checks are recorded separately.
 
 Dev8 corrects stale implementation labels for already-implemented routes. Executable SDK modules equal dev7 except the version label and capability data; existing dev7 application-workflow evidence is reused with targeted installed version/capability checks. This metadata correction does not promote complete catalog or live write acceptance.
 
@@ -40,4 +40,4 @@ The review stage uses supplied SDK text segments when no downloaded document has
 
 This application-source correction does not change the historical pinned dev8 wheel. Source-only verification used a saved Novus MeetingView capture with native text and no document files: the existing review item was updated, reopened and retried without duplication or publication. It is separate from installed-candidate acceptance and from transcription or generated reporting.
 
-The dev9 pin is a local test candidate, not a published release or full-provider completion claim. Its installed-pin connector/review evidence is recorded separately from the historical dev8 and source-only observations. Vendor-documented synthetic execution satisfies the covered provider outcomes; it does not claim live transactions.
+The dev11 pin is a local test candidate, not a published release or full-provider completion claim. Its installed-pin connector/review evidence is recorded separately from the historical dev8 and source-only observations. Vendor-documented synthetic execution satisfies the covered provider outcomes; it does not claim live transactions.
