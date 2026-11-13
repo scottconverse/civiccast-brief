@@ -144,8 +144,15 @@ def test_namespace_options_roundtrip_and_account_fields(tmp_path, monkeypatch):
 
 def test_all_31_source_choices_and_all_34_format_options(tmp_path):
     providers = catalog()
-    assert len(providers) == 31
-    assert sum(len(p["formats"]) for p in providers) == 34
+    baseline = {(case["connector"], case["input_format"]) for case in CASES}
+    baseline_ids = {provider for provider, _ in baseline}
+    actual_ids = {provider["provider"] for provider in providers}
+    actual_formats = {(provider["provider"], fmt["input_format"])
+                      for provider in providers for fmt in provider["formats"]}
+    assert len(baseline_ids) == 31 and len(baseline) == 34
+    assert len(actual_ids) == len(providers)
+    assert baseline_ids <= actual_ids and actual_ids - baseline_ids <= {"cablecast"}
+    assert actual_formats == baseline
     with ReviewStore(tmp_path / "review.db") as store:
         app = make_desk_app(store, city_dir=tmp_path)
         client = TestClient(app, base_url="http://127.0.0.1")
@@ -153,9 +160,36 @@ def test_all_31_source_choices_and_all_34_format_options(tmp_path):
         assert page.status_code == 200
         for provider in providers:
             assert f'value="{provider["provider"]}"' in page.text
+            for fmt in provider["formats"]:
+                assert f'value="{fmt["input_format"]}"' in page.text
             for input_format in provider["additional_formats"]:
                 assert f'value="{input_format}"' in page.text
         assert 'name="capture"' in page.text
+        if "cablecast" in actual_ids:
+            assert 'value="cablecast-show-json"' in page.text
+            saved = client.post("/sources/add", data={"token": app.state.desk.token, "kind": "connector",
+                "provider": "cablecast", "connector_url": "https://reflect-cityofloveland-co.cablecast.tv/",
+                "bodies": "City Council", "input_format": "cablecast-show-json"}, follow_redirects=False)
+            assert saved.status_code == 303
+            reopened = load_sources(tmp_path)[0]
+            assert reopened.provider == "cablecast" and reopened.input_format == "cablecast-show-json"
+    configured = make_source("connector", {"provider": "legistar", "url": "https://example.gov/legistar",
+                                            "input_format": "meeting-export", "bodies": "City Council"})
+    assert configured.provider == "legistar" and configured.input_format == "meeting-export"
+    legacy_format = make_source("connector", {"provider": "laserfiche-weblink",
+        "url": "https://example.gov/records", "input_format": "laserfiche-listing-json", "bodies": "Council"})
+    assert legacy_format.input_format == "laserfiche-listing-json"
+    if "cablecast" in actual_ids:
+        cablecast = make_source("connector", {"provider": "cablecast",
+            "url": "https://reflect-cityofloveland-co.cablecast.tv/", "bodies": "City Council",
+            "input_format": "cablecast-show-json"})
+        assert load_sources(tmp_path)[0] == cablecast
+        with pytest.raises(SourceError, match="documented saved format"):
+            make_source("connector", {"provider": "cablecast", "url": cablecast.url,
+                                      "bodies": "City Council", "input_format": "unknown-format"})
+    with pytest.raises(SourceError, match="standalone capability list"):
+        make_source("connector", {"provider": "unknown-provider", "url": "https://example.gov/",
+                                  "bodies": "City Council"})
     with pytest.raises(SourceError, match="documented saved format"):
         make_source(
             "connector",

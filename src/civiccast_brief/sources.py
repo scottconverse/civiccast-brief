@@ -87,7 +87,7 @@ KIND_LABELS: Final = {
     "escribe": "eScribe meetings site",
     "civicplus": "CivicPlus Agenda Center or Archive Center",
     "laserfiche": "Laserfiche WebLink folder (read in Chrome)",
-    "connector": "Standalone civic connector (31 providers)",
+    "connector": "Standalone civic connector",
 }
 
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -396,14 +396,18 @@ def make_source(kind: str, fields: Mapping[str, Any]) -> Source:
         from civic_data_connectors.providers import FORMATS
         from civic_data_connectors.providers.identification import ADDITIONAL_FORMATS
 
+        providers = create_engine().execute("providers", {}).data["providers"]
         provider = str(fields.get("provider") or "")
-        if provider not in FORMATS:
+        selected = next((row for row in providers if row["provider"] == provider), None)
+        if selected is None:
             raise SourceError("pick a provider from the standalone capability list", "provider")
         url = str(fields.get("connector_url") or fields.get("url") or "").strip()
         input_format = str(fields.get("input_format") or "")
-        if input_format and input_format not in (
-            FORMATS[provider] + ADDITIONAL_FORMATS.get(provider, ())
-        ):
+        supported = {entry["input_format"] for entry in selected["formats"]}
+        supported.update(selected["additional_formats"])
+        supported.update(FORMATS.get(provider, ()))
+        supported.update(ADDITIONAL_FORMATS.get(provider, ()))
+        if input_format and input_format not in supported:
             raise SourceError("pick this provider's documented saved format", "input_format")
         options = fields.get("options") or {}
         if isinstance(options, str):
