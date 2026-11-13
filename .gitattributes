@@ -1,3 +1,4 @@
 # Recorded public records: kept byte for byte, never line-ending converted.
 tests/record/evidence/** -text
 tests/fixtures/connector-baseline/** -text
+tests/fixtures/cablecast/** -text

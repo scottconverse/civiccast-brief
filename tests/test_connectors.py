@@ -600,3 +600,48 @@ def test_configured_native_write_approval_readback_receipt_and_cli(tmp_path, mon
     client.writes = False
     with pytest.raises(PermissionError):
         client.receipt(approval["plan_id"])
+
+
+def test_saved_cablecast_discover_reopen_search_and_export_without_network(tmp_path, request):
+    # The preserved dev.11 package predates this retained reader; current-source evidence
+    # must execute when its runtime catalog advertises Cablecast.
+    if not any(row["provider"] == "cablecast" for row in catalog()):
+        pytest.skip("Installed runtime does not contain the retained Cablecast reader")
+
+    class NoNetwork:
+        def request(self, *args, **kwargs):
+            raise AssertionError("saved capture must not contact the provider")
+
+    raw = (Path(__file__).parent / "fixtures/cablecast/show-746.json").read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    assert digest == "ed6ffbe01b366f3eae1f38abbedcba6ad1dc08881de79e2eeef6576f1b9f520a"
+    (tmp_path / "show.json").write_bytes(raw)
+    config = make_source("connector", {"provider": "cablecast", "bodies": "City Council",
+        "url": "https://reflect-cityofloveland-co.cablecast.tv/", "capture": "show.json",
+        "input_format": "cablecast-show-json"})
+    engine = create_engine(storage=SQLiteStorage(tmp_path / ".connectors/state.db"), provider_transport=NoNetwork())
+    owner = CivicSources(tmp_path, engine=engine)
+    request.addfinalizer(owner.close)
+    result = owner.discover(config, date(2026, 11, 1), date(2026, 11, 30))
+    assert result.status == "partial", result.public_dict()
+    assert result.coverage["catalog_complete"] is False
+    record = result.data["records"][0]
+    assert record["identity"]["external_id"] == "746" and record["identity"]["record_type"] == "meeting"
+    assert record["capture_sha256"] == digest and record["original"] == json.loads(raw)["show"]
+    assert record["normalized"]["recordings"]
+    assert result.data["captures"][0]["sha256"] == digest
+    reopened = CivicSources(tmp_path)
+    request.addfinalizer(reopened.close)
+    found = reopened.search("City Council Meeting November 4, 2026")
+    assert found.status == "partial", found.public_dict()
+    hit = next(hit for hit in found.data["hits"] if hit["identity"]["external_id"] == "746")
+    assert hit["capture_sha256"] == digest and hit["citation_urls"] == record["citation_urls"]
+    exported, _, stream = reopened.export()
+    with stream:
+        bundle = read_bundle(stream.read(), format="zip")
+    assert exported.status == "partial", exported.public_dict()
+    restored = next(row for row in bundle["records"] if row["identity"]["external_id"] == "746")
+    assert restored["original"] == record["original"] and restored["capture_sha256"] == digest
+    assert bundle["extensions"]["brief_evidence"] == []
+    capture = bundle["extensions"]["discovery"][0]["result"]["data"]["captures"][0]
+    assert base64.b64decode(capture["content_base64"]) == raw
