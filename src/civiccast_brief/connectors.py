@@ -219,6 +219,7 @@ class CivicSources:
         key = source_identity_key(record["identity"])
         record = deepcopy(record)
         documents, segments, media, limitations, failures, attachment_ids = [], [], [], [], [], []
+        unsupported = []
         text_segments = []
         source = self.source(config)
         for kind in ("documents", "recordings"):
@@ -228,6 +229,20 @@ class CivicSources:
                 )
                 attachment = (result.data or {}).get("attachment")
                 if not attachment:
+                    if result.status == "unsupported":
+                        unsupported.append(
+                            {
+                                "kind": kind,
+                                "index": index,
+                                "declared": deepcopy(declared),
+                                "result": result.public_dict(),
+                            }
+                        )
+                        reason = "; ".join(error.message for error in result.errors)
+                        limitations.append(
+                            f"{kind} {index}: unsupported attachment operation; {reason}"
+                        )
+                        continue
                     failures.append({"kind": kind, "index": index, "result": result.public_dict()})
                     continue
                 raw = base64.b64decode(attachment.get("content_base64", ""), validate=True)
@@ -320,8 +335,9 @@ class CivicSources:
             "media": media,
             "limitations": limitations,
             "failures": failures,
+            "unsupported_attachments": unsupported,
             "attachment_ids": attachment_ids,
-            "status": "partial" if failures else "completed",
+            "status": "partial" if failures or unsupported else "completed",
         }
         (folder / "documents.json").write_text(
             json.dumps({"format": 1, "documents": documents}, ensure_ascii=False, indent=2),

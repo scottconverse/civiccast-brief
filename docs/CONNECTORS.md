@@ -36,6 +36,13 @@ Dev8 corrects stale implementation labels for already-implemented routes. Execut
 
 ## Current application source: supplied text without files
 
+An explicit SDK `unsupported` attachment result is retained separately from retryable
+attachment failures, with its declared link and explanation. Evidence remains partial
+and unapproved. When no usable supplied captions remain, the weekly run saves an
+evidence-only result rather than requesting retries or starting a recap from a player
+link. Usable supplied captions can continue through the existing review workflow;
+other attachment failures retain their existing retry behavior.
+
 The review stage uses supplied SDK text segments when no downloaded document has readable paragraphs. Each excerpt keeps its supplied citation, or the record's citations when the segment has none; native prose does not receive an invented PDF page number. The full segment provenance remains in connector evidence. Only records with neither readable document paragraphs nor supplied text receive the metadata-only message. These excerpts remain unapproved review evidence with checks incomplete, and producer edits remain protected.
 
 This application-source correction does not change the historical pinned dev8 wheel. Source-only verification used a saved Novus MeetingView capture with native text and no document files: the existing review item was updated, reopened and retried without duplication or publication. It is separate from installed-candidate acceptance and from transcription or generated reporting.
@@ -45,3 +52,5 @@ The dev11 pin is a local test candidate, not a published release or full-provide
 Current application source validates connector choices against the running library's provider catalog while preserving previously accepted baseline formats. With the integrated reader source, the Sources screen can select, save and reopen Cablecast sources using its advertised saved formats. The preserved dev11 wheel does not advertise Cablecast; changing this application source does not upgrade that wheel or establish a Cablecast producer-review/media workflow.
 
 Current-source verification also replays captured Cablecast show 746 through `CivicSources.discover`, application-owned SQLite persistence and reopening, cited metadata search and ZIP readback with provider network denied. The exact capture and supplied recording link survive; no recording bytes, transcript or producer-review item are created by this saved metadata check. The case explicitly skips with the older package that lacks Cablecast, and remains separate from installed-package acceptance.
+
+The [unsupported-attachment verification receipt](verification/unsupported-attachments-2026-11-14.json) records the focused reproduction, actual weekly/review workflow checks and local required Python suite. It distinguishes current-source checks from installed-package acceptance.

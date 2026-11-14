@@ -1,0 +1,81 @@
+{
+  "recorded_at": "2026-11-14T06:39:03.670912+00:00",
+  "consumer_base_commit": "56a47d32a1c6c90e5e4fb0ff2c6f298cae471419",
+  "core_source_commit": "6c4457829191b966f87e6121fe57fe31bbf859ac",
+  "scope": "Original task14: SDK unsupported attachment outcomes must remain visible partial review evidence without instructions to retry a nonimplemented operation or fall through from a player link to recap. Other failed attachments retain retries; usable supplied captions remain available.",
+  "implementation": [
+    "Persist unsupported_attachments separately with exact declaration and SDK result; retain human-readable limitation. Evidence status stays partial.",
+    "Weekly run stages unapproved source evidence first; if unsupported attachments and no supplied captions remain, finish evidence-only instead of retry failure or recap.",
+    "Existing producer-edit, approval, retry and export controls unchanged."
+  ],
+  "source_hashes_canonical_lf": {
+    "src/civiccast_brief/connectors.py": "051553b762c382fecbaf60f19a8e295c5d8b13b7b06320a94a9e187aaad59948",
+    "src/civiccast_brief/weekly/run.py": "fc88f273911f4bf202b8e9f75e67f9ffdcf37cf9c95d6c04784473cbb26e2609",
+    "tests/test_connector_unsupported.py": "d6b94f7112003eafc853439aeef7a21c2ba9dd3b0ae0e30a31c46321f14dbf9f",
+    "tests/test_connectors.py": "637376b51da81f5f3f9023efbf03e925a237aff7f372a6cf570656711a5fec52"
+  },
+  "execution": {
+    "environment_python": "3.13.5 (tags/v3.13.5:6cb20a2, Jun 11 2025, 16:15:46) [MSC v.1943 64 bit (AMD64)]",
+    "pythonpath_overrides": [
+      "C:\\Users\\scott\\Documents\\Codex\\qr9\\integrated\\src",
+      "C:\\Users\\scott\\Documents\\Codex\\qr9\\brief\\src"
+    ],
+    "baseline_reproduction": {
+      "junit": "brief-unsupported-before.xml",
+      "failed": 1,
+      "reason": "Weekly run reported source attachments unavailable; retry this run for SDK unsupported."
+    },
+    "affected": {
+      "junit": "brief-unsupported-final.xml",
+      "passed": 49,
+      "failed": 0
+    },
+    "required_python": {
+      "command": "python -X utf8 -m pytest -q",
+      "junit": "C:\\Users\\scott\\Documents\\Codex\\2026-11-12\\re\\work\\quorumrelay\\brief-unsupported-required-python.xml",
+      "junit_sha256": "6cdae141e283ee2e99c7b9fbdc95773938fc8845e836166c0360684dff1bf08f",
+      "passed": 2232,
+      "failed": 0,
+      "skipped": [
+        {
+          "node": "tests.record.capture.test_command.test_a_backslash_is_an_ordinary_character_on_posix",
+          "reason": "a backslash separates on Windows"
+        },
+        {
+          "node": "tests.record.repo.test_search_across_lines.test_the_real_september_22_transcript_answers_the_ordinance_query",
+          "reason": "jhsFsEz0P5A.en.srv3 was not found. Paths probed:\n  C:\\Users\\scott\\Documents\\Codex\\qr9\\townrecord-oversight\\evidence\\fixtures\\youtube\\captions-sep22\\jhsFsEz0P5A.en.srv3\n  C:\\Users\\scott\\Documents\\Codex\\qr9\\townrecord-oversight\\evidence\\fixtures\\youtube\\captions\\jhsFsEz0P5A.en.srv3"
+        },
+        {
+          "node": "tests.record.repo.test_search_real_fixture.test_searching_a_real_meeting_for_an_ordinance",
+          "reason": "3qfQAkAAC9U.en.srv3 was not found. Paths probed:\n  C:\\Users\\scott\\Documents\\Codex\\qr9\\townrecord-oversight\\evidence\\fixtures\\youtube\\captions\\3qfQAkAAC9U.en.srv3\n  C:\\Users\\scott\\Documents\\Codex\\qr9\\townrecord-oversight\\evidence\\fixtures\\youtube\\captions-sep22\\3qfQAkAAC9U.en.srv3"
+        },
+        {
+          "node": "tests.record.test_storage.test_a_folder_that_cannot_be_written_is_rejected",
+          "reason": "chmod does not make a folder unwritable on Windows"
+        },
+        {
+          "node": "tests.speech.test_diarize.test_waveform_loading_downmixes_to_mono",
+          "reason": "soundfile is part of the optional diarize extra"
+        },
+        {
+          "node": "tests.speech.test_diarize.test_waveform_loading_error_is_actionable",
+          "reason": "soundfile is part of the optional diarize extra"
+        }
+      ],
+      "seconds": 195.43
+    },
+    "lint": "ruff check passed",
+    "format": "ruff format --check: 384 files already formatted",
+    "notes": [
+      "Affected49 nodes are included in full2232; counts not additive.",
+      "Full suite executes Windows local current source only; no claim of remote CI, Linux, packaged or installed acceptance.",
+      "Formatting check caught existing retained-reader formatting in tests/test_connectors.py; fixed formatting only before the full required suite.",
+      "One existing Starlette/httpx deprecation warning; dependency pins unchanged."
+    ]
+  },
+  "limits": [
+    "No package/native build, signing, installation, dependency/pin/default changes, remote CI/push/publication or live vendor writes.",
+    "SDK unsupported outcome mocked in consumer regression; actual Tyler metadata and byte-operation behavior have separate core receipt.",
+    "Signup worker source and dependencies unchanged; its checks were not repeated. Full19goal remains incomplete."
+  ]
+}

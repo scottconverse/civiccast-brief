@@ -253,11 +253,15 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
             connectors.close()
         entry["limitations"] = evidence["limitations"]
         entry["attachment_failures"] = evidence["failures"]
+        entry["unsupported_attachments"] = evidence.get("unsupported_attachments", [])
         entry["connector_capture"] = meeting.connector_capture
         entry["connector_revision"] = meeting.connector_revision
         supplied = evidence.get("supplied_capture")
         if evidence["failures"]:
             raise StepFailed("source attachments unavailable; evidence saved; retry this run")
+        if entry["unsupported_attachments"] and not supplied:
+            entry["evidence_only"] = True
+            return
         if entry.get("source_changed") or (not supplied and not meeting.video):
             entry["evidence_only"] = True
             return

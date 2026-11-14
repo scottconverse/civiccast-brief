@@ -147,8 +147,11 @@ def test_all_31_source_choices_and_all_34_format_options(tmp_path):
     baseline = {(case["connector"], case["input_format"]) for case in CASES}
     baseline_ids = {provider for provider, _ in baseline}
     actual_ids = {provider["provider"] for provider in providers}
-    actual_formats = {(provider["provider"], fmt["input_format"])
-                      for provider in providers for fmt in provider["formats"]}
+    actual_formats = {
+        (provider["provider"], fmt["input_format"])
+        for provider in providers
+        for fmt in provider["formats"]
+    }
     assert len(baseline_ids) == 31 and len(baseline) == 34
     assert len(actual_ids) == len(providers)
     assert baseline_ids <= actual_ids and actual_ids - baseline_ids <= {"cablecast"}
@@ -167,29 +170,73 @@ def test_all_31_source_choices_and_all_34_format_options(tmp_path):
         assert 'name="capture"' in page.text
         if "cablecast" in actual_ids:
             assert 'value="cablecast-show-json"' in page.text
-            saved = client.post("/sources/add", data={"token": app.state.desk.token, "kind": "connector",
-                "provider": "cablecast", "connector_url": "https://reflect-cityofloveland-co.cablecast.tv/",
-                "bodies": "City Council", "input_format": "cablecast-show-json"}, follow_redirects=False)
+            saved = client.post(
+                "/sources/add",
+                data={
+                    "token": app.state.desk.token,
+                    "kind": "connector",
+                    "provider": "cablecast",
+                    "connector_url": "https://reflect-cityofloveland-co.cablecast.tv/",
+                    "bodies": "City Council",
+                    "input_format": "cablecast-show-json",
+                },
+                follow_redirects=False,
+            )
             assert saved.status_code == 303
             reopened = load_sources(tmp_path)[0]
-            assert reopened.provider == "cablecast" and reopened.input_format == "cablecast-show-json"
-    configured = make_source("connector", {"provider": "legistar", "url": "https://example.gov/legistar",
-                                            "input_format": "meeting-export", "bodies": "City Council"})
+            assert (
+                reopened.provider == "cablecast" and reopened.input_format == "cablecast-show-json"
+            )
+    configured = make_source(
+        "connector",
+        {
+            "provider": "legistar",
+            "url": "https://example.gov/legistar",
+            "input_format": "meeting-export",
+            "bodies": "City Council",
+        },
+    )
     assert configured.provider == "legistar" and configured.input_format == "meeting-export"
-    legacy_format = make_source("connector", {"provider": "laserfiche-weblink",
-        "url": "https://example.gov/records", "input_format": "laserfiche-listing-json", "bodies": "Council"})
+    legacy_format = make_source(
+        "connector",
+        {
+            "provider": "laserfiche-weblink",
+            "url": "https://example.gov/records",
+            "input_format": "laserfiche-listing-json",
+            "bodies": "Council",
+        },
+    )
     assert legacy_format.input_format == "laserfiche-listing-json"
     if "cablecast" in actual_ids:
-        cablecast = make_source("connector", {"provider": "cablecast",
-            "url": "https://reflect-cityofloveland-co.cablecast.tv/", "bodies": "City Council",
-            "input_format": "cablecast-show-json"})
+        cablecast = make_source(
+            "connector",
+            {
+                "provider": "cablecast",
+                "url": "https://reflect-cityofloveland-co.cablecast.tv/",
+                "bodies": "City Council",
+                "input_format": "cablecast-show-json",
+            },
+        )
         assert load_sources(tmp_path)[0] == cablecast
         with pytest.raises(SourceError, match="documented saved format"):
-            make_source("connector", {"provider": "cablecast", "url": cablecast.url,
-                                      "bodies": "City Council", "input_format": "unknown-format"})
+            make_source(
+                "connector",
+                {
+                    "provider": "cablecast",
+                    "url": cablecast.url,
+                    "bodies": "City Council",
+                    "input_format": "unknown-format",
+                },
+            )
     with pytest.raises(SourceError, match="standalone capability list"):
-        make_source("connector", {"provider": "unknown-provider", "url": "https://example.gov/",
-                                  "bodies": "City Council"})
+        make_source(
+            "connector",
+            {
+                "provider": "unknown-provider",
+                "url": "https://example.gov/",
+                "bodies": "City Council",
+            },
+        )
     with pytest.raises(SourceError, match="documented saved format"):
         make_source(
             "connector",
@@ -616,17 +663,29 @@ def test_saved_cablecast_discover_reopen_search_and_export_without_network(tmp_p
     digest = hashlib.sha256(raw).hexdigest()
     assert digest == "ed6ffbe01b366f3eae1f38abbedcba6ad1dc08881de79e2eeef6576f1b9f520a"
     (tmp_path / "show.json").write_bytes(raw)
-    config = make_source("connector", {"provider": "cablecast", "bodies": "City Council",
-        "url": "https://reflect-cityofloveland-co.cablecast.tv/", "capture": "show.json",
-        "input_format": "cablecast-show-json"})
-    engine = create_engine(storage=SQLiteStorage(tmp_path / ".connectors/state.db"), provider_transport=NoNetwork())
+    config = make_source(
+        "connector",
+        {
+            "provider": "cablecast",
+            "bodies": "City Council",
+            "url": "https://reflect-cityofloveland-co.cablecast.tv/",
+            "capture": "show.json",
+            "input_format": "cablecast-show-json",
+        },
+    )
+    engine = create_engine(
+        storage=SQLiteStorage(tmp_path / ".connectors/state.db"), provider_transport=NoNetwork()
+    )
     owner = CivicSources(tmp_path, engine=engine)
     request.addfinalizer(owner.close)
     result = owner.discover(config, date(2026, 11, 1), date(2026, 11, 30))
     assert result.status == "partial", result.public_dict()
     assert result.coverage["catalog_complete"] is False
     record = result.data["records"][0]
-    assert record["identity"]["external_id"] == "746" and record["identity"]["record_type"] == "meeting"
+    assert (
+        record["identity"]["external_id"] == "746"
+        and record["identity"]["record_type"] == "meeting"
+    )
     assert record["capture_sha256"] == digest and record["original"] == json.loads(raw)["show"]
     assert record["normalized"]["recordings"]
     assert result.data["captures"][0]["sha256"] == digest
