@@ -1,8 +1,8 @@
 # QuorumRelay in CivicCast Brief
 
-**Current local preparation:** QuorumRelay dev12 uses wheel SHA-256 `d58a05444797e49542407d912ef48502a616c19dbb80c89af367e8b09e5a98a8`. The artifact was built from source commit `e19dc3d5031f82f20f7d3f8d689ab57dba4422b3`; see the artifact source manifest for exact provenance. Historical installed/native acceptance remains separate from the local dev12 checks; no release is implied.
+**Current local preparation:** QuorumRelay dev13 uses wheel SHA-256 `bcce6d5d2985dfa0f2e0810403b45e64a82a7c6b6e769015a1660a188c75acc5`. The artifact was built from source commit `1fe198fae36d773b6428f7fa7c487a9329ce301d`; see the artifact source manifest for exact provenance. Historical installed/native acceptance remains separate from prior dev12 consumer checks; no release is implied.
 
-The candidate pins `quorumrelay==0.1.0.dev12` to the included wheel, SHA-256 `d58a05444797e49542407d912ef48502a616c19dbb80c89af367e8b09e5a98a8`, built from core commit `e19dc3d5031f82f20f7d3f8d689ab57dba4422b3`. The lockfile records that exact hash. The package retains 31 provider families and 34 baseline source/input pairs; those counts are parsing coverage, not a claim that every provider has complete live discovery, native search, export or writes.
+The candidate pins `quorumrelay==0.1.0.dev13` to the included wheel, SHA-256 `bcce6d5d2985dfa0f2e0810403b45e64a82a7c6b6e769015a1660a188c75acc5`, built from core commit `1fe198fae36d773b6428f7fa7c487a9329ce301d`. The lockfile records that exact hash. The package retains 31 provider families and 34 baseline source/input pairs; those counts are parsing coverage, not a claim that every provider has complete live discovery, native search, export or writes.
 
 ## Account read fields and limits
 
@@ -49,7 +49,7 @@ The review stage uses supplied SDK text segments when no downloaded document has
 
 This application-source correction does not change the historical pinned dev8 wheel. Source-only verification used a saved Novus MeetingView capture with native text and no document files: the existing review item was updated, reopened and retried without duplication or publication. It is separate from installed-candidate acceptance and from transcription or generated reporting.
 
-The dev12 pin is a local test candidate, not a published release or full-provider completion claim. Its 49 focused checks used the wheel archive with existing application dependencies; these are separate from historical installed and native acceptance. Vendor-documented synthetic execution satisfies the covered provider outcomes; it does not claim live transactions.
+The prior dev12 pin was a local test candidate, not a published release or full-provider completion claim. Its 49 focused checks used the wheel archive with existing application dependencies; these are separate from historical installed and native acceptance. Vendor-documented synthetic execution satisfies the covered provider outcomes; it does not claim live transactions.
 
 Current application source validates connector choices against the running library's provider catalog while preserving previously accepted baseline formats. With the integrated reader source, the Sources screen can select, save and reopen Cablecast sources using its advertised saved formats. The preserved dev11 wheel does not advertise Cablecast; changing this application source does not upgrade that wheel or establish a Cablecast producer-review/media workflow.
 
