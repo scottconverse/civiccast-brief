@@ -85,7 +85,7 @@ jobs:
           if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item (Join-Path $env:RUNNER_TEMP 'assets\install.ps1') $stage
-          Copy-Item (Join-Path $env:RUNNER_TEMP 'tools\installer\run-install.ps1') $stage
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'tools\installer\run-install.ps1') $stage
           $extra = @(Get-ChildItem $stage | Where-Object { $_.Name -notin @('install.ps1', 'run-install.ps1') })
           if ($extra.Count -gt 0) { throw "the staging folder holds more than the two scripts: $($extra.Name -join ', ')" }
 
@@ -104,7 +104,7 @@ jobs:
           if (-not $iscc) { throw 'ISCC.exe was not found, and installing Inno Setup did not add it' }
 
           $out = Join-Path $env:RUNNER_TEMP 'setup'
-          & $iscc "/DSourceDir=$stage" "/DAppVersion=$version" "/O$out" 'tools\installer\civiccast-brief.iss'
+          & $iscc "/DSourceDir=$stage" "/DAppVersion=$version" "/O$out" (Join-Path $env:GITHUB_WORKSPACE 'tools\installer\civiccast-brief.iss')
           if ($LASTEXITCODE -ne 0) { throw "ISCC exited with code $LASTEXITCODE" }
           $exe = Join-Path $out "CivicCastBrief-Setup-$version.exe"
           if (-not (Test-Path -LiteralPath $exe)) { throw "ISCC wrote no $exe" }
