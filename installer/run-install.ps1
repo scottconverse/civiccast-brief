@@ -54,8 +54,14 @@ try {
 
     # Windows PowerShell is named explicitly: Setup itself is 32-bit or 64-bit without this
     # choosing a runtime, and the log must be the child's own.
+    #
+    # 'Continue' only around the call: with 'Stop', the first line install.ps1 (or a tool it
+    # starts, like uv) writes to stderr becomes a terminating error, and this script would give
+    # up mid-install. The exit code below is what decides success.
+    $ErrorActionPreference = 'Continue'
     & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
         -NoProfile -ExecutionPolicy Bypass -File $InstallScript *> $LogPath
+    $ErrorActionPreference = 'Stop'
     $exitCode = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
     if ($exitCode -ne 0) {
         $failure = "install.ps1 exited with code $exitCode"
