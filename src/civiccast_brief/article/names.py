@@ -980,10 +980,17 @@ def _is_person_like(name: str, role: str) -> bool:
 #: is not evidence: an event or a project does those too ("Winter Festival runs...", "Front
 #: Range Rail came up..."). A run with no printed title and no person cue stays as written.
 _PERSON_VERB_RE = re.compile(
-    r"\s*(?:,[^,.;]{1,80},\s*)?(?:said|says|asked|asks|told|spoke|speaks|added|noted|moved|"
-    r"seconded|explained|argued|urged|presented|reported|answered|replied|responded|agreed|"
-    r"voted|testified|thanked|commented|questioned|recalled|warned|wrote)\b",
+    r"\s*(?:,[^,.;]{1,80},\s*)?(?P<verb>said|says|asked|asks|told|spoke|speaks|added|noted|"
+    r"moved|seconded|explained|argued|urged|presented|reported|answered|replied|responded|"
+    r"agreed|voted|testified|thanked|commented|questioned|recalled|warned|wrote)\b",
     re.IGNORECASE,
+)
+#: The verbs in ``_PERSON_VERB_RE`` that can only have a person as their subject, so a lone
+#: word before one is a person: "Alec asked about parking." An institution also speaks ("Apex
+#: said it will open in May"), so every other verb is not enough on its own; such a word is
+#: blocked for a person to check instead of being rewritten.
+_PERSON_ONLY_VERBS = frozenset(
+    {"asked", "asks", "thanked", "testified", "questioned", "recalled", "replied", "responded"}
 )
 #: A word just before a name that says a person is meant: "resident Jo Smith", "named Jo Smith".
 _PERSON_LEAD_RE = re.compile(
@@ -1219,9 +1226,13 @@ def _takes_label(text: str, span: Span, people: People, story: _Story) -> bool:
     if not tokens:
         return False
     surname = tokens[-1]
-    known_here = surname in story.labels and (
-        len(tokens) == 1 or _is_person_like(span.name, span.role)
-    )
+    if len(tokens) == 1 and not span.role:
+        # A lone word is a person only through a person cue, and only if the story has a label
+        # for it (its earlier mention lost the name, or a cue said it is a person).
+        return surname in story.labels and _lone_person_context(
+            text, span, people, set(story.labels)
+        )
+    known_here = surname in story.labels and _is_person_like(span.name, span.role)
     return (known_here or _unmatched_person(text, span)) and surname in story.labels
 
 
@@ -1311,6 +1322,134 @@ def _thing_tail_follows(text: str, span: Span) -> bool:
     """Whether a place, body or company word stands right after a lone printed word."""
     after = re.match(r"\s+([A-Za-z][A-Za-z'’\-]*)", text[span.end :])
     return after is not None and after.group(1).lower() in _THING_TAIL
+
+
+#: The nouns that describe a person in apposition ("Alec, a resident, opposed it"), or after
+#: "named". A lone word followed by one is a person's name, whatever the record holds.
+_PERSON_NOUNS = frozenset(
+    {
+        "resident",
+        "residents",
+        "speaker",
+        "speakers",
+        "commenter",
+        "applicant",
+        "homeowner",
+        "neighbor",
+        "citizen",
+        "voter",
+        "member",
+        "members",
+        "councilor",
+        "trustee",
+        "commissioner",
+        "man",
+        "woman",
+        "person",
+        "parent",
+        "teacher",
+        "student",
+        "owner",
+        "attendee",
+        "advocate",
+        "opponent",
+        "supporter",
+        "critic",
+        "donor",
+        "volunteer",
+    }
+)
+#: A person noun directly before a lone word: "resident Alec", "speaker Alec".
+_PERSON_NOUN_LEAD_RE = re.compile(
+    r"\b(?:resident|speaker|commenter|applicant|homeowner|neighbor|citizen|voter)\s*,?\s*$",
+    re.IGNORECASE,
+)
+#: "a resident named Alec", "a woman named Alec": the person noun says a person is meant, so
+#: "the school named Apex" is not one.
+_NAMED_PERSON_LEAD_RE = re.compile(
+    r"\b(?:a|an|the|this|that)\s+(?:[A-Za-z][A-Za-z'’\-]*\s+){0,3}?"
+    r"(?:resident|speaker|commenter|applicant|homeowner|neighbor|citizen|voter|man|woman|"
+    r"person|parent|teacher|student|owner|attendee|advocate|opponent|supporter|critic)"
+    r"[\s,]+named\s*,?\s*$",
+    re.IGNORECASE,
+)
+#: "Alec, a resident," — a person noun in apposition right after a lone word.
+_APPOSITIVE_ROLE_RE = re.compile(
+    r"\s*,\s*(?:a|an|the)\s+(?P<role>[A-Za-z][A-Za-z'’\- ]{0,40}?)\s*,"
+)
+#: "Alix of Main Street": a place after "of" belongs to the name, so it goes with it.
+_OF_PLACE_RE = re.compile(r"\s+of\s+(?:the\s+)?[A-Z][A-Za-z'’\-]*(?:\s+[A-Z][A-Za-z'’\-]*)*")
+
+
+def _person_verb_after(text: str, span: Span) -> str | None:
+    """The speech or civic verb printed right after a name, in lower case, or None."""
+    match = _PERSON_VERB_RE.match(text, span.end)
+    return match.group("verb").lower() if match is not None else None
+
+
+def _appositive_role(text: str, span: Span) -> str | None:
+    """The person noun printed in apposition after a lone word: "Alec, a resident, opposed"."""
+    match = _APPOSITIVE_ROLE_RE.match(text, span.end)
+    if match is None:
+        return None
+    role = " ".join(match.group("role").split())
+    words = _tokens(role)
+    if not words or words[-1] not in _PERSON_NOUNS:
+        return None
+    return role
+
+
+def _lone_person_context(
+    text: str, span: Span, people: People, known: set[str] | None = None
+) -> bool:
+    """Whether a lone printed word is a person's name, so it must take a label.
+
+    A lone word with no title is usually a place or a thing ("Apex", "Silverton"). It is a
+    person's name when a person cue says so: an earlier mention in this story lost its name to
+    a label and has this surname (``known``), a person noun stands in front ("resident Alec",
+    "a resident named Alec") or in apposition ("Alec, a resident,"), the name is "of the
+    applicant", a job is named after it ("as the director"), or a verb only a person does
+    follows ("Alec asked"). A word the words around make a place or thing is never a person,
+    and only a word that sounds like a record name is checked at all.
+    """
+    tokens = _tokens(span.name)
+    if span.role or len(tokens) != 1:
+        return False
+    if _thing_context(text, span):
+        return False
+    if known and tokens[0] in known:
+        # An earlier mention in this story lost its name to a label and this is its surname.
+        return True
+    if _fuzzy_lone_person(span, people) is None:
+        return False
+    before = text[max(0, span.lead_start - 70) : span.lead_start]
+    if _PERSON_NOUN_LEAD_RE.search(before) or _NAMED_PERSON_LEAD_RE.search(before):
+        return True
+    if _appositive_role(text, span) is not None:
+        return True
+    if _of_role(text, span):
+        return True
+    if _PERSON_ROLE_AFTER_RE.match(text, span.end):
+        return True
+    verb = _person_verb_after(text, span)
+    return verb is not None and verb in _PERSON_ONLY_VERBS
+
+
+def _lone_ambiguous_verb(text: str, span: Span, people: People) -> bool:
+    """Whether a lone word is followed by a speech verb an institution may also do.
+
+    "Apex said it will open in May": a school speaks, so the word may be a person or a place.
+    It is left as printed and reported as an issue, so a person checks it before it publishes.
+    """
+    tokens = _tokens(span.name)
+    if span.role or len(tokens) != 1:
+        return False
+    if people.verbatim(span.name) or _thing_context(text, span):
+        return False
+    if _fuzzy_lone_person(span, people) is None:
+        return False
+    verb = _person_verb_after(text, span)
+    return verb is not None and verb not in _PERSON_ONLY_VERBS
 
 
 def _near_surname(word: str, person: Person) -> bool:
@@ -1538,11 +1677,42 @@ def name_issues(text: str, people: People | None) -> list[tuple[str, str]]:
     if people is None or not people.persons:
         return []
     out: list[tuple[str, str]] = []
+    quoted = _quoted_ranges(text)
     for span in spans(text):
         if not span.role and people.not_a_person(span.name):
             continue
         person = _match(text, span, people)
         if person is None:
+            if (
+                not span.role
+                and len(_tokens(span.name)) == 1
+                and not people.verbatim(span.name)
+                and not _inside(quoted, span.start)
+            ):
+                if _lone_person_context(text, span, people):
+                    out.append(
+                        (
+                            "name_unknown",
+                            (
+                                f"name {span.name!r} is a person's name the record does not "
+                                "hold; use the role instead"
+                            ),
+                        )
+                    )
+                    continue
+                if _lone_ambiguous_verb(text, span, people):
+                    # A speech verb an institution may also do ("Apex said..."): the word may
+                    # be a person or a place, so it may not publish unchecked.
+                    out.append(
+                        (
+                            "name_unknown",
+                            (
+                                f"name {span.name!r} may be a person's name the record does not "
+                                "hold; check it against the record before it prints"
+                            ),
+                        )
+                    )
+                    continue
             if _unmatched_person(text, span) and not people.verbatim(span.name):
                 out.append(
                     (
@@ -1711,7 +1881,7 @@ def _inside(ranges: list[tuple[int, int]], at: int) -> bool:
     return any(start < at < end for start, end in ranges)
 
 
-def _replaceable(text: str, span: Span, people: People) -> bool:
+def _replaceable(text: str, span: Span, people: People, known: set[str] | None = None) -> bool:
     """Whether this span is a person's name the record does not hold, so it loses the name."""
     if not span.role and people.not_a_person(span.name):
         return False
@@ -1720,6 +1890,8 @@ def _replaceable(text: str, span: Span, people: People) -> bool:
         return False
     if _match(text, span, people) is not None:
         return False
+    if len(_tokens(span.name)) == 1 and not span.role:
+        return _lone_person_context(text, span, people, known)
     return _unmatched_person(text, span)
 
 
@@ -1732,12 +1904,13 @@ def _story_labels(texts: Iterable[str], people: People) -> _Story:
     titles: dict[str, str] = {}
     plain: dict[str, str] = {}
     order: list[str] = []
+    known: set[str] = set()
     for text in texts:
         if not text:
             continue
         quoted = _quoted_ranges(text)
         for span in spans(text):
-            if not _replaceable(text, span, people):
+            if not _replaceable(text, span, people, known):
                 continue
             if _inside(quoted, span.start):
                 continue
@@ -1745,6 +1918,7 @@ def _story_labels(texts: Iterable[str], people: People) -> _Story:
             if not tokens:
                 continue
             surname = tokens[-1]
+            known.add(surname)
             if surname not in order:
                 order.append(surname)
             title = _printed_title(text, span)
@@ -1840,6 +2014,40 @@ def _label_range(text: str, span: Span, label: str) -> tuple[int, int]:
     return span.start, span.end
 
 
+def _lone_replacement(text: str, span: Span, label: str) -> tuple[int, int, str] | None:
+    """The range and text that take a lone word's place without leaving it ungrammatical.
+
+    A lone name is not always a bare noun phrase. "A resident named Alec spoke" must become
+    "A resident spoke", not "A resident named a resident spoke", and "Alec, a resident,
+    opposed" must become "a resident opposed", not "a resident, a resident, opposed". "Alix of
+    Main Street" loses the place with the name. Only these shapes need a special range; any
+    other lone word takes the label in its own place. None means the shared range applies.
+    """
+    if span.role or len(_tokens(span.name)) != 1:
+        return None
+    before = text[: span.start]
+    if _NAMED_PERSON_LEAD_RE.search(before):
+        lead = re.search(r"[\s,]+named\s*,?\s*$", before, re.IGNORECASE)
+        if lead is not None:
+            # The person noun is already printed in front ("A resident"), so the label's words
+            # are there: drop "named Alec" and keep the sentence as it reads.
+            return lead.start(), span.end, ""
+    if _appositive_role(text, span) is not None:
+        appositive = _APPOSITIVE_ROLE_RE.match(text, span.end)
+        if appositive is not None:
+            return (
+                span.start,
+                appositive.end(),
+                _cased(label, _at_sentence_start(text, span.start)),
+            )
+    if _of_role(text, span):
+        return None
+    place = _OF_PLACE_RE.match(text, span.end)
+    if place is not None:
+        return span.start, place.end(), _cased(label, _at_sentence_start(text, span.start))
+    return None
+
+
 def repair_text(
     text: str, people: People | None, story: _Story | None = None
 ) -> tuple[str, list[str]]:
@@ -1884,10 +2092,11 @@ def repair_text(
                 )
             )
             continue
-        # A lone word the record does not match may still be a place or a misheard name. It is
-        # never rewritten; it is reported so a person checks it against the near record name.
+        # A lone word the record does not match may still be a place or a misheard name. In a
+        # person context it takes its label like any other unmatched name; otherwise it is
+        # never rewritten, only reported, so a person checks it against the near record name.
         near = _fuzzy_lone_person(span, people)
-        if near is not None:
+        if near is not None and not _takes_label(text, span, people, story):
             changes.append(
                 f"name {span.name!r} may be a place or a misheard name, check against "
                 f"{near.name!r} ({near.source}); left as printed"
@@ -1919,8 +2128,12 @@ def repair_text(
             first = surname not in story.seen
             story.seen.add(surname)
             label = story.first[surname] if first else story.labels[surname]
-        start, end = _label_range(text, span, label)
-        replacement = _cased(label, _at_sentence_start(text, start))
+        lone = _lone_replacement(text, span, label)
+        if lone is not None:
+            start, end, replacement = lone
+        else:
+            start, end = _label_range(text, span, label)
+            replacement = _cased(label, _at_sentence_start(text, start))
         edits.append(
             (
                 start,

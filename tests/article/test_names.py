@@ -1861,7 +1861,6 @@ def test_a_lone_near_surname_is_fixed_and_every_other_lone_word_is_only_reported
         ),
         ("It passed in Larson's view.", "It passed in Larsen's view.", True, True),
         ("They thanked Alec for the work.", "They thanked Alec for the work.", False, True),
-        ("Alec asked about parking.", "Alec asked about parking.", False, True),
         ("Students toured Apex on Monday.", "Students toured Apex on Monday.", False, True),
         ("Students toured the Apex school.", "Students toured the Apex school.", False, True),
         ("a show at Silverton", "a show at Silverton", False, True),
@@ -1883,3 +1882,87 @@ def test_a_lone_near_surname_is_fixed_and_every_other_lone_word_is_only_reported
     for text in ("Students toured Apex on Monday.", "Students toured the Apex school."):
         out, _ = repair_text(text, NAMED)
         assert "Alex" not in out, (text, out)
+
+
+# Round 3: a lone word in a person context is a person's name, and it must lose the name too.
+# The earlier span ("Dana Alix"), "named X", a person noun in apposition ("Alec, a resident,"),
+# or a verb only a person does ("Alec asked") says a person is meant, so the word takes the
+# story's label. A word with no person context keeps round 2: reported, never rewritten.
+_LONE_PERSON = [
+    # (text, repaired text)
+    ("A resident named Alec spoke against it.", "A resident spoke against it."),
+    ("Speaking first, Alec, a resident, opposed it.", "Speaking first, a resident opposed it."),
+    (
+        "Resident Dana Alix said no. The vote pleased Alix.",
+        "A resident said no. The vote pleased the resident.",
+    ),
+    (
+        "Dana Alix said no. Later, Alix of Main Street left.",
+        "A speaker said no. Later, the speaker left.",
+    ),
+    ("Alec asked about parking.", "A speaker asked about parking."),
+]
+
+
+def test_a_lone_word_in_a_person_context_takes_a_label_and_never_prints_the_name() -> None:
+    for text, expected in _LONE_PERSON:
+        out, _ = repair_text(text, NAMED)
+        assert out == expected, (text, out)
+        assert "Alec" not in out and "Alix" not in out, (text, out)
+        assert "Alex" not in out, (text, out)
+
+
+def test_a_lone_word_in_a_person_context_is_reported_or_blocked_by_the_check() -> None:
+    for text, _ in _LONE_PERSON:
+        issues = name_issues(text, NAMED)
+        # The word is not in the record, so the check still reports it; the repair removes it.
+        assert issues and all(code == "name_unknown" for code, _message in issues), (text, issues)
+
+
+def test_a_lone_name_whose_verb_an_institution_uses_is_blocked_not_printed() -> None:
+    # "Apex said it will open in May.": a school speaks, so the word is not rewritten (never
+    # "Alex") and it does not publish unchecked either: the check blocks it.
+    text = "Apex said it will open in May."
+    out, _ = repair_text(text, NAMED)
+    assert out == text, out
+    assert "Alex" not in out, out
+    issues = name_issues(text, NAMED)
+    assert issues and issues[0][0] == "name_unknown", issues
+
+
+def test_a_two_sentence_lone_name_is_labelled_in_another_block() -> None:
+    # The first mention loses its name in one block; the second, a lone "Alix" in another
+    # block, must take the same label, never print the name.
+    cases = [
+        (
+            "Resident Dana Alix said no.",
+            "The vote pleased Alix.",
+            ("A resident said no.", "The vote pleased the resident."),
+        ),
+        (
+            "Dana Alix said no.",
+            "Later, Alix of Main Street left.",
+            ("A speaker said no.", "Later, the speaker left."),
+        ),
+    ]
+    for first, second, expected in cases:
+        article = Article(
+            headline="Council hears a complaint",
+            sections=(Section(None, (Paragraph(first, ("c01",)), Paragraph(second, ("c02",)))),),
+        )
+        fixed, _ = repair_article(article, NAMED)
+        texts = [paragraph.text for paragraph in fixed.sections[0].paragraphs]
+        assert tuple(texts) == expected, (first, second, texts)
+        assert all("Alix" not in text and "Alex" not in text for text in texts), texts
+
+
+def test_a_quoted_lone_name_keeps_its_round_two_behaviour() -> None:
+    # A quotation's words are the speaker's: reported, never rewritten, never blocked.
+    for text in (
+        'A resident said, "Alec spoke about parking."',
+        '"Alec asked about parking," she said.',
+    ):
+        out, changes = repair_text(text, NAMED)
+        assert out == text, (text, out)
+        assert changes, (text, changes)
+        assert name_issues(text, NAMED) == [], (text, name_issues(text, NAMED))

@@ -17,6 +17,14 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   be a place or a misheard name"), so a person can check it. A near-exact surname in a place's
   surroundings ("the Larson plan", "in Larson's view") is still corrected to the record spelling,
   as before, unless a place, body or company word follows it.
+- A lone misheard name in a person context now loses the name like any other: an earlier mention
+  that became a label ("Dana Alix" ... "Alix"), "a resident named Alec", a person noun in
+  apposition ("Alec, a resident,") or a verb only a person does ("Alec asked") makes the word a
+  person, so it takes the story's role label ("A resident spoke", "The vote pleased the
+  resident"). The rewrite is grammatical, or the check blocks it. A lone word followed by a verb
+  an institution may also do ("Apex said it will open in May") is left as printed and blocked for
+  a person to check, never turned into a record name. A word with no person context keeps the
+  behaviour above, and a name inside a quotation is still reported and never rewritten.
 
 ## 0.6.1 — 2026-11-28
 
