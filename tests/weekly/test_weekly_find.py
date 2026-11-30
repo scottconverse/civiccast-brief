@@ -1366,3 +1366,38 @@ def test_a_granicus_agenda_that_fails_still_leaves_the_clip_found():
     assert len(found) == 1
     assert found[0].key == "granicus:example.granicus.com/4410"
     assert found[0].agenda is None
+
+
+def _early_month_run(meetings, *, agenda=lambda url, m: None):
+    video = NS(
+        video_id="MMMMMMMMMMM",
+        title="City Council - November 2026",
+        published="2026-11-16T00:00:00Z",
+    )
+    listers = Listers(
+        primegov=lambda url, first, last: [m for m in meetings if first <= m.start.date() <= last],
+        primegov_agenda=agenda,
+        youtube=lambda cid: [video],
+    )
+    return find_meetings([PORTAL, CHANNEL], date(2026, 11, 14), date(2026, 11, 27), listers)
+
+
+def test_a_failed_agenda_of_a_joined_early_meeting_does_not_stop_the_run():
+    def broken(url, meeting):
+        raise OSError("portal down")
+
+    council = _meeting("City Council Regular Meeting", datetime(2026, 11, 12, 18, 0))
+    found, problems = _early_month_run([council], agenda=broken)
+    assert [(m.video, m.day) for m in found] == [("MMMMMMMMMMM", date(2026, 11, 12))]
+    assert len(problems) == 1
+    assert "portal down" in problems[0]
+
+
+def test_a_month_title_does_not_join_a_meeting_with_its_own_video_or_a_cancelled_one():
+    own = _meeting("City Council Regular Meeting", datetime(2026, 11, 12, 18, 0))
+    own.video_url = "https://www.youtube.com/watch?v=OOOOOOOOOOO"
+    cancelled = _meeting("City Council Regular Meeting - CANCELLED", datetime(2026, 11, 12, 18, 0))
+    for meeting in (own, cancelled):
+        found, problems = _early_month_run([meeting])
+        assert problems == []
+        assert [m for m in found if m.day == date(2026, 11, 12) and not m.reason] == []

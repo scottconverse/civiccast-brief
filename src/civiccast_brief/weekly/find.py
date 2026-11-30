@@ -472,6 +472,7 @@ def _join_dateless_youtube(
     listed: Sequence[Found],
     early: Sequence[Found],
     fetched_first: date,
+    problems: list[str],
 ) -> set[str]:
     """Assign dateless channel videos to listed meetings, one video per day.
 
@@ -504,7 +505,10 @@ def _join_dateless_youtube(
             # agenda fetched only because a video joined it.
             agenda = meeting.agenda
             if agenda is None and meeting.agenda_fetch is not None:
-                agenda = meeting.agenda_fetch()
+                try:
+                    agenda = meeting.agenda_fetch()
+                except Exception as exc:  # noqa: BLE001 - one agenda must not stop the run
+                    problems.append(f"{meeting.source_id}: agenda of {meeting.day}: {exc}")
             joined = replace(
                 joined,
                 agenda=joined.agenda or agenda,
@@ -549,7 +553,9 @@ def _join_dateless_youtube(
             continue
         [(day, same_day)] = by_day.items()
         kinds = {frozenset(_distinguishing_words(meeting.title)) for meeting in same_day}
-        if len(kinds) == 1 and (video.body, day) not in claimed | held:
+        # A day whose meeting has a video of its own is that video's, not this one's.
+        taken = any(meeting.video not in ("", video.video) for meeting in same_day)
+        if len(kinds) == 1 and not taken and (video.body, day) not in claimed | held:
             assign(key, video, same_day[0])
 
     candidates = {
@@ -962,7 +968,12 @@ def find_meetings(
                 listed += meetings
                 continue
             if reader is _primegov:
-                early += [meeting for meeting in meetings if meeting.day < first]
+                # A cancelled meeting has no video to join, so it is not a candidate.
+                early += [
+                    meeting
+                    for meeting in meetings
+                    if meeting.day < first and meeting.reason in ("", PORTAL_NO_VIDEO)
+                ]
                 meetings = [meeting for meeting in meetings if meeting.day >= first]
             if source.kind == "youtube":
                 meetings = [_city_body(m, city_bodies, last, listers.city) for m in meetings]
@@ -993,7 +1004,7 @@ def find_meetings(
                     )
                 elif held.documents is None and meeting.documents is not None:
                     by_key[meeting.key] = replace(held, documents=meeting.documents)
-    joined = _join_dateless_youtube(by_key, listed, early, first - lookback)
+    joined = _join_dateless_youtube(by_key, listed, early, first - lookback, problems)
     _join_portal_documents(by_key, listers.city)
     _one_video_per_meeting(by_key, listers.city)
     # Documents go with the body's video meeting that day; a day with none is its own entry.
