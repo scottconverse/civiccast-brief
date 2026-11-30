@@ -2,6 +2,26 @@
 
 All notable changes to CivicCast Brief. Versions follow the repository's release tags.
 
+## Unreleased
+
+### Home page
+
+- `site home --count-live` counts each live city's meetings from its public feed and writes the
+  note ("11 meetings since Sept. 22"). A meeting is counted once, the story and the audio of one
+  meeting are one meeting, and weekly roundups are left out. A feed that cannot be read or lists
+  no meetings keeps that city's typed note and says so on stderr. Without the flag the page is
+  byte-identical to before.
+
+### Operations
+
+- `python -m civiccast_brief.site live-check --cities cities.json` (read only) reports each live
+  city whose newest weekly or publish run did not reach its site: an old run with no deploy, a
+  run that says nothing deployed, a failed upload, a failed deploy, items in the local feed that
+  the live feed lacks, or an unreadable live feed. A run still going is not a problem, and a
+  later hand deploy that put every item on the site is accepted.
+- `ops/live-check.ps1` runs that check, shows one Windows notification when a city has a
+  problem, and rebuilds and deploys the home page (with `--count-live`) only when it changed.
+
 ## 0.6.1 — 2026-11-28
 
 ### Install

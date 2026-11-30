@@ -24,6 +24,23 @@ The desk, runs and live folders are data, not code, and are not in this reposito
   city's site from what is already published, without a weekly run. It uses the same
   `--audio-engine gemini --audio-fallback-engine lfm3`; add no `--diarize` because it runs no
   meeting.
+- `live-check.ps1 -Cities <json file> -Out <home folder> [-Repo <checkout>] [-NoDeploy]` — check
+  that every city's newest run reached its site, show one Windows notification when a city did
+  not, then rebuild the home page with `--count-live` and deploy it to Pages
+  (`civiccast-brief-home`) only when `index.html` differs from the last deployed copy. It writes
+  its log to a `logs` folder next to `-Out`; `-NoDeploy` skips wrangler and says what it would
+  deploy. The task can start it as `conhost.exe --headless pwsh -File ... -Cities ... -Out ...`;
+  the notification helper opens no window.
+
+The read-only check behind it is `python -m civiccast_brief.site live-check --cities <json file>`,
+with a list of `{"slug", "name", "folder"}`. For each city it reads the newest weekly or publish
+log in `<folder>\live\logs` and compares `<folder>\live\site\feed.xml` with
+`https://<slug>.civiccastbrief.org/feed.xml`. It reports a run older than 20 hours with no deploy
+line, a run that says "nothing deployed", "upload failed" or a non-zero deploy exit code, local
+feed items the live feed lacks (with the count and up to three titles), and a live feed it cannot
+read. A run still going (log younger than 20 hours with no exit line) is not a problem, and a
+later hand deploy that put every local item on the site makes a killed run OK. A city with no log
+is skipped. It exits 0 when every city is OK and 1 otherwise.
 
 `stage.ps1 -Tier Dev|Test -City <city>` runs a change on a copy of a city before the live sites;
 see [../docs/staging.md](../docs/staging.md).
