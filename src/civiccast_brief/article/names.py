@@ -634,15 +634,18 @@ def _score(wanted: list[str], person: Person, has_role: bool = False) -> float:
         # surname by sound.
         if word.endswith(_PLACE_SUFFIXES):
             return 0.0
+        # With no title in front, a lone word may only sound like a SURNAME: "Apex" is a
+        # school, not the first name "Alex". A lone first name is matched only when exact.
+        candidates = [*last, *first] if has_role else [*last, *(record if len(record) == 1 else ())]
         best = max(
-            (_ratio(word, token) for token in [*last, *first] if token),
+            (_ratio(word, token) for token in candidates if token),
             default=0.0,
         )
         # A crude sound key collides on short words ("depth" and "deputy"); only a longer
         # surname may match on sound alone.
         skeleton = any(
             _skeleton(word) == _skeleton(token) and min(len(word), len(token)) >= 6
-            for token in [*last, *first]
+            for token in candidates
             if token
         )
         # "Housing" and "Sangay" share a sound key but are not the same word.
@@ -1208,7 +1211,7 @@ def _takes_label(text: str, span: Span, people: People, story: _Story) -> bool:
     """Whether this span loses its name to the label the story keeps for its person."""
     if not span.role and people.not_a_person(span.name):
         return False
-    if people.match(span.name, span.role) is not None:
+    if _match(text, span, people) is not None:
         return False
     if people.verbatim(span.name):
         return False
@@ -1278,6 +1281,41 @@ class Span:
     role: str
     #: Where the printed role starts, so an unmatched "Mayor X" loses the whole phrase.
     lead_start: int = 0
+
+
+#: Words directly before a lone capitalised word that make it a place or thing, not a person.
+_THING_LEAD = frozenset({"the", "at", "in", "near"})
+
+
+def _thing_context(text: str, span: Span) -> bool:
+    """Whether the words around a lone printed word make it a place or a thing.
+
+    "the Apex", "at Silverton", "in Bristol": a determiner or a place preposition directly in
+    front, or a place, body or company word right after (``_NON_PERSON_TAIL``), says the word
+    names no person.
+    """
+    before = re.search(r"([A-Za-z][A-Za-z'’\-]*)\s+$", text[: span.start])
+    if before is not None and before.group(1).lower() in _THING_LEAD:
+        return True
+    after = re.match(r"\s+([A-Za-z][A-Za-z'’\-]*)", text[span.end :])
+    return after is not None and after.group(1).lower() in _NON_PERSON_TAIL
+
+
+def _names_a_thing(text: str, span: Span, person: Person) -> bool:
+    """A lone word with no title that only *sounds* like a surname, in a place's surroundings."""
+    tokens = _tokens(span.name)
+    if span.role or len(tokens) != 1:
+        return False
+    exact = {_normal(token) for token in (*_tokens(person.last), *_tokens(person.first))}
+    return tokens[0] not in exact and _thing_context(text, span)
+
+
+def _match(text: str, span: Span, people: People) -> Person | None:
+    """The record person a span names, unless a lone word is plainly a place or a thing."""
+    person = people.match(span.name, span.role)
+    if person is not None and _names_a_thing(text, span, person):
+        return None
+    return person
 
 
 def spans(text: str) -> list[Span]:
@@ -1430,7 +1468,7 @@ def name_issues(text: str, people: People | None) -> list[tuple[str, str]]:
     for span in spans(text):
         if not span.role and people.not_a_person(span.name):
             continue
-        person = people.match(span.name, span.role)
+        person = _match(text, span, people)
         if person is None:
             if _unmatched_person(text, span) and not people.verbatim(span.name):
                 out.append(
@@ -1476,7 +1514,7 @@ def person_issues(text: str, people: People | None) -> list[tuple[str, str]]:
         if not tokens:
             continue
         surname = tokens[-1].casefold()
-        person = people.match(span.name, span.role)
+        person = _match(text, span, people)
         if person is None:
             continue
         known = {_skeleton(part.casefold()) for part in person.last.split()} | {
@@ -1520,7 +1558,7 @@ def fixes(text: str, people: People | None) -> list[tuple[str, str]]:
     for span in spans(text):
         if not span.role and people.not_a_person(span.name):
             continue
-        person = people.match(span.name, span.role)
+        person = _match(text, span, people)
         # A word the record prints is left alone, unless the printed title names the seat the
         # record person holds: the captions' "Councelor Johnson" is Councilor Jensen even though
         # a commenter named Johnson is in the packet.
@@ -1604,9 +1642,10 @@ def _replaceable(text: str, span: Span, people: People) -> bool:
     """Whether this span is a person's name the record does not hold, so it loses the name."""
     if not span.role and people.not_a_person(span.name):
         return False
-    if people.match(span.name, span.role) is not None:
-        return False
+    # An exact run the record prints is printed as written, before any fuzzy match.
     if people.verbatim(span.name):
+        return False
+    if _match(text, span, people) is not None:
         return False
     return _unmatched_person(text, span)
 
@@ -1753,9 +1792,12 @@ def repair_text(
     for span in spans(text):
         if not span.role and people.not_a_person(span.name):
             continue
-        person = people.match(span.name, span.role)
+        # An exact run the record prints is printed as written, before any fuzzy match.
+        if people.verbatim(span.name):
+            continue
+        person = _match(text, span, people)
         if person is not None:
-            if _tokens(span.name) == _tokens(person.name) or people.verbatim(span.name):
+            if _tokens(span.name) == _tokens(person.name):
                 continue
             if _sentence_word(text, span, person):
                 continue
@@ -1768,8 +1810,6 @@ def repair_text(
                     f"name {span.name!r} -> {spelling!r} ({person.source})",
                 )
             )
-            continue
-        if people.verbatim(span.name):
             continue
         tokens = _tokens(span.name)
         if not tokens:
@@ -2383,7 +2423,7 @@ def audit(people: People, texts: list[str]) -> list[str]:
         for span in spans(text):
             if not span.role and people.not_a_person(span.name):
                 continue
-            person = people.match(span.name, span.role)
+            person = _match(text, span, people)
             if person is None:
                 if _is_person_like(span.name, span.role) and not people.verbatim(span.name):
                     lines.append(f"- {span.name}: NO RECORD MATCH (must be a role)")

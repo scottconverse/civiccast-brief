@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from civiccast_brief.article.names import (
+    People,
+    Person,
     fill_roll_call_names,
     fixes,
     load_people,
+    name_issues,
     repair_article,
     repair_text,
 )
@@ -1639,3 +1642,143 @@ def test_city_name_of_reads_city_json_or_gives_empty(tmp_path) -> None:
     assert city_name_of(tmp_path) == ""
     (tmp_path / "city.json").write_text('{"name": "Golden"}', encoding="utf-8")
     assert city_name_of(tmp_path) == "Golden"
+
+
+# A story named the school "Apex" and the check printed "Alex", the first name of a Board of
+# Education member on the roster. A lone capitalised word with no title must not become a
+# person because it sounds a little like a first name.
+BOARD_OF_EDUCATION = load_people(
+    [
+        (
+            roster_from_dict(
+                {
+                    "city": "Superior",
+                    "body": "Board of Education",
+                    "state": "CO",
+                    "members": [
+                        {
+                            "name": "Alex Barlow",
+                            "first": "Alex",
+                            "last": "Barlow",
+                            "role": "Director",
+                        }
+                    ],
+                }
+            ),
+            "cities/superior/rosters/board-of-education.json",
+        )
+    ],
+    {},
+    "",
+)
+
+
+def test_a_lone_word_is_not_a_person_by_a_first_name_sound() -> None:
+    text = "The school Apex serves 500 students."
+    assert repair_text(text, BOARD_OF_EDUCATION) == (text, [])
+    assert name_issues(text, BOARD_OF_EDUCATION) == []
+
+
+def test_a_lone_word_after_the_is_not_a_person_by_a_first_name_sound() -> None:
+    text = "The Apex serves 500 students."
+    assert repair_text(text, BOARD_OF_EDUCATION) == (text, [])
+    assert name_issues(text, BOARD_OF_EDUCATION) == []
+
+
+def test_a_possessive_lone_word_is_not_a_person_by_a_first_name_sound() -> None:
+    text = "Families praised Apex's new gym."
+    assert repair_text(text, BOARD_OF_EDUCATION) == (text, [])
+
+
+# A lone word that only sounds like a surname is still a place when the words around it say
+# so: "at Brownton", "in Brownton", or a place word right after it.
+BROWNING = load_people(
+    [
+        (
+            roster_from_dict(
+                {
+                    "city": "Lyons",
+                    "body": "Board of Trustees",
+                    "state": "CO",
+                    "members": [
+                        {
+                            "name": "Sam Browning",
+                            "first": "Sam",
+                            "last": "Browning",
+                            "role": "Trustee",
+                        }
+                    ],
+                }
+            ),
+            "cities/lyons/roster.json",
+        )
+    ],
+    {},
+    "",
+)
+
+
+def test_a_lone_word_after_at_or_in_is_a_place_not_a_surname() -> None:
+    for text in (
+        "The bus stopped at Brownton.",
+        "The bus stopped in Brownton.",
+        "We walked Brownton trail yesterday.",
+    ):
+        assert repair_text(text, BROWNING) == (text, [])
+        assert fixes(text, BROWNING) == []
+
+
+# An exact run of words the meeting's documents print is printed as written, before any fuzzy
+# match turns it into a record person.
+APEX_RECORD = load_people(
+    [
+        (
+            roster_from_dict(
+                {
+                    "city": "Superior",
+                    "body": "Board of Education",
+                    "state": "CO",
+                    "members": [
+                        {
+                            "name": "Alex Barlow",
+                            "first": "Alex",
+                            "last": "Barlow",
+                            "role": "Director",
+                        }
+                    ],
+                }
+            ),
+            "cities/superior/rosters/board-of-education.json",
+        )
+    ],
+    {
+        "p1": DocPage(
+            "p1", "packet", "https://example.test/packet", 1, "Apex Elementary School report."
+        )
+    },
+    "documents.json",
+)
+
+
+def test_a_verbatim_word_beats_a_fuzzy_match_in_every_replacing_function() -> None:
+    text = "Apex Elementary drew 200 families."
+    assert APEX_RECORD.verbatim("Apex")
+    assert repair_text(text, APEX_RECORD) == (text, [])
+    assert name_issues(text, APEX_RECORD) == []
+    assert fixes(text, APEX_RECORD) == []
+
+
+def test_a_verbatim_run_is_never_taken_for_a_person_to_label() -> None:
+    # A run the record prints keeps its words even when a speech verb follows it, so the label
+    # pass must not swap it for "a speaker".
+    person = Person(
+        name="Alex Barlow",
+        first="Alex",
+        last="Barlow",
+        role="Director",
+        source="documents.json packet p. 1",
+        evidence="Apex Elementary School report.",
+    )
+    people = People(persons=(person,), text="apex elementary school report")
+    text = "Apex Elementary spoke about the new policy."
+    assert repair_text(text, people) == (text, [])

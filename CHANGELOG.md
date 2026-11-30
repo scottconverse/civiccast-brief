@@ -2,6 +2,17 @@
 
 All notable changes to CivicCast Brief. Versions follow the repository's release tags.
 
+## Unreleased
+
+### Writing
+
+- The name check no longer turns a place, program or company into a person. A single capitalised
+  word with no title in front now matches a record name only by exact spelling, or by a fuzzy
+  surname: a school named "Apex" is no longer printed as the Board of Education member "Alex". A
+  lone surname that only sounds like a record name also stays as written when the words around it
+  make it a place ("at Brownton", "in Brownton", "Brownton trail"), and an exact run the meeting's
+  documents print is always kept before any fuzzy match.
+
 ## 0.6.1 — 2026-11-28
 
 ### Install
