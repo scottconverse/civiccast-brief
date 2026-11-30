@@ -296,7 +296,45 @@ def _primegov(source: Source, first: date, last: date, listers: Listers) -> list
 
 
 NO_MEETING_DAY = "the title names no meeting day"
+#: A dateless title may name a month and year ("... - November 2026") and join that month's one
+#: listed meeting for its body. The month can start up to 31 days before the run's first day.
+_LISTED_LOOKBACK = timedelta(days=31)
 _JOIN_LOOKBACK = timedelta(days=2)
+
+_MONTH_YEAR = re.compile(
+    r"\b(january|february|march|april|may|june|july|august|september|october|november|december"
+    r"|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\.?\s*,?\s*(\d{4})\b",
+    re.IGNORECASE,
+)
+_MONTH_NUMBERS = {
+    name: number
+    for number, names in enumerate(
+        (
+            ("january", "jan"),
+            ("february", "feb"),
+            ("march", "mar"),
+            ("april", "apr"),
+            ("may",),
+            ("june", "jun"),
+            ("july", "jul"),
+            ("august", "aug"),
+            ("september", "sept", "sep"),
+            ("october", "oct"),
+            ("november", "nov"),
+            ("december", "dec"),
+        ),
+        start=1,
+    )
+    for name in names
+}
+
+
+def _month_year(title: str) -> tuple[int, int] | None:
+    """The one (year, month) a dateless title names, or None when it names none or several."""
+    named = {
+        (int(year), _MONTH_NUMBERS[month.casefold()]) for month, year in _MONTH_YEAR.findall(title)
+    }
+    return named.pop() if len(named) == 1 else None
 
 
 def _day_reason(title: str, last: date) -> str:
@@ -372,21 +410,17 @@ def _distinguishing_words(title: str) -> set[str]:
 
 
 def _join_dateless_youtube(by_key: dict[str, Found], listed: Sequence[Found]) -> set[str]:
-    """Assign dateless channel videos to nearby listed meetings, one video per day."""
+    """Assign dateless channel videos to listed meetings, one video per day.
+
+    A title that names a month and year and no day joins that month's one listed meeting of its
+    body on or before the day the video was posted. Any other dateless title joins a listed
+    meeting of its body within the two days before it was posted.
+    """
     videos = [
         (key, meeting)
         for key, meeting in by_key.items()
         if key.startswith("youtube:") and meeting.body and meeting.reason == NO_MEETING_DAY
     ]
-    candidates = {
-        key: [
-            meeting
-            for meeting in listed
-            if meeting.body == video.body
-            and video.day - timedelta(days=2) <= meeting.day <= video.day
-        ]
-        for key, video in videos
-    }
     claimed: set[tuple[str, date]] = set()
     assigned: set[str] = set()
 
@@ -395,7 +429,47 @@ def _join_dateless_youtube(by_key: dict[str, Found], listed: Sequence[Found]) ->
         assigned.add(key)
         by_key[key] = replace(video, day=meeting.day, reason="")
 
+    # A date a dated video already holds is not joined to a month title as well.
+    held = {
+        (meeting.body, meeting.day)
+        for key, meeting in by_key.items()
+        if key.startswith("youtube:") and meeting.body and title_day(meeting.title) is not None
+    }
+    # A month title may name a meeting any source lists, not only a documents source.
+    month_listed = [
+        *listed,
+        *[meeting for meeting in by_key.values() if not meeting.video and meeting.body],
+    ]
+    month_videos: dict[str, tuple[int, int]] = {}
     for key, video in videos:
+        month = _month_year(video.title)
+        if month is None:
+            continue
+        month_videos[key] = month
+        year, number = month
+        matches = [
+            meeting
+            for meeting in month_listed
+            if meeting.body == video.body
+            and (meeting.day.year, meeting.day.month) == (year, number)
+            and meeting.day <= video.day
+        ]
+        if len(matches) == 1 and (matches[0].body, matches[0].day) not in claimed | held:
+            assign(key, video, matches[0])
+
+    candidates = {
+        key: [
+            meeting
+            for meeting in listed
+            if meeting.body == video.body and video.day - _JOIN_LOOKBACK <= meeting.day <= video.day
+        ]
+        for key, video in videos
+        if key not in month_videos
+    }
+
+    for key, video in videos:
+        if key in month_videos:
+            continue
         words = _distinguishing_words(video.title)
         matches = [
             meeting
@@ -410,7 +484,7 @@ def _join_dateless_youtube(by_key: dict[str, Found], listed: Sequence[Found]) ->
     while changed:
         changed = False
         for key, video in videos:
-            if key in assigned:
+            if key in assigned or key in month_videos:
                 continue
             remaining = [
                 meeting for meeting in candidates[key] if (meeting.body, meeting.day) not in claimed
@@ -715,10 +789,11 @@ def find_meetings(
             problems.append(f"{source.id}: no reader for {source.kind} sources")
             continue
         for _lister, reader in ready:
-            # Listed sources supply dateless-video join candidates from two days before the
-            # window. A lookback meeting is kept only when a video joins it; otherwise it is
-            # not added to the run.
-            fetch_first = first - _JOIN_LOOKBACK if reader is _listed else first
+            # Listed sources supply dateless-video join candidates from before the window: two
+            # days back, and a month title may reach the start of its month, up to 31 days back.
+            # A lookback meeting is kept only when a video joins it; otherwise it is not added
+            # to the run.
+            fetch_first = first - _LISTED_LOOKBACK if reader is _listed else first
             try:
                 meetings = reader(source, fetch_first, last, listers)
             except Exception as exc:  # noqa: BLE001 - one broken source must not stop the others

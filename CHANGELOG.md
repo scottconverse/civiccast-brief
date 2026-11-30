@@ -2,6 +2,14 @@
 
 All notable changes to CivicCast Brief. Versions follow the repository's release tags.
 
+## Unreleased
+
+### The weekly run
+
+- A channel video titled with only a month and year ("Callahan House Advisory Meeting -
+  November 2026") now joins that body's one listed meeting in that month on or before the day
+  the video was posted, instead of being skipped as having no meeting day.
+
 ## 0.6.1 — 2026-11-28
 
 ### Install

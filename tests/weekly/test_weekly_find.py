@@ -458,6 +458,126 @@ def test_a_channel_video_with_no_meeting_day_in_its_title_is_not_run():
     assert [m.reason for m in found] == ["the title names no meeting day"]
 
 
+MONTH_FIRST, MONTH_LAST = date(2026, 11, 16), date(2026, 11, 22)
+
+
+def _month_case(days, videos, *, first=MONTH_FIRST, last=MONTH_LAST):
+    """A documents source listing TRUSTEES on ``days`` and a channel of that body."""
+    from civiccast_brief.sources import make_source
+
+    town = make_source("civicplus", {"site": "www.townoflyons.com", "bodies": TRUSTEES})
+    channel = Source(kind="youtube", bodies=(TRUSTEES,), channel_id="UC" + "a" * 22)
+    rows = {
+        town.id: [
+            _doc(TRUSTEES, day, "Board of Trustees agenda", f"https://town.test/{day}")
+            for day in days
+        ]
+    }
+
+    def documents(source, first, last):
+        return [row for row in rows[source.id] if first <= row.day <= last]
+
+    listers = Listers(
+        youtube=lambda cid: videos,
+        documents=documents,
+        read_documents=lambda docs: ({"documents": [{"url": d.url} for d in docs]}, []),
+    )
+    return find_meetings([channel, town], first, last, listers)
+
+
+def test_a_month_title_joins_the_one_listed_meeting_of_its_body_in_that_month():
+    """'Callahan House Advisory Meeting - November 2026' posted 16 November, and the body's
+    listed meeting that month was 12 November, before the run's first day."""
+    video = NS(
+        video_id="MMMMMMMMMMM",
+        title="Board of Trustees - November 2026",
+        published="2026-11-16T00:00:00Z",
+    )
+    found, problems = _month_case([date(2026, 11, 12)], [video])
+
+    assert problems == []
+    assert [(m.video, m.body, m.day, m.reason) for m in found] == [
+        ("MMMMMMMMMMM", TRUSTEES, date(2026, 11, 12), "")
+    ]
+    assert found[0].documents()[0]["documents"] == [{"url": "https://town.test/2026-11-12"}]
+
+
+def test_a_month_title_does_not_join_two_listed_meetings_in_that_month():
+    video = NS(
+        video_id="MMMMMMMMMMM",
+        title="Board of Trustees - November 2026",
+        published="2026-11-16T00:00:00Z",
+    )
+    found, _ = _month_case([date(2026, 11, 5), date(2026, 11, 12)], [video])
+
+    assert [(m.video, m.day, m.reason) for m in found] == [
+        ("MMMMMMMMMMM", date(2026, 11, 16), "the title names no meeting day")
+    ]
+
+
+def test_a_month_title_does_not_join_a_listed_meeting_after_the_posting_day():
+    video = NS(
+        video_id="MMMMMMMMMMM",
+        title="Board of Trustees - November 2026",
+        published="2026-11-16T00:00:00Z",
+    )
+    found, _ = _month_case([date(2026, 11, 20)], [video])
+
+    # The video keeps its posting day; the later listed meeting stays a documents-only entry.
+    assert [(m.video, m.day, m.reason) for m in found] == [
+        ("MMMMMMMMMMM", date(2026, 11, 16), "the title names no meeting day"),
+        (
+            "",
+            date(2026, 11, 20),
+            "only the meeting's documents are listed; no source lists its video",
+        ),
+    ]
+
+
+def test_a_month_title_does_not_join_a_day_a_dated_video_already_holds():
+    dated = NS(
+        video_id="DDDDDDDDDDD",
+        title="Board of Trustees Regular Meeting - November 12, 2026",
+        published="2026-11-17T00:00:00Z",
+    )
+    undated = NS(
+        video_id="MMMMMMMMMMM",
+        title="Board of Trustees - November 2026",
+        published="2026-11-16T00:00:00Z",
+    )
+    found, _ = _month_case([date(2026, 11, 12)], [dated, undated])
+    by_video = {m.video: m for m in found if m.video}
+
+    assert (by_video["DDDDDDDDDDD"].day, by_video["DDDDDDDDDDD"].reason) == (
+        date(2026, 11, 12),
+        "",
+    )
+    assert (by_video["MMMMMMMMMMM"].day, by_video["MMMMMMMMMMM"].reason) == (
+        date(2026, 11, 16),
+        "the title names no meeting day",
+    )
+
+
+def test_a_month_title_beyond_the_lookback_makes_nothing_run():
+    """The month started more than 31 days before the run, so its listed meeting is not
+    fetched and the lookback meetings do not become entries of their own."""
+    video = NS(
+        video_id="MMMMMMMMMMM",
+        title="Board of Trustees - November 2026",
+        published="2026-12-16T00:00:00Z",
+    )
+    found, _ = _month_case(
+        [date(2026, 11, 12)],
+        [video],
+        first=date(2026, 12, 16),
+        last=date(2026, 12, 22),
+    )
+
+    assert [(m.video, m.day, m.reason) for m in found] == [
+        ("MMMMMMMMMMM", date(2026, 12, 16), "the title names no meeting day")
+    ]
+
+
 def test_a_video_with_no_meeting_day_stays_unrun_when_another_source_names_its_body():
     """Longmont, 13 November 2026: the channel covers only the council, the portal lists the
     Senior Citizens Advisory Board, and the 'November 2026' video ran and failed."""
