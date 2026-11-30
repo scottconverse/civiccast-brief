@@ -8,7 +8,14 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 - A channel video titled with only a month and year ("Callahan House Advisory Meeting -
   November 2026") now joins that body's one listed meeting in that month on or before the day
-  the video was posted, instead of being skipped as having no meeting day.
+  the video was posted, instead of being skipped as having no meeting day. A PrimeGov meeting
+  before the run's first day is now read as a join candidate too, and the run reaches back two
+  months so the whole month is seen.
+- Two sources listing the same meeting on one day count as one day, not two matches, so a
+  month title can still join it; two meetings of the body on that day block the join only when
+  their titles name different kinds of sitting.
+- A run with no month-title video keeps the normal two-day lookback and does not fetch two
+  months of documents.
 
 ## 0.6.1 — 2026-11-28
 

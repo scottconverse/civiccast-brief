@@ -261,7 +261,9 @@ def _day(value: Any) -> date | None:
 PORTAL_NO_VIDEO = "the portal lists no video for this meeting"
 
 
-def _primegov(source: Source, first: date, last: date, listers: Listers) -> list[Found]:
+def _primegov(
+    source: Source, first: date, last: date, listers: Listers, *, run_first: date | None = None
+) -> list[Found]:
     found: list[Found] = []
     for meeting in listers.primegov(source.url, first, last):  # type: ignore[misc]
         title = str(meeting.title)
@@ -271,8 +273,15 @@ def _primegov(source: Source, first: date, last: date, listers: Listers) -> list
         day = _day(meeting.start)
         if day is None:
             continue
+        # A meeting before the run's first day is only a join candidate: its agenda is fetched
+        # if and when a video joins it, never for a candidate the run passes over.
+        early = run_first is not None and day < run_first
         video = youtube_id(meeting.video_url)
-        agenda = listers.primegov_agenda(source.url, meeting) if listers.primegov_agenda else None
+        agenda = (
+            listers.primegov_agenda(source.url, meeting)
+            if listers.primegov_agenda and not early
+            else None
+        )
         reason = "" if video else PORTAL_NO_VIDEO
         if "cancel" in title.lower():
             reason = "the meeting was cancelled"
@@ -297,9 +306,11 @@ def _primegov(source: Source, first: date, last: date, listers: Listers) -> list
 
 NO_MEETING_DAY = "the title names no meeting day"
 #: A dateless title may name a month and year ("... - November 2026") and join that month's one
-#: listed meeting for its body. The month can start up to 31 days before the run's first day.
-_LISTED_LOOKBACK = timedelta(days=31)
+#: listed meeting for its body. The whole month up to the posting day must be fetched for the
+#: join to be trusted, so a run with a month title reaches back two months; a run without one
+#: keeps the normal two days.
 _JOIN_LOOKBACK = timedelta(days=2)
+_MONTH_LOOKBACK = timedelta(days=62)
 
 _MONTH_YEAR = re.compile(
     r"\b(january|february|march|april|may|june|july|august|september|october|november|december"
@@ -349,9 +360,17 @@ def _day_reason(title: str, last: date) -> str:
     return ""
 
 
-def _youtube(source: Source, first: date, last: date, listers: Listers) -> list[Found]:
+def _youtube(
+    source: Source,
+    first: date,
+    last: date,
+    listers: Listers,
+    *,
+    videos: Sequence[Any] | None = None,
+) -> list[Found]:
     found: list[Found] = []
-    for video in listers.youtube(source.channel_id):  # type: ignore[misc]
+    feed = videos if videos is not None else listers.youtube(source.channel_id)  # type: ignore[misc]
+    for video in feed:
         title = str(video.title)
         posted = _day(video.published)
         # The meeting's day is the one its title names; the video goes up later, often the next
@@ -409,11 +428,16 @@ def _distinguishing_words(title: str) -> set[str]:
     return set(re.findall(r"[a-z]+", title.casefold())) & _DISTINGUISHING_WORDS
 
 
-def _join_dateless_youtube(by_key: dict[str, Found], listed: Sequence[Found]) -> set[str]:
+def _join_dateless_youtube(
+    by_key: dict[str, Found], listed: Sequence[Found], fetched_first: date
+) -> set[str]:
     """Assign dateless channel videos to listed meetings, one video per day.
 
     A title that names a month and year and no day joins that month's one listed meeting of its
-    body on or before the day the video was posted. Any other dateless title joins a listed
+    body on or before the day the video was posted, and only when the whole month from its first
+    day was fetched (``fetched_first``). Two rows for the same meeting in two sources are one
+    match; two meetings of one body on one day are one day too, and block the join only when
+    their titles name different kinds of sitting. Any other dateless title joins a listed
     meeting of its body within the two days before it was posted.
     """
     videos = [
@@ -447,15 +471,26 @@ def _join_dateless_youtube(by_key: dict[str, Found], listed: Sequence[Found]) ->
             continue
         month_videos[key] = month
         year, number = month
-        matches = [
-            meeting
-            for meeting in month_listed
-            if meeting.body == video.body
-            and (meeting.day.year, meeting.day.month) == (year, number)
-            and meeting.day <= video.day
-        ]
-        if len(matches) == 1 and (matches[0].body, matches[0].day) not in claimed | held:
-            assign(key, video, matches[0])
+        # The month's start must have been fetched. Otherwise an earlier meeting of the same
+        # month is unseen and the one day that was fetched is not provably the only one.
+        if fetched_first > date(year, number, 1):
+            continue
+        by_day: dict[date, list[Found]] = {}
+        for meeting in month_listed:
+            if (
+                meeting.body == video.body
+                and (meeting.day.year, meeting.day.month) == (year, number)
+                and meeting.day <= video.day
+            ):
+                by_day.setdefault(meeting.day, []).append(meeting)
+        # One day is one match however many sources list it. Two meetings of the body on that
+        # day are one day too, unless their titles name different kinds of sitting.
+        if len(by_day) != 1:
+            continue
+        [(day, same_day)] = by_day.items()
+        kinds = {frozenset(_distinguishing_words(meeting.title)) for meeting in same_day}
+        if len(kinds) == 1 and (video.body, day) not in claimed | held:
+            assign(key, video, same_day[0])
 
     candidates = {
         key: [
@@ -763,6 +798,56 @@ def _one_video_per_meeting(by_key: dict[str, Found], city: str) -> None:
         by_key[key] = replace(meeting, reason=reason)
 
 
+def _month_title_needs_lookback(
+    source: Source,
+    videos: Sequence[Any],
+    first: date,
+    last: date,
+    city_bodies: Sequence[str],
+    listers: Listers,
+) -> bool:
+    """Whether a video in the run names a month and year and no day, and so needs its month
+    fetched whole. Only such a video widens the lookback; every other run keeps two days."""
+    for video in videos:
+        title = str(video.title)
+        posted = _day(video.published)
+        if posted is None or not first <= posted <= last:
+            continue
+        if title_day(title) is not None or _month_year(title) is None:
+            continue
+        if match_body(title, city_bodies, listers.city) or _only_body(title, source, listers):
+            return True
+    return False
+
+
+def _drop_lookback_candidates(by_key: dict[str, Found], candidates: set[str]) -> None:
+    """Remove a dated meeting read from before the window unless a video joined it.
+
+    Such a meeting is a join candidate only, never a run of its own. A video that joined its day
+    keeps its agenda and documents."""
+    for key in list(candidates):
+        meeting = by_key.get(key)
+        if meeting is None:
+            continue  # a portal join already merged it into the video
+        same = [
+            other_key
+            for other_key, other in by_key.items()
+            if other_key not in candidates
+            and other.body == meeting.body
+            and other.day == meeting.day
+            and other.video
+            and not other.reason
+        ]
+        if len(same) == 1:
+            held = by_key[same[0]]
+            by_key[same[0]] = replace(
+                held,
+                agenda=held.agenda or meeting.agenda,
+                documents=_chain(held.documents, meeting.documents),
+            )
+        del by_key[key]
+
+
 def find_meetings(
     sources: Sequence[Source], first: date, last: date, listers: Listers
 ) -> tuple[list[Found], list[str]]:
@@ -772,7 +857,26 @@ def find_meetings(
     problems: list[str] = []
     listed: list[Found] = []
     city_bodies = sorted({b for s in sources for b in s.bodies})
-    for source in sources:
+    # The channel feeds are read first, so a month title can widen the lookback before the
+    # listings are fetched. Without a month title the normal two days are used, and a weekly
+    # run does not fetch two months of documents.
+    youtube_reads: dict[int, Sequence[Any]] = {}
+    youtube_errors: dict[int, Exception] = {}
+    lookback = _JOIN_LOOKBACK
+    if listers.youtube is not None:
+        for index, source in enumerate(sources):
+            if source.kind != "youtube":
+                continue
+            try:
+                videos = listers.youtube(source.channel_id)
+            except Exception as exc:  # noqa: BLE001 - reported where the source is read
+                youtube_errors[index] = exc
+                continue
+            youtube_reads[index] = videos
+            if _month_title_needs_lookback(source, videos, first, last, city_bodies, listers):
+                lookback = _MONTH_LOOKBACK
+    candidates: set[str] = set()
+    for index, source in enumerate(sources):
         readers: list[tuple[str, Any]] = []
         if source.kind in LISTED_KINDS:
             readers.append(("documents", _listed))
@@ -789,19 +893,32 @@ def find_meetings(
             problems.append(f"{source.id}: no reader for {source.kind} sources")
             continue
         for _lister, reader in ready:
-            # Listed sources supply dateless-video join candidates from before the window: two
-            # days back, and a month title may reach the start of its month, up to 31 days back.
-            # A lookback meeting is kept only when a video joins it; otherwise it is not added
-            # to the run.
-            fetch_first = first - _LISTED_LOOKBACK if reader is _listed else first
+            # A listed source is read from the lookback day, so a dateless video can join a
+            # meeting before the window. PrimeGov is too, but only when a month title widens the
+            # lookback: with none, it is read from ``first`` as before. A meeting before
+            # ``first`` is only a join candidate; it is added to the run only if a video joins it.
+            fetch_first = first
+            if reader is _listed or (reader is _primegov and lookback == _MONTH_LOOKBACK):
+                fetch_first = first - lookback
             try:
-                meetings = reader(source, fetch_first, last, listers)
+                if reader is _youtube:
+                    if index in youtube_errors:
+                        raise youtube_errors[index]
+                    meetings = _youtube(
+                        source, fetch_first, last, listers, videos=youtube_reads.get(index)
+                    )
+                elif reader is _primegov:
+                    meetings = _primegov(source, fetch_first, last, listers, run_first=first)
+                else:
+                    meetings = reader(source, fetch_first, last, listers)
             except Exception as exc:  # noqa: BLE001 - one broken source must not stop the others
                 problems.append(f"{source.id}: {exc}")
                 continue
             if reader is _listed:
                 listed += meetings
                 continue
+            if reader is _primegov:
+                candidates |= {meeting.key for meeting in meetings if meeting.day < first}
             if source.kind == "youtube":
                 meetings = [_city_body(m, city_bodies, last, listers.city) for m in meetings]
                 # A video that names no body and does not read as a meeting is not one: a news
@@ -823,9 +940,10 @@ def find_meetings(
                     )
                 elif held.documents is None and meeting.documents is not None:
                     by_key[meeting.key] = replace(held, documents=meeting.documents)
-    joined = _join_dateless_youtube(by_key, listed)
+    joined = _join_dateless_youtube(by_key, listed, first - lookback)
     _join_portal_documents(by_key, listers.city)
     _one_video_per_meeting(by_key, listers.city)
+    _drop_lookback_candidates(by_key, candidates)
     # Documents go with the body's video meeting that day; a day with none is its own entry.
     for meeting in listed:
         same = [

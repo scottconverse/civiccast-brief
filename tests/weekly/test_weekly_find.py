@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace as NS
 
 from civiccast_brief.sources import Source
@@ -558,16 +558,141 @@ def test_a_month_title_does_not_join_a_day_a_dated_video_already_holds():
     )
 
 
-def test_a_month_title_beyond_the_lookback_makes_nothing_run():
-    """The month started more than 31 days before the run, so its listed meeting is not
-    fetched and the lookback meetings do not become entries of their own."""
+def test_a_month_title_joins_a_primegov_meeting_before_the_run():
+    """A run 14..27 November and a 'November 2026' video posted 16 November: the portal's
+    12 November meeting is before the window, yet it is the one to join and must be read."""
+    council = _meeting("City Council Regular Meeting", datetime(2026, 11, 12, 18, 0))
+    video = NS(
+        video_id="MMMMMMMMMMM",
+        title="City Council - November 2026",
+        published="2026-11-16T00:00:00Z",
+    )
+    agenda_asked = []
+
+    def primegov(url, first, last):
+        day = date(2026, 11, 12)
+        return [council] if first <= day <= last else []
+
+    listers = Listers(
+        primegov=primegov,
+        primegov_agenda=lambda url, m: agenda_asked.append(m) or None,
+        youtube=lambda cid: [video],
+    )
+    found, problems = find_meetings(
+        [PORTAL, CHANNEL], date(2026, 11, 14), date(2026, 11, 27), listers
+    )
+
+    assert problems == []
+    assert [(m.video, m.body, m.day, m.reason) for m in found] == [
+        ("MMMMMMMMMMM", COUNCIL, date(2026, 11, 12), "")
+    ]
+    # A lookback meeting's agenda is not fetched unless a video joins it.
+    assert agenda_asked == []
+
+
+def test_a_month_title_is_not_joined_on_a_partly_fetched_month():
+    """A 16 December run used to reach back only to 15 November. The month's 5 November
+    meeting was unseen, so the 20 November one looked like the month's only meeting and the
+    title wrongly joined it. Reaching back two months shows both days, so no join is made."""
     video = NS(
         video_id="MMMMMMMMMMM",
         title="Board of Trustees - November 2026",
         published="2026-12-16T00:00:00Z",
     )
     found, _ = _month_case(
-        [date(2026, 11, 12)],
+        [date(2026, 11, 5), date(2026, 11, 20)],
+        [video],
+        first=date(2026, 12, 16),
+        last=date(2026, 12, 22),
+    )
+
+    assert [(m.video, m.day, m.reason) for m in found] == [
+        ("MMMMMMMMMMM", date(2026, 12, 16), "the title names no meeting day")
+    ]
+
+
+def test_a_month_title_joins_when_two_sources_list_the_same_meeting():
+    """One meeting on 20 November appears in PrimeGov and in a documents page. They are one
+    day, not two matches, so the month title joins it."""
+    from civiccast_brief.sources import make_source
+
+    portal = Source(kind="primegov", bodies=(TRUSTEES,), url="https://town.primegov.com")
+    town = make_source("civicplus", {"site": "www.townoflyons.com", "bodies": TRUSTEES})
+    day = date(2026, 11, 20)
+    portal_meeting = _meeting("Board of Trustees Regular Meeting", datetime(2026, 11, 20, 18, 0))
+    video = NS(
+        video_id="MMMMMMMMMMM",
+        title="Board of Trustees - November 2026",
+        published="2026-11-22T00:00:00Z",
+    )
+    rows = {
+        town.id: [
+            _doc(TRUSTEES, day, "Board of Trustees Regular Meeting agenda", "https://town.test/a")
+        ]
+    }
+    listers = Listers(
+        primegov=lambda url, first, last: [portal_meeting] if first <= day <= last else [],
+        youtube=lambda cid: [video],
+        documents=lambda source, first, last: [
+            row for row in rows[source.id] if first <= row.day <= last
+        ],
+        read_documents=lambda docs: ({"documents": [{"url": d.url} for d in docs]}, []),
+    )
+    found, problems = find_meetings([town, portal, CHANNEL], MONTH_FIRST, MONTH_LAST, listers)
+
+    assert problems == []
+    assert [(m.video, m.body, m.day, m.reason) for m in found] == [
+        ("MMMMMMMMMMM", TRUSTEES, day, "")
+    ]
+    assert found[0].documents()[0]["documents"] == [{"url": "https://town.test/a"}]
+
+
+def test_without_a_month_title_the_readers_get_mains_first_day():
+    """No month-title video: listed sources keep the two-day lookback and PrimeGov starts at
+    the run's first day, exactly as on main."""
+    from civiccast_brief.sources import make_source
+
+    portal = Source(kind="primegov", bodies=(TRUSTEES,), url="https://town.primegov.com")
+    town = make_source("civicplus", {"site": "www.townoflyons.com", "bodies": TRUSTEES})
+    video = NS(
+        video_id="DDDDDDDDDDD",
+        title="Board of Trustees Regular Meeting",
+        published="2026-11-18T00:00:00Z",
+    )
+    seen = {}
+
+    def primegov(url, first, last):
+        seen["primegov"] = first
+        return []
+
+    def documents(source, first, last):
+        seen["documents"] = first
+        return []
+
+    listers = Listers(
+        primegov=primegov,
+        documents=documents,
+        read_documents=lambda docs: ({"documents": []}, []),
+        youtube=lambda cid: [video],
+    )
+    find_meetings([portal, town, CHANNEL], MONTH_FIRST, MONTH_LAST, listers)
+
+    assert seen == {
+        "primegov": MONTH_FIRST,
+        "documents": MONTH_FIRST - timedelta(days=2),
+    }
+
+
+def test_a_month_title_beyond_the_lookback_makes_nothing_run():
+    """The named month started before the two-month lookback, so it was not fetched whole and
+    the join is not made."""
+    video = NS(
+        video_id="MMMMMMMMMMM",
+        title="Board of Trustees - September 2026",
+        published="2026-12-16T00:00:00Z",
+    )
+    found, _ = _month_case(
+        [date(2026, 9, 12)],
         [video],
         first=date(2026, 12, 16),
         last=date(2026, 12, 22),
