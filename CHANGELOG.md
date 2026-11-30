@@ -17,8 +17,12 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - `python -m civiccast_brief.site live-check --cities cities.json` (read only) reports each live
   city whose newest weekly or publish run did not reach its site: an old run with no deploy, a
   run that says nothing deployed, a failed upload, a failed deploy, items in the local feed that
-  the live feed lacks, or an unreadable live feed. A run still going is not a problem, and a
-  later hand deploy that put every item on the site is accepted.
+  the live feed lacks, or an unreadable live feed. A run's age comes from its log name's start
+  time (local time), and the newest log is the one that started last. A run still going is not a
+  problem: it ends at a "deploy exit code", "nothing deployed" or "upload failed" line, or, after a
+  "weekly run exit code" or "publish exit code" line, once it has not written for 60 minutes (the
+  wrapper uploads and deploys after that line); a stitching error line does not end it. A later
+  hand deploy that put every item on the site is accepted.
 - `ops/live-check.ps1` runs that check, shows one Windows notification when a city has a
   problem, and rebuilds and deploys the home page (with `--count-live`) only when it changed.
 

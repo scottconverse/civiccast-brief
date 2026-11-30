@@ -167,12 +167,18 @@ def test_the_command_line_takes_count_live(tmp_path: Path) -> None:
 # --- live-check ------------------------------------------------------------------------------
 
 
+def _stamp(hours: float) -> str:
+    """The log-name stamp of a run that started ``hours`` before NOW, in local time."""
+    return (NOW - timedelta(hours=hours)).astimezone().strftime("%Y-%m-%d_%H%M")
+
+
 def _city_folder(
     tmp_path: Path,
     *,
     log_name: str | None,
     log_text: str,
     age_hours: float,
+    mtime_hours: float | None = None,
     local: list[tuple[str, str]] | None = None,
 ) -> Path:
     folder = tmp_path / "weekly-boulder"
@@ -181,7 +187,8 @@ def _city_folder(
     if log_name is not None:
         log = logs / log_name
         log.write_text(log_text, encoding="utf-8")
-        stamp = (NOW - timedelta(hours=age_hours)).timestamp()
+        written = age_hours if mtime_hours is None else mtime_hours
+        stamp = (NOW - timedelta(hours=written)).timestamp()
         os.utime(log, (stamp, stamp))
     site = folder / "live" / "site"
     site.mkdir(parents=True)
@@ -208,7 +215,7 @@ ZONING = ("Board reviews zoning", _guid("boulder", "2026-11-10-boulder-planning-
 def test_a_deployed_run_with_matching_feeds_is_ok(tmp_path: Path) -> None:
     folder = _city_folder(
         tmp_path,
-        log_name="2026-11-28_2300.log",
+        log_name=f"{_stamp(37)}.log",
         log_text="deploy exit code 0\n",
         age_hours=37,
         local=[BUDGET],
@@ -219,7 +226,7 @@ def test_a_deployed_run_with_matching_feeds_is_ok(tmp_path: Path) -> None:
 def test_an_old_log_with_no_deploy_is_a_problem(tmp_path: Path) -> None:
     folder = _city_folder(
         tmp_path,
-        log_name="2026-11-28_2300.log",
+        log_name=f"{_stamp(37)}.log",
         log_text="weekly run started\nweekly run exit code 0\n",
         age_hours=37,
         local=[BUDGET],
@@ -232,7 +239,7 @@ def test_an_old_log_with_no_deploy_is_a_problem(tmp_path: Path) -> None:
 def test_a_still_running_run_is_not_a_problem(tmp_path: Path) -> None:
     folder = _city_folder(
         tmp_path,
-        log_name="2026-11-30_0900.log",
+        log_name=f"{_stamp(3)}.log",
         log_text="weekly run started\n",
         age_hours=3,
         local=[BUDGET],
@@ -243,7 +250,7 @@ def test_a_still_running_run_is_not_a_problem(tmp_path: Path) -> None:
 def test_a_killed_run_is_seen_in_the_feed_difference(tmp_path: Path) -> None:
     folder = _city_folder(
         tmp_path,
-        log_name="2026-11-28_2300.log",
+        log_name=f"{_stamp(37)}.log",
         log_text="weekly run started\nweekly run exit code 0\n",
         age_hours=37,
         local=[BUDGET, ZONING],
@@ -257,7 +264,7 @@ def test_a_killed_run_is_seen_in_the_feed_difference(tmp_path: Path) -> None:
 def test_a_later_hand_deploy_fixes_a_killed_run(tmp_path: Path) -> None:
     folder = _city_folder(
         tmp_path,
-        log_name="2026-11-28_2300.log",
+        log_name=f"{_stamp(37)}.log",
         log_text="weekly run started\nweekly run exit code 0\n",
         age_hours=37,
         local=[BUDGET],
@@ -276,7 +283,7 @@ def test_a_later_hand_deploy_fixes_a_killed_run(tmp_path: Path) -> None:
 def test_the_log_says_what_went_wrong(tmp_path: Path, log_text: str, message: str) -> None:
     folder = _city_folder(
         tmp_path,
-        log_name="publish-2026-11-30_0900.log",
+        log_name=f"publish-{_stamp(2)}.log",
         log_text=log_text,
         age_hours=2,
         local=[BUDGET],
@@ -289,7 +296,7 @@ def test_the_log_says_what_went_wrong(tmp_path: Path, log_text: str, message: st
 def test_an_unreadable_live_feed_is_a_problem(tmp_path: Path) -> None:
     folder = _city_folder(
         tmp_path,
-        log_name="2026-11-30_0900.log",
+        log_name=f"{_stamp(2)}.log",
         log_text="deploy exit code 0\n",
         age_hours=2,
         local=[BUDGET],
@@ -325,7 +332,7 @@ def test_the_exit_code_is_one_when_a_city_has_a_problem(
 ) -> None:
     folder = _city_folder(
         tmp_path,
-        log_name="2026-11-28_2300.log",
+        log_name=f"{_stamp(37)}.log",
         log_text="weekly run started\n",
         age_hours=37,
         local=[BUDGET, ZONING],
@@ -335,3 +342,81 @@ def test_the_exit_code_is_one_when_a_city_has_a_problem(
     assert code == 1
     assert "Boulder: " in output
     assert "missing 1 item(s)" in output
+
+
+# --- start time and what ends a run ----------------------------------------------------------
+
+
+def test_the_start_comes_from_the_log_name_not_the_last_write(tmp_path: Path) -> None:
+    folder = _city_folder(
+        tmp_path,
+        log_name=f"{_stamp(37)}.log",
+        log_text="weekly run started\n",
+        age_hours=2,  # last written 2 hours ago
+        local=[BUDGET, ZONING],
+    )
+    problems = _check(folder, [BUDGET])
+    assert problems is not None
+    assert any("started 37 hours ago" in problem for problem in problems), problems
+
+
+def test_the_newest_log_is_the_one_that_started_last(tmp_path: Path) -> None:
+    folder = _city_folder(
+        tmp_path,
+        log_name=f"{_stamp(40)}.log",
+        log_text="site not built in this run; nothing deployed\n",
+        age_hours=0,  # rewritten just now
+        local=[BUDGET],
+    )
+    logs = folder / "live" / "logs"
+    newer = logs / f"{_stamp(30)}.log"
+    newer.write_text("deploy exit code 0\n", encoding="utf-8")
+    stamp = (NOW - timedelta(hours=20)).timestamp()
+    os.utime(newer, (stamp, stamp))
+    assert _check(folder, [BUDGET]) == []
+
+
+def test_between_the_wrapper_exit_and_the_deploy_is_not_a_problem(tmp_path: Path) -> None:
+    folder = _city_folder(
+        tmp_path,
+        log_name=f"{_stamp(5 / 60)}.log",
+        log_text="weekly run started\nweekly run exit code 0\n",
+        age_hours=5 / 60,
+        local=[BUDGET, ZONING],
+    )
+    assert _check(folder, [BUDGET]) == []
+
+
+def test_two_hours_past_the_wrapper_exit_a_feed_difference_is_a_problem(tmp_path: Path) -> None:
+    folder = _city_folder(
+        tmp_path,
+        log_name=f"{_stamp(2)}.log",
+        log_text="weekly run started\nweekly run exit code 0\n",
+        age_hours=2,
+        local=[BUDGET, ZONING],
+    )
+    problems = _check(folder, [BUDGET])
+    assert problems is not None
+    assert any("missing 1 item(s)" in problem for problem in problems), problems
+
+
+def test_a_stitching_error_line_does_not_end_a_run(tmp_path: Path) -> None:
+    folder = _city_folder(
+        tmp_path,
+        log_name=f"{_stamp(3)}.log",
+        log_text=("weekly run started\nstitching boulder/a.mp3 failed with exit code 3221225794\n"),
+        age_hours=3,
+        local=[BUDGET, ZONING],
+    )
+    assert _check(folder, [BUDGET]) == []
+
+
+def test_a_silent_log_with_no_end_line_is_still_running(tmp_path: Path) -> None:
+    folder = _city_folder(
+        tmp_path,
+        log_name=f"{_stamp(3)}.log",
+        log_text="weekly run started\n",
+        age_hours=3,
+        local=[BUDGET, ZONING],
+    )
+    assert _check(folder, [BUDGET]) == []

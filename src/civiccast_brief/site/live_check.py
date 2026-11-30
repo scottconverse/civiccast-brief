@@ -5,9 +5,14 @@
 ``<folder>\\live\\logs`` and compares ``<folder>\\live\\site\\feed.xml`` with the live feed at
 ``https://<slug>.civiccastbrief.org/feed.xml``. Nothing is written and nothing is deployed.
 
-A run still going (a log younger than 20 hours with no exit line) is not a problem, and neither
-is a feed difference while it runs. A later hand deploy fixes a killed run: if the newest log has
-no deploy line but the live feed has every item of the local feed, the city is OK.
+A log's start time comes from its name (``publish-?YYYY-MM-DD_HHMM``, local time), not its last
+write, and the newest log is the one that started last. A run still going (started under 20 hours
+ago with no end line) is not a problem, and neither is a feed difference while it runs. A run is
+over when the log has a "deploy exit code", "nothing deployed" or "upload failed" line; if it has
+a "weekly run exit code" or "publish exit code" line (the wrapper writes it before it uploads and
+deploys) then a log left unwritten for 60 minutes is over too. A stitching error line is not an
+end line. A later hand deploy fixes a killed run: if the newest log has no deploy line but the
+live feed has every item of the local feed, the city is OK.
 
 The same feed reader gives the home page its meeting count (``site home --count-live``): one
 count per distinct meeting, never the story and the audio of one meeting twice, and never a
@@ -32,6 +37,8 @@ from civiccast_brief.site.titles import MONTHS_SHORT
 
 #: How long a run may go before it is late.
 STALE = timedelta(hours=20)
+#: A run with a wrapper exit line that has not written for this long is over.
+SILENT = timedelta(minutes=60)
 #: The seconds a feed read may take before it counts as unreadable.
 TIMEOUT_S = 20
 #: A roundup's id ends in this (episode/build.py's meeting_slug), so its guid says so.
@@ -39,6 +46,10 @@ ROUNDUP_SUFFIX = "-weekly-roundup"
 LOG_NAME_RE = re.compile(r"^(publish-)?\d{4}-\d{2}-\d{2}_\d{4}\.log$")
 LOG_STAMP_RE = re.compile(r"^(?:publish-)?(?P<date>\d{4}-\d{2}-\d{2})_(?P<time>\d{4})\.log$")
 DEPLOY_CODE_RE = re.compile(r"deploy exit code (-?\d+)")
+#: Lines the wrapper writes last: once one is in the log, the run is over.
+END_LINES = ("deploy exit code", "nothing deployed", "upload failed")
+#: The wrapper writes one of these, then uploads media and deploys.
+WRAPPER_EXIT_RE = re.compile(r"(?:weekly run|publish) exit code")
 MEETING_DATE_RE = re.compile(r"^(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})(?:-|$)")
 
 Fetcher = Callable[[str], str]
@@ -171,8 +182,22 @@ def load_cities(path: Path) -> tuple[LiveCity, ...]:
     return tuple(cities)
 
 
+def log_start(log: Path) -> datetime:
+    """When the run that wrote ``log`` started: its name's local time, else its file time."""
+    match = LOG_STAMP_RE.match(log.name)
+    if match is not None:
+        try:
+            started = datetime.strptime(f"{match['date']} {match['time']}", "%Y-%m-%d %H%M")
+        except ValueError:
+            pass
+        else:
+            # The stamp is local time, as the wrapper wrote it.
+            return started.astimezone(UTC)
+    return datetime.fromtimestamp(log.stat().st_mtime, tz=UTC)
+
+
 def newest_log(logs: Path) -> Path | None:
-    """The newest weekly or publish log in ``logs``, by its file time."""
+    """The weekly or publish log in ``logs`` that started last."""
     if not logs.is_dir():
         return None
     found = [
@@ -180,7 +205,7 @@ def newest_log(logs: Path) -> Path | None:
         for path in logs.iterdir()
         if path.is_file() and LOG_NAME_RE.match(path.name) and LOG_STAMP_RE.match(path.name)
     ]
-    return max(found, key=lambda path: path.stat().st_mtime, default=None)
+    return max(found, key=log_start, default=None)
 
 
 def _local_items(folder: Path) -> tuple[FeedItem, ...]:
@@ -209,7 +234,8 @@ def check_city(
         return None
     text = log.read_text(encoding="utf-8", errors="replace")
     lowered = text.lower()
-    age = now - datetime.fromtimestamp(log.stat().st_mtime, tz=UTC)
+    age = now - log_start(log)
+    silent = now - datetime.fromtimestamp(log.stat().st_mtime, tz=UTC)
     local = _local_items(city.folder)
 
     problems: list[str] = []
@@ -222,8 +248,14 @@ def check_city(
         problems.append(f"the newest run's deploy failed (exit code {failed[0]})")
 
     has_deploy_line = "deploy exit code" in lowered
-    has_exit_line = "exit code" in lowered
-    still_running = age <= STALE and not has_exit_line
+    has_end_line = any(marker in lowered for marker in END_LINES)
+    if has_end_line or age > STALE:
+        still_running = False
+    elif silent < SILENT:
+        still_running = True
+    else:
+        # Past its last write: over once the wrapper said the run ended, else still going.
+        still_running = WRAPPER_EXIT_RE.search(lowered) is None
 
     live: tuple[FeedItem, ...] | None = None
     live_problem: str | None = None

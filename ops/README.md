@@ -38,8 +38,12 @@ log in `<folder>\live\logs` and compares `<folder>\live\site\feed.xml` with
 `https://<slug>.civiccastbrief.org/feed.xml`. It reports a run older than 20 hours with no deploy
 line, a run that says "nothing deployed", "upload failed" or a non-zero deploy exit code, local
 feed items the live feed lacks (with the count and up to three titles), and a live feed it cannot
-read. A run still going (log younger than 20 hours with no exit line) is not a problem, and a
-later hand deploy that put every local item on the site makes a killed run OK. A city with no log
+read. A run's age comes from its log name's start time (local time), and the newest log is the one
+that started last. A run still going (started under 20 hours ago with no end line) is not a
+problem: it ends at a "deploy exit code", "nothing deployed" or "upload failed" line, or, after a
+"weekly run exit code" or "publish exit code" line, once the log has not been written for 60
+minutes (the wrapper uploads and deploys after that line); a stitching error line does not end it.
+A later hand deploy that put every local item on the site makes a killed run OK. A city with no log
 is skipped. It exits 0 when every city is OK and 1 otherwise.
 
 `stage.ps1 -Tier Dev|Test -City <city>` runs a change on a copy of a city before the live sites;
