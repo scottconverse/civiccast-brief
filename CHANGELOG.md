@@ -12,6 +12,11 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   lone surname that only sounds like a record name also stays as written when the words around it
   make it a place ("at Brownton", "in Brownton", "Brownton trail"), and an exact run the meeting's
   documents print is always kept before any fuzzy match.
+- A misheard name is no longer silent. A lone word that only sounds like a record name is still
+  printed as written, but it now gets a `name check:` report naming the near record person ("may
+  be a place or a misheard name"), so a person can check it. A near-exact surname in a place's
+  surroundings ("the Larson plan", "in Larson's view") is still corrected to the record spelling,
+  as before, unless a place, body or company word follows it.
 
 ## 0.6.1 — 2026-11-28
 

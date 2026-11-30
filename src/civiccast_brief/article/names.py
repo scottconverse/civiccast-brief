@@ -1301,13 +1301,42 @@ def _thing_context(text: str, span: Span) -> bool:
     return after is not None and after.group(1).lower() in _NON_PERSON_TAIL
 
 
+#: A place, body or company word after a lone word still makes it a thing even when it is a
+#: near-exact surname ("the Apex school", "at Boulder creek"). A plan, program or event word
+#: does not: f997edb fixed "the Larson plan", and a person's surname before a plan is theirs.
+_THING_TAIL = _PLACE_WORDS | _COMPANY_WORDS | _NOT_NAME_WORDS
+
+
+def _thing_tail_follows(text: str, span: Span) -> bool:
+    """Whether a place, body or company word stands right after a lone printed word."""
+    after = re.match(r"\s+([A-Za-z][A-Za-z'’\-]*)", text[span.end :])
+    return after is not None and after.group(1).lower() in _THING_TAIL
+
+
+def _near_surname(word: str, person: Person) -> bool:
+    """Whether a lone word is a one-letter misspelling of the person's surname.
+
+    A strict bar: the spelling ratio is at least 0.83 and the first letter is the same. This
+    keeps the fix f997edb made in a place's surroundings ("the Larson plan", "in Larson's
+    view") without restoring the looser first-name and short-word matches that printed a
+    place as a person.
+    """
+    return any(
+        _ratio(word, token) >= 0.83 and word[:1].lower() == token[:1].lower()
+        for token in _tokens(person.last)
+    )
+
+
 def _names_a_thing(text: str, span: Span, person: Person) -> bool:
     """A lone word with no title that only *sounds* like a surname, in a place's surroundings."""
     tokens = _tokens(span.name)
     if span.role or len(tokens) != 1:
         return False
     exact = {_normal(token) for token in (*_tokens(person.last), *_tokens(person.first))}
-    return tokens[0] not in exact and _thing_context(text, span)
+    if tokens[0] in exact or not _thing_context(text, span):
+        return False
+    # A near-exact surname keeps the f997edb fix unless a place, body or company word follows.
+    return not (_near_surname(tokens[0], person) and not _thing_tail_follows(text, span))
 
 
 def _match(text: str, span: Span, people: People) -> Person | None:
@@ -1316,6 +1345,50 @@ def _match(text: str, span: Span, people: People) -> Person | None:
     if person is not None and _names_a_thing(text, span, person):
         return None
     return person
+
+
+#: The spelling bar a lone titleless word had on f997edb: it could match a record first or
+#: surname name by spelling alone. Round 1 stopped that first-name match and stopped a
+#: place-like lone word matching, so such a word goes unreported now.
+_LONE_FUZZY = 0.72
+
+
+def _fuzzy_lone_person(span: Span, people: People) -> Person | None:
+    """The record person a lone word sounded like on f997edb, or None.
+
+    Round 1 removed a lone word's fuzzy first-name match ("Apex" for "Alex") and a place-like
+    lone word's match at all ("at Silverton"). Such a word is printed as written now, but it
+    may be a place or a misheard name, so a person must check it. This repeats the f997edb
+    match to name the near record person in that report. Only a lone word with no title.
+    """
+    tokens = _tokens(span.name)
+    if span.role or len(tokens) != 1:
+        return None
+    word = tokens[0]
+    if word.endswith(_PLACE_SUFFIXES):
+        return None
+    best: tuple[float, Person] | None = None
+    for person in people.persons:
+        if person.exact_only:
+            continue
+        candidates = [*_tokens(person.last), *_tokens(person.first)]
+        if not candidates:
+            continue
+        ratio = max((_ratio(word, token) for token in candidates if token), default=0.0)
+        skeleton = any(
+            _skeleton(word) == _skeleton(token) and min(len(word), len(token)) >= 6
+            for token in candidates
+            if token
+        )
+        if skeleton and ratio >= 0.6:
+            score = 0.80
+        elif ratio >= _LONE_FUZZY:
+            score = 0.78
+        else:
+            continue
+        if best is None or score > best[0]:
+            best = (score, person)
+    return best[1] if best else None
 
 
 def spans(text: str) -> list[Span]:
@@ -1809,6 +1882,15 @@ def repair_text(
                     spelling,
                     f"name {span.name!r} -> {spelling!r} ({person.source})",
                 )
+            )
+            continue
+        # A lone word the record does not match may still be a place or a misheard name. It is
+        # never rewritten; it is reported so a person checks it against the near record name.
+        near = _fuzzy_lone_person(span, people)
+        if near is not None:
+            changes.append(
+                f"name {span.name!r} may be a place or a misheard name, check against "
+                f"{near.name!r} ({near.source}); left as printed"
             )
             continue
         tokens = _tokens(span.name)

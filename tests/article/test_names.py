@@ -1675,19 +1675,27 @@ BOARD_OF_EDUCATION = load_people(
 
 def test_a_lone_word_is_not_a_person_by_a_first_name_sound() -> None:
     text = "The school Apex serves 500 students."
-    assert repair_text(text, BOARD_OF_EDUCATION) == (text, [])
+    out, changes = repair_text(text, BOARD_OF_EDUCATION)
+    # The word is never changed to the record's "Alex", but it is reported for a person to
+    # check: a lone word that only sounds like a first name may be a place or a misheard name.
+    assert out == text
+    assert any("may be a place or a misheard name" in change for change in changes)
     assert name_issues(text, BOARD_OF_EDUCATION) == []
 
 
 def test_a_lone_word_after_the_is_not_a_person_by_a_first_name_sound() -> None:
     text = "The Apex serves 500 students."
-    assert repair_text(text, BOARD_OF_EDUCATION) == (text, [])
+    out, changes = repair_text(text, BOARD_OF_EDUCATION)
+    assert out == text
+    assert any("may be a place or a misheard name" in change for change in changes)
     assert name_issues(text, BOARD_OF_EDUCATION) == []
 
 
 def test_a_possessive_lone_word_is_not_a_person_by_a_first_name_sound() -> None:
     text = "Families praised Apex's new gym."
-    assert repair_text(text, BOARD_OF_EDUCATION) == (text, [])
+    out, changes = repair_text(text, BOARD_OF_EDUCATION)
+    assert out == text
+    assert any("may be a place or a misheard name" in change for change in changes)
 
 
 # A lone word that only sounds like a surname is still a place when the words around it say
@@ -1724,7 +1732,10 @@ def test_a_lone_word_after_at_or_in_is_a_place_not_a_surname() -> None:
         "The bus stopped in Brownton.",
         "We walked Brownton trail yesterday.",
     ):
-        assert repair_text(text, BROWNING) == (text, [])
+        out, changes = repair_text(text, BROWNING)
+        # The place keeps its spelling; the near record surname is named in a report instead.
+        assert out == text
+        assert any("may be a place or a misheard name" in change for change in changes)
         assert fixes(text, BROWNING) == []
 
 
@@ -1782,3 +1793,93 @@ def test_a_verbatim_run_is_never_taken_for_a_person_to_label() -> None:
     people = People(persons=(person,), text="apex elementary school report")
     text = "Apex Elementary spoke about the new policy."
     assert repair_text(text, people) == (text, [])
+
+
+# Round 2: a misheard name must not become invisible. A near-exact surname after the/at/in/near
+# is still fixed (f997edb did); every other lone word f997edb matched is reported, never
+# rewritten, so a person checks whether it is a place or a misheard name. Apex is never Alex.
+NAMED = load_people(
+    [
+        (
+            roster_from_dict(
+                {
+                    "city": "Superior",
+                    "body": "Town Council",
+                    "state": "CO",
+                    "members": [
+                        {
+                            "name": "Jenn Kaaoush",
+                            "first": "Jenn",
+                            "last": "Kaaoush",
+                            "role": "Mayor Pro Tem",
+                        },
+                        {
+                            "name": "Alex Martinez",
+                            "first": "Alex",
+                            "last": "Martinez",
+                            "role": "Council Member",
+                        },
+                        {
+                            "name": "Laura Larsen",
+                            "first": "Laura",
+                            "last": "Larsen",
+                            "role": "Council Member",
+                        },
+                        {
+                            "name": "Sam Silverman",
+                            "first": "Sam",
+                            "last": "Silverman",
+                            "role": "Council Member",
+                        },
+                    ],
+                }
+            ),
+            "roster.json",
+        )
+    ],
+    {},
+    "",
+)
+
+_REPORT = "may be a place or a misheard name"
+
+
+def test_a_lone_near_surname_is_fixed_and_every_other_lone_word_is_only_reported() -> None:
+    cases = [
+        # (text, repaired text, fixed from the record?, reported?)
+        (
+            "The motion came from the Kaoush side.",
+            "The motion came from the Kaaoush side.",
+            True,
+            True,
+        ),
+        (
+            "A resident asked about the Larson plan.",
+            "A resident asked about the Larsen plan.",
+            True,
+            True,
+        ),
+        ("It passed in Larson's view.", "It passed in Larsen's view.", True, True),
+        ("They thanked Alec for the work.", "They thanked Alec for the work.", False, True),
+        ("Alec asked about parking.", "Alec asked about parking.", False, True),
+        ("Students toured Apex on Monday.", "Students toured Apex on Monday.", False, True),
+        ("Students toured the Apex school.", "Students toured the Apex school.", False, True),
+        ("a show at Silverton", "a show at Silverton", False, True),
+        # A place word right after a near surname still makes it a thing: not fixed, reported.
+        ("The Kaoush school is new.", "The Kaoush school is new.", False, True),
+    ]
+    for text, expected, fixed, reported in cases:
+        out, changes = repair_text(text, NAMED)
+        assert out == expected, (text, out)
+        assert bool(changes) is reported, (text, changes)
+        if fixed:
+            assert any("->" in change for change in changes), (text, changes)
+            assert not any(_REPORT in change for change in changes), (text, changes)
+        else:
+            assert any(_REPORT in change for change in changes), (text, changes)
+            # A reported word is never rewritten, and it never blocks the check.
+            assert name_issues(text, NAMED) == [], (text, name_issues(text, NAMED))
+    # The school stays a school: Apex is never printed as the member's first name.
+    for text in ("Students toured Apex on Monday.", "Students toured the Apex school."):
+        out, _ = repair_text(text, NAMED)
+        assert "Alex" not in out, (text, out)
