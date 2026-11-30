@@ -26,6 +26,27 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - `ops/live-check.ps1` runs that check, shows one Windows notification when a city has a
   problem, and rebuilds and deploys the home page (with `--count-live`) only when it changed.
 
+### The weekly run
+
+- A channel video titled with only a month and year ("Callahan House Advisory Meeting -
+  November 2026") now joins that body's one listed meeting in that month on or before the day
+  the video was posted, instead of being skipped as having no meeting day. A PrimeGov meeting
+  before the run's first day is now read as a join candidate too, and the run reaches back two
+  months so the whole month is seen.
+- Two sources listing the same meeting on one day count as one day, not two matches, so a
+  month title can still join it; two meetings of the body on that day block the join only when
+  their titles name different kinds of sitting.
+- A run with no month-title video keeps the normal two-day lookback and does not fetch two
+  months of documents.
+- A PrimeGov meeting from before the run is kept apart from the run's meetings, so widening the
+  lookback can no longer drop a channel video or mark an in-run video a duplicate. Its agenda and
+  documents now go to the video a month title joins to it.
+- A title that writes a body's "&" as nothing ("Parks, Recreation Open Space") now names the
+  same body ("Parks, Recreation & Open Space").
+- A title that leaves out which of two bodies it means ("Longmont Housing Authority Board" for
+  the Advisory Board or the Board of Commissioners) matches neither, and its line names both
+  bodies instead of guessing.
+
 ## 0.6.1 — 2026-11-28
 
 ### Install
