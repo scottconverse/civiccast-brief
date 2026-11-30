@@ -246,11 +246,11 @@ jobs:
             $uvDir = (& $uv python dir).Trim()
             $homeLine = Select-String -Path $pyvenv -Pattern '^home\s*=\s*(.+)$' | Select-Object -First 1
             if (-not $homeLine) { throw "no home line in $pyvenv" }
-            $home = $homeLine.Matches[0].Groups[1].Value.Trim()
-            if (-not $home.StartsWith($uvDir, [System.StringComparison]::OrdinalIgnoreCase)) {
-              throw "pyvenv.cfg home '$home' is not under uv's python dir '$uvDir'"
+            $pyHome = $homeLine.Matches[0].Groups[1].Value.Trim()
+            if (-not $pyHome.StartsWith($uvDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+              throw "pyvenv.cfg home '$pyHome' is not under uv's python dir '$uvDir'"
             }
-            "home: $home (under $uvDir)"
+            "home: $pyHome (under $uvDir)"
             if (-not (Select-String -Path $installLog -Pattern 'ok: Python' -Quiet)) {
               throw "install.log has no 'ok: ' line for uv sync's Python"
             }
