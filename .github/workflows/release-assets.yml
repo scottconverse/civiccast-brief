@@ -283,6 +283,33 @@ jobs:
             Invoke-Uninstall
             if (Test-Path -LiteralPath $app) { throw "the uninstaller left the app folder after the repair: $app" }
             "uninstalled: the repaired app folder is gone"
+
+            # 5. A failed install. install.ps1 refuses an app folder that holds other files, so
+            #    Setup.exe must exit non-zero, leave no desk shortcut, keep the file and record
+            #    install.ps1's reason. Invoke-Setup throws on a non-zero code, so call Setup
+            #    directly here, with a limit so a message box cannot hang the job.
+            New-Item -ItemType Directory -Force $app | Out-Null
+            $notOurs = Join-Path $app 'not-ours.txt'
+            Set-Content -LiteralPath $notOurs -Value 'not ours'
+            $p = Start-Process -FilePath $exe -PassThru -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$setupLog"
+            )
+            if (-not $p.WaitForExit(600000)) {
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              throw 'Setup.exe did not finish within 10 minutes on a failed install'
+            }
+            "Setup.exe exit code on a failed install: $($p.ExitCode)"
+            if ($p.ExitCode -eq 0) { throw 'Setup.exe exited 0 when install.ps1 refused the folder' }
+            if (Test-Path -LiteralPath $shortcut) { throw "Setup.exe left a shortcut after a failed install: $shortcut" }
+            if (-not (Test-Path -LiteralPath $notOurs)) { throw 'Setup.exe deleted app\not-ours.txt' }
+            if (-not (Select-String -Path $installLog -Pattern 'already holds other files' -Quiet)) {
+              throw 'install.log does not hold install.ps1''s reason'
+            }
+            "failed install: non-zero exit, no shortcut, not-ours.txt kept, the log names the reason"
+
+            Invoke-Uninstall
+            if (Test-Path -LiteralPath $app) { throw "the uninstaller left the app folder after a failed install: $app" }
+            "uninstalled: the failed install's folder is gone"
           } catch {
             Write-Host "::error::$($_.Exception.Message)"
             foreach ($log in @($installLog, $setupLog)) {

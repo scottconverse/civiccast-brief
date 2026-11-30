@@ -14,6 +14,12 @@
 ;
 ; User data in %USERPROFILE%\Documents\CivicCast Brief is never touched, by Setup or by the
 ; uninstaller. The uninstaller removes the app code and the shortcut only.
+;
+; The [Code] section runs install.ps1 itself. Inno ignores a [Run] entry's exit code: a failed
+; install.ps1 said "Installation process succeeded" in Setup's log and Setup still exited 0.
+; The code below runs the same command at ssPostInstall, keeps the exit code, fails the run
+; (GetCustomSetupExitCode returns 1), removes the desk shortcut when there is no desk.cmd to
+; point at, and makes the Finished page name the install log.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -57,8 +63,7 @@ Source: "{#SourceDir}\stop-desk.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{userprograms}\CivicCast Brief desk"; Filename: "{localappdata}\CivicCastBrief\app\desk.cmd"
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\run-install.ps1"" -InstallScript ""{app}\install.ps1"" -LogPath ""{localappdata}\CivicCastBrief\install.log"""; Flags: runhidden waituntilterminated; StatusMsg: "Installing CivicCast Brief. This downloads Python, the app and ffmpeg and takes a few minutes..."
-Filename: "{localappdata}\CivicCastBrief\app\desk.cmd"; Description: "Open the editor desk"; Flags: postinstall nowait skipifsilent shellexec
+Filename: "{localappdata}\CivicCastBrief\app\desk.cmd"; Description: "Open the editor desk"; Flags: postinstall nowait skipifsilent shellexec; Check: OpenDeskWanted
 
 ; Stop the desk before its files are deleted. The launcher's real Python is a child process,
 ; so a plain file delete would fail and the desk would keep running; stop-desk.ps1 stops the
@@ -68,3 +73,53 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Fil
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\CivicCastBrief\app"
+
+[Code]
+var
+  InstallFailed: Boolean;
+
+function OpenDeskWanted: Boolean;
+begin
+  Result := not InstallFailed;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Args: String;
+  Code: Integer;
+  Ok: Boolean;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+  WizardForm.StatusLabel.Caption := 'Installing CivicCast Brief. This downloads Python, the app and ffmpeg and takes a few minutes...';
+  Args := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\run-install.ps1') +
+    '" -InstallScript "' + ExpandConstant('{app}\install.ps1') +
+    '" -LogPath "' + ExpandConstant('{localappdata}\CivicCastBrief\install.log') + '"';
+  if WizardSilent then
+    Args := Args + ' -Quiet';
+  Ok := Exec('powershell.exe', Args, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if not Ok then
+    Code := -1;
+  InstallFailed := (not Ok) or (Code <> 0);
+  Log('run-install.ps1 exit code: ' + IntToStr(Code));
+  if InstallFailed and not FileExists(ExpandConstant('{localappdata}\CivicCastBrief\app\desk.cmd')) then
+    DeleteFile(ExpandConstant('{userprograms}\CivicCast Brief desk.lnk'));
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and InstallFailed then
+  begin
+    WizardForm.FinishedHeadingLabel.Caption := 'CivicCast Brief did not finish installing';
+    WizardForm.FinishedLabel.Caption := 'The install did not finish. See the log:' + #13#10 +
+      ExpandConstant('{localappdata}\CivicCastBrief\install.log');
+  end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if InstallFailed then
+    Result := 1
+  else
+    Result := 0;
+end;

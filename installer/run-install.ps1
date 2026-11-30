@@ -14,7 +14,10 @@ param(
     [string]$InstallScript,
     # Where the whole of install.ps1's output and this script's own messages go.
     [Parameter(Mandatory = $true)]
-    [string]$LogPath
+    [string]$LogPath,
+    # Suppress the failure message box. Setup passes this for a silent (unattended) run, where a
+    # box would wait for nobody; the log is the only report then.
+    [switch]$Quiet
 )
 
 $ErrorActionPreference = 'Stop'
@@ -95,7 +98,7 @@ try {
 }
 
 if ($null -ne $failure) {
-    if (Test-InteractiveSession) {
+    if ((Test-InteractiveSession) -and -not $Quiet) {
         Show-Failure("CivicCast Brief did not finish installing. See the log: $LogPath")
     }
 }
