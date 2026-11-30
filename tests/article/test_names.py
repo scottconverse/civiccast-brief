@@ -1966,3 +1966,15 @@ def test_a_quoted_lone_name_keeps_its_round_two_behaviour() -> None:
         assert out == text, (text, out)
         assert changes, (text, changes)
         assert name_issues(text, NAMED) == [], (text, name_issues(text, NAMED))
+
+
+def test_a_labelled_name_stays_hidden_whatever_words_stand_around_it() -> None:
+    for tail in (
+        "It passed in Alix's view.",
+        "Staff met at Alix's home.",
+        "Interest in Alix grew.",
+        "The vote was near Alix.",
+    ):
+        out, _ = repair_text(f"Resident Dana Alix said no. {tail}", NAMED)
+        assert "Alix" not in out
+        assert "Alex" not in out

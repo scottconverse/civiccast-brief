@@ -1415,11 +1415,12 @@ def _lone_person_context(
     tokens = _tokens(span.name)
     if span.role or len(tokens) != 1:
         return False
+    if known and tokens[0] in known:
+        # An earlier mention in this story lost its name to a label and this is its surname,
+        # whatever words stand around it ("in Alix's view", "at Quill's home").
+        return True
     if _thing_context(text, span):
         return False
-    if known and tokens[0] in known:
-        # An earlier mention in this story lost its name to a label and this is its surname.
-        return True
     if _fuzzy_lone_person(span, people) is None:
         return False
     before = text[max(0, span.lead_start - 70) : span.lead_start]
