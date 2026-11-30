@@ -558,6 +558,223 @@ def test_a_month_title_does_not_join_a_day_a_dated_video_already_holds():
     )
 
 
+def test_an_early_primegov_meeting_never_takes_a_channel_videos_key():
+    """An early portal meeting with its own video id used to sit in by_key under that video's
+    key, so a month title widening the lookback dropped a meeting the channel found."""
+    portal = Source(kind="primegov", bodies=(COUNCIL, PZ), url="https://longmont.primegov.com")
+    channel = Source(kind="youtube", bodies=(COUNCIL,), channel_id="UC" + "a" * 22)
+    early = _meeting(
+        "City Council Regular Meeting",
+        datetime(2026, 11, 12, 18, 0),
+        "https://www.youtube.com/watch?v=VVVVVVVVVVV",
+    )
+    month = NS(
+        video_id="MMMMMMMMMMM",
+        title="Planning and Zoning Commission - November 2026",
+        published="2026-11-16T00:00:00Z",
+    )
+    found_video = NS(
+        video_id="VVVVVVVVVVV",
+        title="City Council Regular Meeting - November 12, 2026",
+        published="2026-11-14T00:00:00Z",
+    )
+    listers = Listers(
+        primegov=lambda url, first, last: [early] if first <= early.start.date() <= last else [],
+        youtube=lambda cid: [month, found_video],
+    )
+    found, problems = find_meetings(
+        [portal, channel], date(2026, 11, 14), date(2026, 11, 27), listers
+    )
+
+    assert problems == []
+    by_video = {m.video: m for m in found}
+    assert (by_video["VVVVVVVVVVV"].day, by_video["VVVVVVVVVVV"].reason) == (
+        date(2026, 11, 12),
+        "",
+    )
+
+
+def test_an_early_primegov_meeting_does_not_mark_an_in_run_video_a_duplicate():
+    """The early portal entry and the channel's upload were two videos of the day; the upload was
+    marked a duplicate of the early one, and the early one was then dropped, losing the run."""
+    portal = Source(kind="primegov", bodies=(COUNCIL, PZ), url="https://longmont.primegov.com")
+    channel = Source(kind="youtube", bodies=(COUNCIL,), channel_id="UC" + "a" * 22)
+    early = _meeting(
+        "City Council Regular Meeting",
+        datetime(2026, 11, 12, 18, 0),
+        "https://www.youtube.com/watch?v=EEEEEEEEEEE",
+    )
+    month = NS(
+        video_id="MMMMMMMMMMM",
+        title="Planning and Zoning Commission - November 2026",
+        published="2026-11-16T00:00:00Z",
+    )
+    upload = NS(
+        video_id="CCCCCCCCCCC",
+        title="City Council Regular Meeting - November 12, 2026",
+        published="2026-11-15T00:00:00Z",
+    )
+    listers = Listers(
+        primegov=lambda url, first, last: [early] if first <= early.start.date() <= last else [],
+        youtube=lambda cid: [month, upload],
+    )
+    found, problems = find_meetings(
+        [portal, channel], date(2026, 11, 14), date(2026, 11, 27), listers
+    )
+
+    assert problems == []
+    by_video = {m.video: m for m in found}
+    assert (by_video["CCCCCCCCCCC"].day, by_video["CCCCCCCCCCC"].reason) == (date(2026, 11, 12), "")
+
+
+def test_a_month_title_widened_lookback_changes_nothing_but_its_own_video():
+    """Defects 1 and 2: a lookback meeting must never change any other meeting in the run."""
+    portal = Source(kind="primegov", bodies=(COUNCIL, PZ), url="https://longmont.primegov.com")
+    channel = Source(kind="youtube", bodies=(COUNCIL,), channel_id="UC" + "a" * 22)
+    with_video = _meeting(
+        "City Council Regular Meeting",
+        datetime(2026, 11, 12, 18, 0),
+        "https://www.youtube.com/watch?v=VVVVVVVVVVV",
+    )
+    no_video = _meeting("City Council Study Session", datetime(2026, 11, 9, 18, 0))
+    in_run = _meeting("City Council Regular Meeting", datetime(2026, 11, 17, 18, 0))
+    upload = NS(
+        video_id="VVVVVVVVVVV",
+        title="City Council Regular Meeting - November 12, 2026",
+        published="2026-11-14T00:00:00Z",
+    )
+    another = NS(
+        video_id="WWWWWWWWWWW",
+        title="City Council Study Session - November 17, 2026",
+        published="2026-11-18T00:00:00Z",
+    )
+    month = NS(
+        video_id="MMMMMMMMMMM",
+        title="Planning and Zoning Commission - November 2026",
+        published="2026-11-16T00:00:00Z",
+    )
+
+    def run(videos):
+        listers = Listers(
+            primegov=lambda url, first, last: [
+                m for m in (with_video, no_video, in_run) if first <= m.start.date() <= last
+            ],
+            youtube=lambda cid: videos,
+        )
+        return find_meetings([portal, channel], date(2026, 11, 14), date(2026, 11, 27), listers)
+
+    base, _ = run([upload, another])
+    widened, _ = run([month, upload, another])
+
+    def shape(meetings):
+        return sorted(
+            (m.key, m.day, m.body, m.reason) for m in meetings if m.video != "MMMMMMMMMMM"
+        )
+
+    assert shape(widened) == shape(base)
+    assert {m.video for m in widened} - {m.video for m in base} == {"MMMMMMMMMMM"}
+
+
+def test_an_early_meeting_a_month_title_joins_gives_its_agenda_and_documents_now():
+    """The joined early meeting used to stay in by_key, never have its agenda fetched, and lose
+    its documents when the lookback candidate was dropped."""
+    portal = Source(kind="primegov", bodies=(COUNCIL,), url="https://longmont.primegov.com")
+    channel = Source(kind="youtube", bodies=(COUNCIL,), channel_id="UC" + "a" * 22)
+    early = _meeting("City Council Regular Meeting", datetime(2026, 11, 12, 18, 0))
+    month = NS(
+        video_id="MMMMMMMMMMM",
+        title="City Council - November 2026",
+        published="2026-11-16T00:00:00Z",
+    )
+    agenda = Agenda("https://longmont.primegov.com/agenda/12", ("1. Call to order",))
+    asked = []
+
+    def documents(url, meeting, body):
+        return {"format": 1, "documents": [{"url": "https://longmont.test/packet"}]}, ["packet"]
+
+    listers = Listers(
+        primegov=lambda url, first, last: [early] if first <= early.start.date() <= last else [],
+        primegov_agenda=lambda url, m: asked.append(m) or agenda,
+        primegov_documents=documents,
+        youtube=lambda cid: [month],
+    )
+    found, problems = find_meetings(
+        [portal, channel], date(2026, 11, 14), date(2026, 11, 27), listers
+    )
+
+    assert problems == []
+    assert [(m.video, m.body, m.day, m.reason) for m in found] == [
+        ("MMMMMMMMMMM", COUNCIL, date(2026, 11, 12), "")
+    ]
+    assert asked == [early]
+    assert found[0].agenda == agenda
+    assert found[0].documents() == (
+        {"format": 1, "documents": [{"url": "https://longmont.test/packet"}]},
+        ["packet"],
+    )
+
+
+def test_a_title_that_leaves_out_the_ampersand_still_names_the_body():
+    """Bodies write "&" where a title writes nothing: "Parks, Recreation Open Space" for
+    "Parks, Recreation & Open Space"."""
+    parks = "Parks, Recreation & Open Space Advisory Board"
+    channel = Source(kind="youtube", bodies=(parks,), channel_id="UC" + "a" * 22)
+    video = NS(
+        video_id="PPPPPPPPPPP",
+        title="Parks, Recreation Open Space Advisory Board Meeting November 19th, 2026",
+        published="2026-11-20T00:00:00Z",
+    )
+    found, _ = find_meetings(
+        [channel], date(2026, 11, 16), date(2026, 11, 22), Listers(youtube=lambda cid: [video])
+    )
+    assert [(m.body, m.day, m.reason) for m in found] == [(parks, date(2026, 11, 19), "")]
+
+
+def test_a_title_with_an_ampersand_names_a_body_with_or_without_it():
+    tdm = "Boulder Junction Access District TDM & Parking"
+    channel = Source(kind="youtube", bodies=(tdm,), channel_id="UC" + "a" * 22)
+    video = NS(
+        video_id="TTTTTTTTTTT",
+        title="11-18-26 Boulder Junction Access District - TDM & Parking Joint Meeting",
+        published="2026-11-19T00:00:00Z",
+    )
+    found, _ = find_meetings(
+        [channel], date(2026, 11, 16), date(2026, 11, 22), Listers(youtube=lambda cid: [video])
+    )
+    assert [(m.body, m.day, m.reason) for m in found] == [(tdm, date(2026, 11, 18), "")]
+
+
+def test_an_ambiguous_housing_authority_title_names_neither_body_and_says_so():
+    """Longmont's 10 November 2026 channel title named the "Housing Authority Board", which is
+    the Advisory Board or the Board of Commissioners; it must not be guessed."""
+    advisory = "Longmont Housing Authority Advisory Board"
+    commissioners = "Longmont Housing Authority Board of Commissioners"
+    channel = Source(kind="youtube", bodies=(COUNCIL,), channel_id="UC" + "a" * 22)
+    portal = Source(kind="primegov", bodies=(advisory, commissioners), url="https://l.test")
+    ambiguous = NS(
+        video_id="HHHHHHHHHHH",
+        title="Longmont Housing Authority Board Meeting, Nov. 10, 2026",
+        published="2026-11-10T00:00:00Z",
+    )
+    commissioners_video = NS(
+        video_id="KKKKKKKKKKK",
+        title="Longmont Housing Authority Board of Commissioners Meeting, Nov. 10, 2026",
+        published="2026-11-10T00:00:00Z",
+    )
+    listers = Listers(primegov=lambda url, first, last: [], youtube=lambda cid: [
+        ambiguous, commissioners_video
+    ], city="Longmont")  # fmt: skip
+    found, problems = find_meetings([portal, channel], FIRST, LAST, listers)
+
+    assert problems == []
+    by_video = {m.video: m for m in found}
+    assert by_video["HHHHHHHHHHH"].body == ""
+    assert by_video["HHHHHHHHHHH"].reason == (
+        f"the title does not say which body it is: {advisory} or {commissioners}"
+    )
+    assert (by_video["KKKKKKKKKKK"].body, by_video["KKKKKKKKKKK"].reason) == (commissioners, "")
+
+
 def test_a_month_title_joins_a_primegov_meeting_before_the_run():
     """A run 14..27 November and a 'November 2026' video posted 16 November: the portal's
     12 November meeting is before the window, yet it is the one to join and must be read."""
@@ -573,9 +790,10 @@ def test_a_month_title_joins_a_primegov_meeting_before_the_run():
         day = date(2026, 11, 12)
         return [council] if first <= day <= last else []
 
+    agenda = Agenda("https://longmont.primegov.com/agenda/12", ("1. Call to order",))
     listers = Listers(
         primegov=primegov,
-        primegov_agenda=lambda url, m: agenda_asked.append(m) or None,
+        primegov_agenda=lambda url, m: agenda_asked.append(m) or agenda,
         youtube=lambda cid: [video],
     )
     found, problems = find_meetings(
@@ -586,8 +804,9 @@ def test_a_month_title_joins_a_primegov_meeting_before_the_run():
     assert [(m.video, m.body, m.day, m.reason) for m in found] == [
         ("MMMMMMMMMMM", COUNCIL, date(2026, 11, 12), "")
     ]
-    # A lookback meeting's agenda is not fetched unless a video joins it.
-    assert agenda_asked == []
+    # A lookback meeting's agenda is fetched only because a video joined it, and goes with it.
+    assert agenda_asked == [council]
+    assert found[0].agenda == agenda
 
 
 def test_a_month_title_is_not_joined_on_a_partly_fetched_month():

@@ -16,6 +16,14 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   their titles name different kinds of sitting.
 - A run with no month-title video keeps the normal two-day lookback and does not fetch two
   months of documents.
+- A PrimeGov meeting from before the run is kept apart from the run's meetings, so widening the
+  lookback can no longer drop a channel video or mark an in-run video a duplicate. Its agenda and
+  documents now go to the video a month title joins to it.
+- A title that writes a body's "&" as nothing ("Parks, Recreation Open Space") now names the
+  same body ("Parks, Recreation & Open Space").
+- A title that leaves out which of two bodies it means ("Longmont Housing Authority Board" for
+  the Advisory Board or the Board of Commissioners) matches neither, and its line names both
+  bodies instead of guessing.
 
 ## 0.6.1 — 2026-11-28
 

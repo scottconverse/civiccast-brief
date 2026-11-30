@@ -78,6 +78,11 @@ class Found:
     #: The source's public caption file (usually VTT), when it exposes one.
     captions_url: str = ""
     agenda: Agenda | None = None
+    #: Fetches the agenda when called, for a meeting read from before the window: its agenda is
+    #: fetched only if a month title joins a video to it.
+    agenda_fetch: Callable[[], Agenda | None] | None = field(
+        default=None, compare=False, repr=False
+    )
     #: Fetches the meeting's documents when called: (documents.json data, report lines). None
     #: when the source lists no documents (a channel or an archive).
     documents: Callable[[], tuple[dict[str, Any], list[str]]] | None = field(
@@ -136,28 +141,54 @@ def _fold(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
 
 
+def _without_and(text: str) -> str:
+    """``text`` folded with "and" dropped: a title may write "Parks, Recreation & Open Space" as
+    "Parks, Recreation Open Space", leaving out the "&" the body names."""
+    return " ".join(w for w in _fold(text).split() if w != "and")
+
+
 def match_body(title: str, bodies: Iterable[str], city: str = "") -> str:
     """The listed body a title names, or "" when it names none of them.
 
     The body the title names must be the listed body, or the listed body must appear in the
     title as whole words. When several do, the longest wins ("Planning and Zoning Commission"
     over "Commission"). A title may also leave off the city's name and a trailing "Meeting",
-    by the same rule as ``city check`` (``citybuild.read.shortened_match``).
+    by the same rule as ``city check`` (``citybuild.read.shortened_match``). "and" and "&" are
+    the same word, and a title may leave it out altogether.
     """
     hits: list[str] = []
     # Also without a short name in parentheses: "Longmont Housing Authority(LHA) Advisory Board".
     for text in dict.fromkeys((title, re.sub(r"\s*\([^)]*\)\s*", " ", title))):
         named = _fold(body_name(text))
         folded = f" {_fold(text)} "
+        no_and_named = f" {_without_and(body_name(text))} "
+        no_and_folded = f" {_without_and(text)} "
         lowered = " ".join(text.casefold().split())
         hits += [
             b
             for b in bodies
-            if _fold(b) == named or f" {_fold(b)} " in folded or shortened_match(b, lowered, city)
+            if _fold(b) == named
+            or f" {_fold(b)} " in folded
+            or shortened_match(b, lowered, city)
+            or f" {_without_and(b)} " == no_and_named
+            or f" {_without_and(b)} " in no_and_folded
         ]
     if hits:
         return max(hits, key=len)
     return _core_match(title, bodies, city) or _initials_match(title, bodies)
+
+
+def ambiguous_body(title: str, bodies: Iterable[str], city: str = "") -> tuple[str, ...]:
+    """The listed bodies a title could equally name, when it names no one of them.
+
+    "Longmont Housing Authority Board" names neither the "... Advisory Board" nor the "... Board
+    of Commissioners": both have the core "housing authority" and the title does not say which.
+    Reported so the run says so, instead of guessing.
+    """
+    bodies = list(bodies)
+    if match_body(title, bodies, city):
+        return ()
+    return tuple(_core_candidates(title, bodies, city))
 
 
 #: Words that say what kind of body it is, not which one. A channel and a portal often write one
@@ -178,17 +209,17 @@ def _core(text: str, city: str, *, title: bool = False) -> list[str]:
     return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words]
 
 
-def _core_match(title: str, bodies: Iterable[str], city: str) -> str:
-    """The one listed body whose core words are the core of the body the title names.
+def _core_candidates(title: str, bodies: Iterable[str], city: str) -> list[str]:
+    """The listed bodies whose core words are the longest core of the body the title names.
 
     "Water Advisory Board - October 2026" names "Water Board". A body of two or more core words
     may also start a longer name: "Housing and Human Services Advisory Education Hearing" names
     "Housing and Human Service Advisory Board". Two bodies with one core ("Longmont Housing
-    Authority Advisory Board" and "... Board of Commissioners") match neither.
+    Authority Advisory Board" and "... Board of Commissioners") both come back.
     """
     named = _core(re.sub(r"\([^)]*\)", " ", body_name(title)), city, title=True)
     if not named:
-        return ""
+        return []
     hits = []
     for body in bodies:
         core = _core(re.sub(r"\([^)]*\)", " ", body), city)
@@ -197,9 +228,14 @@ def _core_match(title: str, bodies: Iterable[str], city: str) -> str:
         if core == named or (len(core) >= 2 and named[: len(core)] == core):
             hits.append((len(core), body))
     if not hits:
-        return ""
+        return []
     best = max(n for n, _ in hits)
-    top = [b for n, b in hits if n == best]
+    return [b for n, b in hits if n == best]
+
+
+def _core_match(title: str, bodies: Iterable[str], city: str) -> str:
+    """The one listed body whose core words are the core of the body the title names, or ""."""
+    top = _core_candidates(title, bodies, city)
     return top[0] if len(top) == 1 else ""
 
 
@@ -273,15 +309,17 @@ def _primegov(
         day = _day(meeting.start)
         if day is None:
             continue
-        # A meeting before the run's first day is only a join candidate: its agenda is fetched
-        # if and when a video joins it, never for a candidate the run passes over.
+        # A meeting before the run's first day is only a month-title join candidate: its agenda is
+        # fetched if and when a video joins it, never for a meeting the run passes over.
         early = run_first is not None and day < run_first
         video = youtube_id(meeting.video_url)
-        agenda = (
-            listers.primegov_agenda(source.url, meeting)
-            if listers.primegov_agenda and not early
-            else None
-        )
+        agenda = None
+        agenda_fetch = None
+        if listers.primegov_agenda is not None:
+            if early:
+                agenda_fetch = partial(listers.primegov_agenda, source.url, meeting)
+            else:
+                agenda = listers.primegov_agenda(source.url, meeting)
         reason = "" if video else PORTAL_NO_VIDEO
         if "cancel" in title.lower():
             reason = "the meeting was cancelled"
@@ -297,6 +335,7 @@ def _primegov(
                 source.id,
                 video,
                 agenda=agenda,
+                agenda_fetch=agenda_fetch,
                 documents=documents,
                 reason=reason,
             )
@@ -429,7 +468,10 @@ def _distinguishing_words(title: str) -> set[str]:
 
 
 def _join_dateless_youtube(
-    by_key: dict[str, Found], listed: Sequence[Found], fetched_first: date
+    by_key: dict[str, Found],
+    listed: Sequence[Found],
+    early: Sequence[Found],
+    fetched_first: date,
 ) -> set[str]:
     """Assign dateless channel videos to listed meetings, one video per day.
 
@@ -439,6 +481,10 @@ def _join_dateless_youtube(
     match; two meetings of one body on one day are one day too, and block the join only when
     their titles name different kinds of sitting. Any other dateless title joins a listed
     meeting of its body within the two days before it was posted.
+
+    ``early`` are PrimeGov meetings from before the window. They are month candidates only: one
+    that a month title joins gives its agenda and documents to the video, and never appears as a
+    meeting of its own.
     """
     videos = [
         (key, meeting)
@@ -447,11 +493,24 @@ def _join_dateless_youtube(
     ]
     claimed: set[tuple[str, date]] = set()
     assigned: set[str] = set()
+    early_ids = {id(meeting) for meeting in early}
 
     def assign(key: str, video: Found, meeting: Found) -> None:
         claimed.add((meeting.body, meeting.day))
         assigned.add(key)
-        by_key[key] = replace(video, day=meeting.day, reason="")
+        joined = replace(video, day=meeting.day, reason="")
+        if id(meeting) in early_ids:
+            # An early meeting is not in the run on its own, so its records are merged now, its
+            # agenda fetched only because a video joined it.
+            agenda = meeting.agenda
+            if agenda is None and meeting.agenda_fetch is not None:
+                agenda = meeting.agenda_fetch()
+            joined = replace(
+                joined,
+                agenda=joined.agenda or agenda,
+                documents=_chain(joined.documents, meeting.documents),
+            )
+        by_key[key] = joined
 
     # A date a dated video already holds is not joined to a month title as well.
     held = {
@@ -462,6 +521,7 @@ def _join_dateless_youtube(
     # A month title may name a meeting any source lists, not only a documents source.
     month_listed = [
         *listed,
+        *early,
         *[meeting for meeting in by_key.values() if not meeting.video and meeting.body],
     ]
     month_videos: dict[str, tuple[int, int]] = {}
@@ -679,6 +739,14 @@ LISTED_KINDS = ("laserfiche", "civicplus", "civicclerk", "escribe", "civicweb", 
 VIDEO_KINDS = ("civicclerk", "escribe", "vimeo")
 
 
+def _no_body_reason(title: str, city_bodies: Sequence[str], city: str) -> str:
+    """Why a video names no body, saying which bodies it could be when it is ambiguous."""
+    near = ambiguous_body(title, city_bodies, city)
+    if near:
+        return f"the title does not say which body it is: {' or '.join(near)}"
+    return f"the title names no body this source covers ({body_name(title)})"
+
+
 def _city_body(meeting: Found, city_bodies: Sequence[str], last: date, city: str = "") -> Found:
     """A channel video whose title names a body another of the city's sources lists."""
     if meeting.body:
@@ -820,34 +888,6 @@ def _month_title_needs_lookback(
     return False
 
 
-def _drop_lookback_candidates(by_key: dict[str, Found], candidates: set[str]) -> None:
-    """Remove a dated meeting read from before the window unless a video joined it.
-
-    Such a meeting is a join candidate only, never a run of its own. A video that joined its day
-    keeps its agenda and documents."""
-    for key in list(candidates):
-        meeting = by_key.get(key)
-        if meeting is None:
-            continue  # a portal join already merged it into the video
-        same = [
-            other_key
-            for other_key, other in by_key.items()
-            if other_key not in candidates
-            and other.body == meeting.body
-            and other.day == meeting.day
-            and other.video
-            and not other.reason
-        ]
-        if len(same) == 1:
-            held = by_key[same[0]]
-            by_key[same[0]] = replace(
-                held,
-                agenda=held.agenda or meeting.agenda,
-                documents=_chain(held.documents, meeting.documents),
-            )
-        del by_key[key]
-
-
 def find_meetings(
     sources: Sequence[Source], first: date, last: date, listers: Listers
 ) -> tuple[list[Found], list[str]]:
@@ -875,7 +915,10 @@ def find_meetings(
             youtube_reads[index] = videos
             if _month_title_needs_lookback(source, videos, first, last, city_bodies, listers):
                 lookback = _MONTH_LOOKBACK
-    candidates: set[str] = set()
+    # PrimeGov meetings from before the window are month-title join candidates only. They are
+    # kept apart, never in ``by_key``, so a lookback meeting can never take a video's key, join
+    # another video, or be dropped after blocking one.
+    early: list[Found] = []
     for index, source in enumerate(sources):
         readers: list[tuple[str, Any]] = []
         if source.kind in LISTED_KINDS:
@@ -895,8 +938,9 @@ def find_meetings(
         for _lister, reader in ready:
             # A listed source is read from the lookback day, so a dateless video can join a
             # meeting before the window. PrimeGov is too, but only when a month title widens the
-            # lookback: with none, it is read from ``first`` as before. A meeting before
-            # ``first`` is only a join candidate; it is added to the run only if a video joins it.
+            # lookback: with none, it is read from ``first`` as before. A PrimeGov meeting before
+            # ``first`` is only a month candidate, kept out of the run unless a month title joins
+            # a video to it.
             fetch_first = first
             if reader is _listed or (reader is _primegov and lookback == _MONTH_LOOKBACK):
                 fetch_first = first - lookback
@@ -918,9 +962,18 @@ def find_meetings(
                 listed += meetings
                 continue
             if reader is _primegov:
-                candidates |= {meeting.key for meeting in meetings if meeting.day < first}
+                early += [meeting for meeting in meetings if meeting.day < first]
+                meetings = [meeting for meeting in meetings if meeting.day >= first]
             if source.kind == "youtube":
                 meetings = [_city_body(m, city_bodies, last, listers.city) for m in meetings]
+                # A title that names no body but could equally name two of the city's bodies says
+                # so, instead of being guessed at.
+                meetings = [
+                    replace(m, reason=_no_body_reason(m.title, city_bodies, listers.city))
+                    if not m.body
+                    else m
+                    for m in meetings
+                ]
                 # A video that names no body and does not read as a meeting is not one: a news
                 # show, a press conference, a parade.
                 meetings = [m for m in meetings if m.body or listers.classifier.is_meeting(m.title)]
@@ -940,10 +993,9 @@ def find_meetings(
                     )
                 elif held.documents is None and meeting.documents is not None:
                     by_key[meeting.key] = replace(held, documents=meeting.documents)
-    joined = _join_dateless_youtube(by_key, listed, first - lookback)
+    joined = _join_dateless_youtube(by_key, listed, early, first - lookback)
     _join_portal_documents(by_key, listers.city)
     _one_video_per_meeting(by_key, listers.city)
-    _drop_lookback_candidates(by_key, candidates)
     # Documents go with the body's video meeting that day; a day with none is its own entry.
     for meeting in listed:
         same = [
