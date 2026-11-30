@@ -86,8 +86,9 @@ jobs:
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item (Join-Path $env:RUNNER_TEMP 'assets\install.ps1') $stage
           Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'tools\installer\run-install.ps1') $stage
-          $extra = @(Get-ChildItem $stage | Where-Object { $_.Name -notin @('install.ps1', 'run-install.ps1') })
-          if ($extra.Count -gt 0) { throw "the staging folder holds more than the two scripts: $($extra.Name -join ', ')" }
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'tools\installer\stop-desk.ps1') $stage
+          $extra = @(Get-ChildItem $stage | Where-Object { $_.Name -notin @('install.ps1', 'run-install.ps1', 'stop-desk.ps1') })
+          if ($extra.Count -gt 0) { throw "the staging folder holds more than the three scripts: $($extra.Name -join ', ')" }
 
           $ErrorActionPreference = 'Continue'
           $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
@@ -151,45 +152,137 @@ jobs:
         run: |
           $civic = Join-Path $env:LOCALAPPDATA 'CivicCastBrief'
           $app = Join-Path $civic 'app'
+          $venv = Join-Path $app '.venv'
           $installLog = Join-Path $civic 'install.log'
           $setupLog = Join-Path $env:RUNNER_TEMP 'setup.log'
           $exe = Join-Path $env:RUNNER_TEMP "setup\CivicCastBrief-Setup-$env:VERSION.exe"
           $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\CivicCast Brief desk.lnk'
+          $unins = Join-Path $civic 'setup\unins000.exe'
           $desk = $null
 
-          try {
-            if (-not (Test-Path -LiteralPath $exe)) { throw "no $exe" }
-            $setup = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList @(
-              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$setupLog"
-            )
-            "Setup.exe exit code: $($setup.ExitCode)"
-            if ($setup.ExitCode -ne 0) { throw "Setup.exe exited with $($setup.ExitCode)" }
-
-            $py = Join-Path $app '.venv\Scripts\python.exe'
-            foreach ($path in @($py, (Join-Path $app 'desk.cmd'), $shortcut)) {
-              if (-not (Test-Path -LiteralPath $path)) { throw "Setup.exe did not leave $path" }
+          function Invoke-Setup {
+            param([hashtable]$ExtraEnv = @{})
+            $saved = @{}
+            foreach ($k in $ExtraEnv.Keys) {
+              $saved[$k] = [Environment]::GetEnvironmentVariable($k)
+              [Environment]::SetEnvironmentVariable($k, $ExtraEnv[$k])
             }
-            "installed: app, desk.cmd and the Start-menu shortcut"
+            try {
+              $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList @(
+                '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$setupLog"
+              )
+              "Setup.exe exit code: $($p.ExitCode)"
+              if ($p.ExitCode -ne 0) { throw "Setup.exe exited with $($p.ExitCode)" }
+            } finally {
+              foreach ($k in $ExtraEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+            }
+          }
 
-            $desk = Start-Process -PassThru -FilePath $py -ArgumentList '-m', 'civiccast_brief.review', 'serve', '--db', "$env:RUNNER_TEMP\setup-desk.db"
+          function Start-Desk {
+            $py = Join-Path $venv 'Scripts\python.exe'
+            $script:desk = Start-Process -PassThru -FilePath $py -ArgumentList '-m', 'civiccast_brief.review', 'serve', '--db', "$env:RUNNER_TEMP\setup-desk.db"
             $ok = $false
             for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
               Start-Sleep 2
               try { $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/; $ok = $r.StatusCode -eq 200 } catch { }
             }
-            Stop-Process -Id $desk.Id -Force
-            $desk = $null
-            if (-not $ok) { throw 'the desk installed by Setup.exe did not answer on 127.0.0.1:8765' }
+            if (-not $ok) { throw 'the desk did not answer on 127.0.0.1:8765' }
             "desk: HTTP 200"
+          }
 
-            $unins = Join-Path $civic 'setup\unins000.exe'
+          function Invoke-Uninstall {
             if (-not (Test-Path -LiteralPath $unins)) { throw "no uninstaller at $unins" }
             Start-Process -FilePath $unins -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -Wait
             # The uninstaller hands off to a copy of itself, so wait for the result, not the call.
             for ($i = 0; $i -lt 60 -and (Test-Path -LiteralPath $app); $i++) { Start-Sleep 1 }
+          }
+
+          function Assert-NoVenvProcesses {
+            $root = $venv + '\'
+            $left = @(Get-CimInstance -ClassName Win32_Process | Where-Object {
+              $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)
+            })
+            if ($left.Count -gt 0) { throw "processes from app\.venv are still running: $($left.ProcessId -join ', ')" }
+            "no process from app\.venv is left"
+          }
+
+          function Assert-PortClosed {
+            $answered = $false
+            try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/ -TimeoutSec 5 | Out-Null; $answered = $true } catch { }
+            if ($answered) { throw 'the desk still answers on 127.0.0.1:8765 after uninstall' }
+            "127.0.0.1:8765 does not answer"
+          }
+
+          try {
+            if (-not (Test-Path -LiteralPath $exe)) { throw "no $exe" }
+
+            # 1. A first install, then the desk answers and a closed-desk uninstall works.
+            Invoke-Setup
+            foreach ($path in @((Join-Path $venv 'Scripts\python.exe'), (Join-Path $app 'desk.cmd'), $shortcut)) {
+              if (-not (Test-Path -LiteralPath $path)) { throw "Setup.exe did not leave $path" }
+            }
+            "installed: app, desk.cmd and the Start-menu shortcut"
+
+            Start-Desk
+            Stop-Process -Id $desk.Id -Force
+            $desk = $null
+
+            Invoke-Uninstall
             if (Test-Path -LiteralPath $app) { throw "the uninstaller left the app folder: $app" }
             if (Test-Path -LiteralPath $shortcut) { throw "the uninstaller left the shortcut: $shortcut" }
             "uninstalled: the app folder and the shortcut are gone"
+
+            # 2. Install again, forcing uv's own managed Python so pyvenv.cfg's home is checkable.
+            Invoke-Setup @{ UV_PYTHON_PREFERENCE = 'only-managed' }
+            $pyvenv = Join-Path $venv 'pyvenv.cfg'
+            if (-not (Test-Path -LiteralPath $pyvenv)) { throw "no pyvenv.cfg at $pyvenv after the second install" }
+            # install.ps1 puts uv in ~/.local/bin, which may not be on this step's PATH.
+            $uv = (Get-Command uv -ErrorAction SilentlyContinue).Source
+            if (-not $uv) {
+              $candidate = Join-Path $env:USERPROFILE '.local\bin\uv.exe'
+              if (Test-Path -LiteralPath $candidate) { $uv = $candidate }
+            }
+            if (-not $uv) { throw 'uv was not found to read uv python dir' }
+            $uvDir = (& $uv python dir).Trim()
+            $homeLine = Select-String -Path $pyvenv -Pattern '^home\s*=\s*(.+)$' | Select-Object -First 1
+            if (-not $homeLine) { throw "no home line in $pyvenv" }
+            $home = $homeLine.Matches[0].Groups[1].Value.Trim()
+            if (-not $home.StartsWith($uvDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+              throw "pyvenv.cfg home '$home' is not under uv's python dir '$uvDir'"
+            }
+            "home: $home (under $uvDir)"
+            if (-not (Select-String -Path $installLog -Pattern 'ok: Python' -Quiet)) {
+              throw "install.log has no 'ok: ' line for uv sync's Python"
+            }
+            "install.log: uv sync reported ok for its Python"
+
+            # 3. Start the desk, then uninstall WITH IT RUNNING.
+            Start-Desk
+            Invoke-Uninstall
+            Assert-NoVenvProcesses
+            Assert-PortClosed
+            if (Test-Path -LiteralPath $app) { throw "the uninstaller left the app folder while the desk was running: $app" }
+            $desk = $null
+            "uninstalled with the desk running: no .venv process, the port is closed and the app folder is gone"
+
+            # 4. A damaged copy: app\.venv\Scripts\python.exe with no pyvenv.cfg. The next
+            #    install must remove that broken .venv and install cleanly.
+            New-Item -ItemType Directory -Force (Join-Path $venv 'Scripts') | Out-Null
+            Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\drivers\etc\hosts') -Destination (Join-Path $venv 'Scripts\python.exe')
+            "damaged copy: app\.venv\Scripts\python.exe with no pyvenv.cfg"
+
+            Invoke-Setup
+            if (-not (Test-Path -LiteralPath (Join-Path $venv 'pyvenv.cfg'))) { throw 'the damaged copy was not repaired: no pyvenv.cfg' }
+            if (-not (Test-Path -LiteralPath (Join-Path $app 'desk.cmd'))) { throw 'the damaged copy was not repaired: no desk.cmd' }
+            "repaired: pyvenv.cfg and desk.cmd exist"
+            if (-not (Select-String -Path $installLog -Pattern 'damaged \.venv' -Quiet)) {
+              throw 'install.log does not record the damaged .venv removal'
+            }
+            "install.log: the damaged .venv removal is recorded"
+
+            Invoke-Uninstall
+            if (Test-Path -LiteralPath $app) { throw "the uninstaller left the app folder after the repair: $app" }
+            "uninstalled: the repaired app folder is gone"
           } catch {
             Write-Host "::error::$($_.Exception.Message)"
             foreach ($log in @($installLog, $setupLog)) {
