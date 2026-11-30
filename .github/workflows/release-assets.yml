@@ -158,6 +158,7 @@ jobs:
           $exe = Join-Path $env:RUNNER_TEMP "setup\CivicCastBrief-Setup-$env:VERSION.exe"
           $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\CivicCast Brief desk.lnk'
           $unins = Join-Path $civic 'setup\unins000.exe'
+          $sacKey = 'HKCU:\Software\CivicCastBriefSacTest'
           $desk = $null
 
           function Invoke-Setup {
@@ -324,6 +325,77 @@ jobs:
             "uninstalled: not-ours.txt kept with its content, no install mark left"
             Remove-Item -LiteralPath $app -Recurse -Force
             if (Test-Path -LiteralPath $app) { throw "could not remove the test app folder: $app" }
+
+            # 6. Smart App Control on. Windows would block the unsigned Python that uv downloads,
+            #    after Setup had already put files on the PC. A second copy of the same Setup,
+            #    compiled to read a test key of its own, must stop before it changes anything.
+            #    The copy goes in its own folder, never in runner.temp\setup, so the upload below
+            #    still takes only the real exe.
+            $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+            if (-not $iscc) {
+              $candidate = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+              if (Test-Path -LiteralPath $candidate) { $iscc = $candidate }
+            }
+            if (-not $iscc) { throw 'ISCC.exe was not found to build the Smart App Control copy' }
+            $stage = Join-Path $env:RUNNER_TEMP 'setup-stage'
+            $sacDir = Join-Path $env:RUNNER_TEMP 'sac-check'
+            $sacExe = Join-Path $sacDir "CivicCastBrief-Setup-$env:VERSION.exe"
+            $sacLog = Join-Path $env:RUNNER_TEMP 'setup-sac.log'
+            & $iscc "/DSourceDir=$stage" "/DAppVersion=$env:VERSION" '/DSacRoot=HKCU' '/DSacKey=Software\CivicCastBriefSacTest' "/O$sacDir" (Join-Path $env:GITHUB_WORKSPACE 'tools\installer\civiccast-brief.iss')
+            if ($LASTEXITCODE -ne 0) { throw "ISCC exited with code $LASTEXITCODE for the Smart App Control copy" }
+            if (-not (Test-Path -LiteralPath $sacExe)) { throw "ISCC wrote no $sacExe" }
+
+            New-Item -Path $sacKey -Force | Out-Null
+            New-ItemProperty -Path $sacKey -Name 'VerifiedAndReputablePolicyState' -PropertyType DWord -Value 1 -Force | Out-Null
+            $p = Start-Process -FilePath $sacExe -PassThru -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$sacLog"
+            )
+            $null = $p.Handle
+            if (-not $p.WaitForExit(300000)) {
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              throw 'the Smart App Control setup did not finish within 5 minutes'
+            }
+            if ($null -eq $p.ExitCode) { throw 'the Smart App Control setup returned no exit code' }
+            "Smart App Control setup exit code: $($p.ExitCode)"
+            if ($p.ExitCode -eq 0) { throw 'Setup.exe exited 0 with Smart App Control on' }
+            if (-not (Select-String -Path $sacLog -Pattern 'Smart App Control is on' -Quiet)) {
+              throw 'the setup log does not say Smart App Control is on'
+            }
+            foreach ($path in @($app, (Join-Path $civic 'setup'), $shortcut)) {
+              if (Test-Path -LiteralPath $path) { throw "Setup.exe changed the PC with Smart App Control on: $path" }
+            }
+            $uninsKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1D4B27-8A3E-4C51-9E0B-2D7A5C93E118}_is1'
+            if (Test-Path -LiteralPath $uninsKey) { throw "Setup.exe wrote an uninstall entry with Smart App Control on: $uninsKey" }
+            "Smart App Control on: non-zero exit, the log says why, no app folder, setup folder, shortcut or uninstall entry"
+
+            # Smart App Control in evaluation (2) does not block, so the setup must pass the check.
+            # A pre-made app folder with someone else's file makes install.ps1 refuse before it
+            # downloads Python, so this costs no install; the log's run-install.ps1 line proves
+            # the setup got past the check.
+            $sacLog2 = Join-Path $env:RUNNER_TEMP 'setup-sac-2.log'
+            New-ItemProperty -Path $sacKey -Name 'VerifiedAndReputablePolicyState' -PropertyType DWord -Value 2 -Force | Out-Null
+            New-Item -ItemType Directory -Force $app | Out-Null
+            Set-Content -LiteralPath (Join-Path $app 'not-ours.txt') -Value 'not ours'
+            $p = Start-Process -FilePath $sacExe -PassThru -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$sacLog2"
+            )
+            $null = $p.Handle
+            if (-not $p.WaitForExit(300000)) {
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              throw 'the Smart App Control evaluation setup did not finish within 5 minutes'
+            }
+            if (Select-String -Path $sacLog2 -Pattern 'Smart App Control is on' -Quiet) {
+              throw 'Setup.exe refused to install with Smart App Control in evaluation'
+            }
+            if (-not (Select-String -Path $sacLog2 -Pattern 'run-install.ps1 exit code' -Quiet)) {
+              throw 'the evaluation setup did not get as far as run-install.ps1'
+            }
+            "Smart App Control evaluation: the setup went ahead"
+            # That run made no install mark, so its uninstaller leaves app alone; wait for the
+            # uninstaller itself to go, then remove the folder it was told to leave.
+            Start-Process -FilePath $unins -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -Wait
+            for ($i = 0; $i -lt 60 -and (Test-Path -LiteralPath $unins); $i++) { Start-Sleep 1 }
+            Remove-Item -LiteralPath $app -Recurse -Force -ErrorAction SilentlyContinue
           } catch {
             Write-Host "::error::$($_.Exception.Message)"
             foreach ($log in @($installLog, $setupLog)) {
@@ -332,10 +404,15 @@ jobs:
             throw
           } finally {
             if ($desk) { Stop-Process -Id $desk.Id -Force -ErrorAction SilentlyContinue }
+            # The Smart App Control test key is this job's own, in HKCU, and goes at the end
+            # whatever happened.
+            Remove-Item -LiteralPath $sacKey -Recurse -Force -ErrorAction SilentlyContinue
           }
       - name: Upload the Setup.exe
         uses: actions/upload-artifact@v4
         with:
+          # Only the real exe in runner.temp\setup. The Smart App Control copy built above is in
+          # runner.temp\sac-check, which this path cannot match.
           name: civiccast-brief-setup-exe
           path: ${{ runner.temp }}\setup\CivicCastBrief-Setup-*.exe
           retention-days: 14
