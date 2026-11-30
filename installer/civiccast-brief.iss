@@ -13,13 +13,22 @@
 ; a pyproject.toml beside it as a copy of the source and would install that instead.
 ;
 ; User data in %USERPROFILE%\Documents\CivicCast Brief is never touched, by Setup or by the
-; uninstaller. The uninstaller removes the app code and the shortcut only.
+; uninstaller. The uninstaller removes the shortcut and the app folder, and the folder only
+; when Setup installed it (see the [Code] note).
 ;
 ; The [Code] section runs install.ps1 itself. Inno ignores a [Run] entry's exit code: a failed
 ; install.ps1 said "Installation process succeeded" in Setup's log and Setup still exited 0.
 ; The code below runs the same command at ssPostInstall, keeps the exit code, fails the run
 ; (GetCustomSetupExitCode returns 1), removes the desk shortcut when there is no desk.cmd to
 ; point at, and makes the Finished page name the install log.
+;
+; It also owns the app folder. install.ps1 refuses a folder that holds other files; Setup used
+; to leave an uninstaller that deleted the whole folder anyway, the other person's file with
+; it. An uninstall-delete entry cannot tell the two cases apart: its Check is judged at
+; install time, not at uninstall. So after a successful install the code writes a mark file
+; inside the app folder, and at uninstall it deletes the folder only when that mark is there.
+; The mark is inside the folder on purpose: if someone replaces the folder, the mark goes with
+; it and the uninstaller leaves the new folder alone.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -71,12 +80,19 @@ Filename: "{localappdata}\CivicCastBrief\app\desk.cmd"; Description: "Open the e
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\stop-desk.ps1"" -AppDir ""{localappdata}\CivicCastBrief\app"""; Flags: runhidden waituntilterminated; RunOnceId: "StopDesk"
 
-[UninstallDelete]
-Type: filesandordirs; Name: "{localappdata}\CivicCastBrief\app"
-
 [Code]
 var
   InstallFailed: Boolean;
+
+function AppFolder: String;
+begin
+  Result := ExpandConstant('{localappdata}\CivicCastBrief\app');
+end;
+
+function MarkFile: String;
+begin
+  Result := AppFolder + '\.installed-by-setup';
+end;
 
 function OpenDeskWanted: Boolean;
 begin
@@ -102,8 +118,27 @@ begin
     Code := -1;
   InstallFailed := (not Ok) or (Code <> 0);
   Log('run-install.ps1 exit code: ' + IntToStr(Code));
-  if InstallFailed and not FileExists(ExpandConstant('{localappdata}\CivicCastBrief\app\desk.cmd')) then
-    DeleteFile(ExpandConstant('{userprograms}\CivicCast Brief desk.lnk'));
+  if InstallFailed then
+  begin
+    if not FileExists(AppFolder + '\desk.cmd') then
+      DeleteFile(ExpandConstant('{userprograms}\CivicCast Brief desk.lnk'));
+    Exit;
+  end;
+  if not SaveStringToFile(MarkFile, 'installed by Setup', False) then
+    Log('could not write the install mark: ' + MarkFile);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+  if FileExists(MarkFile) then
+  begin
+    DelTree(AppFolder, True, True, True);
+    Log('uninstall: removed the app folder Setup installed: ' + AppFolder);
+  end
+  else
+    Log('uninstall: left ' + AppFolder + ' alone: it has no mark from Setup');
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

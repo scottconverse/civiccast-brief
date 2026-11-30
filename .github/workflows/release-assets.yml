@@ -286,18 +286,24 @@ jobs:
 
             # 5. A failed install. install.ps1 refuses an app folder that holds other files, so
             #    Setup.exe must exit non-zero, leave no desk shortcut, keep the file and record
-            #    install.ps1's reason. Invoke-Setup throws on a non-zero code, so call Setup
-            #    directly here, with a limit so a message box cannot hang the job.
+            #    install.ps1's reason, and leave no install mark. The uninstaller must then leave
+            #    the whole folder alone, the other person's file included.
+            #    Invoke-Setup throws on a non-zero code, so call Setup directly here, with a
+            #    limit so a message box cannot hang the job.
             New-Item -ItemType Directory -Force $app | Out-Null
             $notOurs = Join-Path $app 'not-ours.txt'
             Set-Content -LiteralPath $notOurs -Value 'not ours'
             $p = Start-Process -FilePath $exe -PassThru -ArgumentList @(
               '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$setupLog"
             )
+            # Windows PowerShell 5.1 can hand back a null ExitCode unless the handle is held.
+            # A null is not 0, so the check below would pass on nothing.
+            $null = $p.Handle
             if (-not $p.WaitForExit(600000)) {
               Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
               throw 'Setup.exe did not finish within 10 minutes on a failed install'
             }
+            if ($null -eq $p.ExitCode) { throw 'Setup.exe returned no exit code' }
             "Setup.exe exit code on a failed install: $($p.ExitCode)"
             if ($p.ExitCode -eq 0) { throw 'Setup.exe exited 0 when install.ps1 refused the folder' }
             if (Test-Path -LiteralPath $shortcut) { throw "Setup.exe left a shortcut after a failed install: $shortcut" }
@@ -308,8 +314,16 @@ jobs:
             "failed install: non-zero exit, no shortcut, not-ours.txt kept, the log names the reason"
 
             Invoke-Uninstall
-            if (Test-Path -LiteralPath $app) { throw "the uninstaller left the app folder after a failed install: $app" }
-            "uninstalled: the failed install's folder is gone"
+            if (-not (Test-Path -LiteralPath $notOurs)) { throw "the uninstaller deleted app\not-ours.txt: $notOurs" }
+            if ((Get-Content -LiteralPath $notOurs -Raw).Trim() -ne 'not ours') {
+              throw "app\not-ours.txt does not hold 'not ours' after uninstall"
+            }
+            if (Test-Path -LiteralPath (Join-Path $app '.installed-by-setup')) {
+              throw 'a failed install left an install mark in the app folder'
+            }
+            "uninstalled: not-ours.txt kept with its content, no install mark left"
+            Remove-Item -LiteralPath $app -Recurse -Force
+            if (Test-Path -LiteralPath $app) { throw "could not remove the test app folder: $app" }
           } catch {
             Write-Host "::error::$($_.Exception.Message)"
             foreach ($log in @($installLog, $setupLog)) {
