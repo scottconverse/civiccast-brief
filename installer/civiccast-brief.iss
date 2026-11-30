@@ -103,7 +103,9 @@ var
   State: Cardinal;
 begin
   Result := True;
-  if RegQueryDWordValue('{#SacRoot}', '{#SacKey}', 'VerifiedAndReputablePolicyState', State) and (State = 1) then
+  // The root must reach RegQueryDWordValue as the constant HKLM or HKCU, never as a quoted string:
+  // a string raises "Type Mismatch" at runtime.
+  if RegQueryDWordValue({#SacRoot}, '{#SacKey}', 'VerifiedAndReputablePolicyState', State) and (State = 1) then
   begin
     Log('Smart App Control is on: Setup stops before it changes anything');
     SuppressibleMsgBox('CivicCast Brief cannot be installed on this PC because Smart App Control is on.' + #13#10#13#10 +
