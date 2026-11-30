@@ -22,6 +22,10 @@
 ; (GetCustomSetupExitCode returns 1), removes the desk shortcut when there is no desk.cmd to
 ; point at, and makes the Finished page name the install log.
 ;
+; It also stops Setup at the start when Smart App Control is on: Windows would block the Python
+; uv downloads, after Setup had already put files on the PC, so InitializeSetup reads the policy
+; value, says why and returns False before anything is written, downloaded or started.
+;
 ; It also owns the app folder. install.ps1 refuses a folder that holds other files; Setup used
 ; to leave an uninstaller that deleted the whole folder anyway, the other person's file with
 ; it. An uninstall-delete entry cannot tell the two cases apart: its Check is judged at
@@ -35,6 +39,14 @@
 #endif
 #ifndef SourceDir
   #define SourceDir "."
+#endif
+; The Smart App Control check reads this value. The defaults are the real ones; the defines exist
+; so CI can compile a copy that reads a test key of its own and never touches the real setting.
+#ifndef SacRoot
+  #define SacRoot "HKLM"
+#endif
+#ifndef SacKey
+  #define SacKey "SYSTEM\CurrentControlSet\Control\CI\Policy"
 #endif
 
 [Setup]
@@ -83,6 +95,24 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Fil
 [Code]
 var
   InstallFailed: Boolean;
+
+// Smart App Control on (1) blocks unsigned Python, so the install would fail after files had been
+// put on the PC. 0 is off, 2 is evaluation (it does not block), and a missing value means off.
+function InitializeSetup(): Boolean;
+var
+  State: Cardinal;
+begin
+  Result := True;
+  if RegQueryDWordValue('{#SacRoot}', '{#SacKey}', 'VerifiedAndReputablePolicyState', State) and (State = 1) then
+  begin
+    Log('Smart App Control is on: Setup stops before it changes anything');
+    SuppressibleMsgBox('CivicCast Brief cannot be installed on this PC because Smart App Control is on.' + #13#10#13#10 +
+      'Windows would block Python, which CivicCast Brief needs. Nothing has been installed or changed.' + #13#10#13#10 +
+      'To see the setting: Windows Security, App & browser control, Smart App Control settings.',
+      mbError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
 
 function AppFolder: String;
 begin
