@@ -11,7 +11,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from civiccast_brief.site import stills
+from civiccast_brief.site import live_check, stills
 from civiccast_brief.site.build import build_site
 from civiccast_brief.site.home import DEFAULT_CITIES, build_home
 from civiccast_brief.site.model import InputError
@@ -55,12 +55,28 @@ def build_parser() -> argparse.ArgumentParser:
     home.add_argument(
         "--base-url", default="https://civiccastbrief.org", help="public address of the home page"
     )
+    home.add_argument(
+        "--count-live",
+        action="store_true",
+        help="count each live city's meetings from its public feed, and write the note "
+        "(a feed that cannot be read or lists no meetings keeps the typed note)",
+    )
+    live = commands.add_parser(
+        "live-check",
+        help="read only: report each live city whose newest run did not reach its site",
+    )
+    live.add_argument(
+        "--cities",
+        required=True,
+        type=Path,
+        help='JSON list of live cities: [{"slug", "name", "folder"}]',
+    )
     return parser
 
 
 def _home(args: argparse.Namespace) -> int:
     try:
-        report = build_home(args.cities, args.out, args.base_url)
+        report = build_home(args.cities, args.out, args.base_url, count_live=args.count_live)
     except InputError as exc:
         for problem in exc.problems:
             print(f"input error: {problem}", file=sys.stderr)
@@ -77,6 +93,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "home":
         return _home(args)
+    if args.command == "live-check":
+        return live_check.main(args.cities)
     if args.command != "build":
         return 2
     try:

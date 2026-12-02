@@ -7,12 +7,15 @@ that is still being set up (or one that was dropped) never shows on the page.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+from xml.etree import ElementTree
 
-from civiccast_brief.site import build, images
+from civiccast_brief.site import build, images, live_check
 from civiccast_brief.site.model import InputError
 from civiccast_brief.site.pages import (
     ANALYTICS_CONNECT_ORIGIN,
@@ -103,10 +106,51 @@ def home_context(cities: tuple[HomeCity, ...], urls: Urls) -> dict[str, Any]:
     }
 
 
-def build_home(cities_file: Path, out_dir: Path, base_url: str) -> HomeReport:
-    """Write the home page into out_dir (empty, or from an earlier build)."""
+def feed_url(city: HomeCity) -> str:
+    """The city's public podcast feed: https://<city>.civiccastbrief.org/feed.xml."""
+    parsed = urlparse(city.url)
+    return f"{parsed.scheme}://{parsed.netloc}/feed.xml"
+
+
+def live_note(city: HomeCity, fetch: Callable[[str], str]) -> str | None:
+    """The note counted from the live feed, or None when it cannot be trusted (the caller keeps
+    the typed note and says why on stderr)."""
+    url = feed_url(city)
+    try:
+        note = live_check.count_note(fetch(url))
+    except (OSError, ValueError, ElementTree.ParseError) as exc:
+        print(f"{city.name}: kept the typed note; cannot read {url}: {exc}", file=sys.stderr)
+        return None
+    if note is None:
+        print(
+            f"{city.name}: kept the typed note; {url} lists no readable meetings", file=sys.stderr
+        )
+    return note
+
+
+def build_home(
+    cities_file: Path,
+    out_dir: Path,
+    base_url: str,
+    *,
+    count_live: bool = False,
+    fetch: Callable[[str], str] | None = None,
+) -> HomeReport:
+    """Write the home page into out_dir (empty, or from an earlier build).
+
+    With ``count_live``, each live city's note is counted from its public feed; a feed that
+    cannot be read or lists no meetings keeps that city's typed note. ``fetch`` is injectable
+    for tests and defaults to a 20-second HTTPS read.
+    """
     urls = Urls.from_base(base_url)
     cities = load_cities(cities_file)
+    if count_live:
+        read_feed = fetch if fetch is not None else live_check.default_fetch
+        counted: list[HomeCity] = []
+        for city in cities:
+            note = live_note(city, read_feed) if city.live else None
+            counted.append(replace(city, note=note) if note else city)
+        cities = tuple(counted)
     context = home_context(cities, urls)
     build.prepare_output(out_dir)
     files = build.write_static(out_dir)
