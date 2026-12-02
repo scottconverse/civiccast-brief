@@ -48,7 +48,10 @@ RUN_TIMEOUT_S = 45 * 60
 
 def skill_dir(env: Mapping[str, str] | None = None) -> Path:
     """The vendored skill: ``$CIVICCAST_REPORT_LOCAL_NEWS_DIR``, else the repo's copy."""
-    configured = (env or os.environ).get("CIVICAST_REPORT_LOCAL_NEWS_DIR", "").strip()
+    values = os.environ if env is None else env
+    configured = values.get("CIVICCAST_REPORT_LOCAL_NEWS_DIR", "").strip()
+    if not configured:
+        configured = values.get("CIVICAST_REPORT_LOCAL_NEWS_DIR", "").strip()
     if configured:
         return Path(configured)
     # src/civiccast_brief/article/skill.py -> the repository root.
