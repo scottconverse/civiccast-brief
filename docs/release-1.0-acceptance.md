@@ -23,7 +23,7 @@ This record tracks the 22 agreed outcomes in [GOAL.md](../GOAL.md). Dated result
 | 17 | Apple Podcasts and Spotify | The accepted outcome was feed format, documented settings and test stand-ins. Public RSS is live. No submission or active directory listing is part of this evidence. |
 | 18 | Brevo sign-up | The accepted outcome was a stand-in and setup documentation. The eight city homepages sampled on Dec 2 did not advertise an active sign-up. A live Brevo sender or signup delivery was not exercised. |
 | 19 | Installation on another machine | The historical installer worked on a clean hosted Windows runner and passed the full install check on the operator PC. YouTube refused caption access on the hosted runner. The corrected signed Setup passed signature and digest validation, desk startup, seeded 0.6.1 upgrade and uninstall with data preserved. A fresh local operator check used the corrected pinned installation script. The earlier draft's local Setup was checked separately. Public asset verification follows delivery. |
-| 20 | Another operator sets up a city | Retain the Nov 12 fresh-operator Loveland walkthrough. On 1.0 the fresh desk path should use the installed launcher, first account, discovery, source check, selected city and a real test meeting. The setup and the real weekly publication are distinct outcomes. |
+| 20 | Another operator sets up a city | Retain the Nov 12 fresh-operator Loveland walkthrough. The earlier signed 1.0.0 Setup on the operator PC completed Erie's **Test one meeting** in Station test #2 for `civicclerk-erieco-1303`. The test exited 0. The episode and article passed their checks and stayed in review. |
 | 21 | YouTube transcript fallback, channel tab and player status | Retain the Nov 11 historical checks. Caption verification on a hosted setup run depends on the source. CivicClerk can be used for the candidate's real meeting without relying on hosted YouTube access. |
 | 22 | Update the GOAL evidence rows | The earlier rows retain their dated evidence. This table records the 1.0 applicability and the candidate checks still needed. |
 
@@ -33,7 +33,9 @@ The Windows build used tag `v1.0.0` at commit `e382e8beacebc25ae08facd6143f003b3
 
 A clean hosted Windows runner downloaded the corrected signed installer, verified its signature and digest, and exercised both installation paths. The upgrade from 0.6.1 opened the saved account and review item and preserved both desk databases and all four city configuration files. The clean installation opened a working desk. Uninstall passed with the desk closed and running, stopped the running desk, and kept user data and unrelated files. [Corrected candidate signed acceptance](https://github.com/scottconverse/civiccast-brief/actions/runs/46993656056)
 
-The earlier draft also ran on the operator PC, starting with an empty application directory. Setup installed version 1.0.0 and verified yt-dlp against a real YouTube recording. In a fresh desk, **Find**, **Add** and **Check** saved Erie's CivicClerk Town Council source and read the December 1 special meeting's official docket. A separate first account in the multi-city setup opened **This computer**, added Erie, and displayed the rosters and model and voice settings. [Erie Town Council special meeting docket](https://erieco.api.civicclerk.com/v1/Meetings/GetMeetingFileStream%28fileId=3221,plainText=false%29)
+The earlier signed draft ran on the operator PC, starting with an empty application directory. Setup installed version 1.0.0 and verified yt-dlp against a real YouTube recording. In a fresh desk, **Find**, **Add** and **Check** saved Erie's CivicClerk Town Council source and read the December 1 special meeting's official docket. A separate first account in the multi-city setup opened **This computer**, added Erie, and displayed the rosters and model and voice settings. [Erie Town Council special meeting docket](https://erieco.api.civicclerk.com/v1/Meetings/GetMeetingFileStream%28fileId=3221,plainText=false%29)
+
+The installed wizard from that earlier signed draft used a cached transcript of Erie's exact public CivicClerk meeting `civicclerk-erieco-1303`. Station test #2 exited 0. Episode #1 and article #2 both passed their checks and remained in review.
 
 A separate operator check ran the pinned `install.ps1` with `-AppDir` pointing to a fresh application directory and `-Ref e382e8beacebc25ae08facd6143f003b3ff658de`. The test used short Windows temporary paths and isolated the application, profile and runtime. The installed recap module matched tagged Git blob `88f5143bf8e7c72db95d6d95fd143671f0e69fa0`. The desk answered HTTP 200 on `127.0.0.1:8874` before it was stopped. The operator verified yt-dlp against an official public recording and confirmed that the existing application and user PATH remained unchanged.
 
@@ -53,7 +55,7 @@ The scheduled configuration and the publication results are recorded independent
 
 ## Open at the December 2 checkpoint
 
-The corrected installed Erie automatic run and the separate review-mode wizard run still need their own terminal receipts. The automatic run reused the source audio and a verified ASR checkpoint in isolation, with no transcript copied and review-only mode disabled. The diarization check needs a usable authorized model and a successful enabled run. Lyons needs the exact public enclosure to serve the corrected audio. Verification of publicly downloadable release assets follows authorized publication.
+The corrected installed Erie automatic run still needs a terminal receipt. It reused source audio and a verified ASR checkpoint in isolation, with no transcript copied and review-only mode disabled. The diarization check needs a usable authorized model and a successful enabled run. Lyons needs the exact public enclosure to serve the corrected audio. Verification of publicly downloadable release assets follows authorized publication.
 
 ## Exact signed Windows candidate
 
@@ -79,12 +81,15 @@ The corrected installed Erie automatic run and the separate review-mode wizard r
   roster sources, the voice, and **Test one meeting**. The test should create checked drafts
   in review. For the real automatic run, use a second fresh desk/work folder for the same
   city and date, so the intentional review run cannot satisfy the automatic test. Use the
-  installed Python and a real production engine selected in the setup guide. For example,
-  the command below limits the run to one meeting and builds a local site.
+  installed Python and a real production engine selected in the setup guide. If Setup used a
+  custom application directory or the pinned script used `-AppDir`, set `$appDir` to that
+  directory. Python's `-I` flag keeps environment overrides from selecting another checkout.
+  The command below limits the run to one meeting and builds a local site.
 
   ```powershell
-  $py = Join-Path $env:LOCALAPPDATA 'CivicCastBrief\app\.venv\Scripts\python.exe'
-  & $py -m civiccast_brief.weekly run --city cities/erie --work runs/weekly --db desk.db --first 2026-12-01 --last 2026-12-01 --limit 1 --episodes live/episodes --media live/media --site-out live/site --base-url http://127.0.0.1:8790 --media-base-url http://127.0.0.1:8791 --audio-engine gemini --audio-fallback-engine lfm3
+  $appDir = Join-Path $env:LOCALAPPDATA 'CivicCastBrief\app'
+  $py = Join-Path $appDir '.venv\Scripts\python.exe'
+  & $py -I -m civiccast_brief.weekly run --city cities/erie --work runs/weekly --db desk.db --first 2026-12-01 --last 2026-12-01 --limit 1 --episodes live/episodes --media live/media --site-out live/site --base-url http://127.0.0.1:8790 --media-base-url http://127.0.0.1:8791 --audio-engine gemini --audio-fallback-engine lfm3
   ```
 
   Run from the test working folder. To fetch the output over HTTP, serve `live/site` on
