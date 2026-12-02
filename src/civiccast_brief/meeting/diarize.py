@@ -18,8 +18,10 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import wave
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from civiccast_brief.meeting.capture import CaptureError, ytdlp
@@ -43,23 +45,48 @@ class Span:
     label: str
 
 
-def fetch_audio(video_id: str, work_dir: Path, *, python: str | None = None) -> Path:
+def fetch_audio(
+    video_id: str,
+    work_dir: Path,
+    *,
+    python: str | None = None,
+    expected_seconds: float | None = None,
+) -> Path:
     """The meeting audio as ``<work_dir>/<video_id>.wav``. Reused when it is already there."""
     work_dir.mkdir(parents=True, exist_ok=True)
     wav = work_dir / f"{video_id}.wav"
     if wav.exists() and wav.stat().st_size > 0:
+        if expected_seconds is not None:
+            _check_audio(wav, expected_seconds)
         return wav
+    if expected_seconds is None:
+        return _download_audio(video_id, work_dir, python, strict=False)
+    with TemporaryDirectory(prefix=".youtube-audio-", dir=work_dir) as scratch:
+        downloaded = _download_audio(video_id, Path(scratch), python, strict=True)
+        _check_audio(downloaded, expected_seconds)
+        downloaded.replace(wav)
+    return wav
+
+
+def _download_audio(video_id: str, work_dir: Path, python: str | None, *, strict: bool) -> Path:
     try:
-        interpreter = ytdlp(python).python
+        tool = ytdlp(python)
     except CaptureError as exc:
         raise DiarizeError(str(exc)) from exc
     argv = [
-        interpreter,
+        tool.python,
         "-I",
         "-m",
         "yt_dlp",
         "-q",
         "--no-progress",
+    ]
+    if strict:
+        # yt-dlp otherwise skips unavailable fragments and may return partial audio successfully.
+        argv.extend(["--abort-on-unavailable-fragments", "--no-playlist"])
+        if tool.js_runtime:
+            argv.extend(["--js-runtimes", tool.js_runtime])
+    argv += [
         "-f",
         "bestaudio",
         "-x",
@@ -71,6 +98,7 @@ def fetch_audio(video_id: str, work_dir: Path, *, python: str | None = None) -> 
         str(work_dir / "%(id)s.%(ext)s"),
         f"https://www.youtube.com/watch?v={video_id}",
     ]
+    wav = work_dir / f"{video_id}.wav"
     try:
         done = subprocess.run(
             argv,
@@ -82,9 +110,32 @@ def fetch_audio(video_id: str, work_dir: Path, *, python: str | None = None) -> 
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise DiarizeError(f"could not run yt-dlp for the audio: {exc}") from exc
     if done.returncode != 0 or not wav.exists():
+        if strict:
+            # yt-dlp's error can contain a temporary media URL.
+            raise DiarizeError(f"audio fetch failed for {video_id} (exit {done.returncode})")
         tail = done.stderr.decode("utf-8", errors="replace").strip().splitlines()[-1:]
         raise DiarizeError(f"audio fetch failed for {video_id}: {tail}")
     return wav
+
+
+def _check_audio(wav: Path, expected_seconds: float) -> None:
+    """Reject incomplete audio before speech or diarization reads it."""
+    try:
+        with wave.open(str(wav), "rb") as source:
+            frames = source.getnframes()
+            duration = frames / source.getframerate()
+            if frames == 0:
+                raise ValueError("empty WAV")
+            source.setpos(frames - 1)
+            if len(source.readframes(1)) != source.getnchannels() * source.getsampwidth():
+                raise ValueError("truncated WAV")
+    except (OSError, EOFError, ValueError, wave.Error) as exc:
+        raise DiarizeError(f"invalid audio for {wav.stem}: {exc}") from exc
+    if abs(duration - expected_seconds) > 10:
+        raise DiarizeError(
+            f"incomplete or changed audio for {wav.stem}: {duration:.0f}s of "
+            f"{expected_seconds:.0f}s expected"
+        )
 
 
 def run_diarization(audio: Path, out_json: Path) -> dict[str, Any]:

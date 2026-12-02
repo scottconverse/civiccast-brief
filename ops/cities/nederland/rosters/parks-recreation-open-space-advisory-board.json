@@ -1,0 +1,20 @@
+{
+  "city": "Nederland",
+  "state": "CO",
+  "body": "Parks, Recreation & Open Space Advisory Board",
+  "retrieved": "2026-11-30",
+  "sources": [
+    "https://www.nederlandco.org/1258/Parks-Recreation-Open-Space-Advisory-Boa"
+  ],
+  "note": "Names and roles as the city's page prints them, copied on 2026-11-30 from the page in sources (text in evidence/nederland-parks-recreation-open-space-advisory-board.txt). The page heads the board 'Parks Recreation & Open Space Advisory Board' and its mission calls it 'Parks, Recreation, and Open Space Advisory Board (PROSAB)'; the body name here is the one the run uses.",
+  "members": [
+    {"name": "Sam Ovett", "first": "Sam", "last": "Ovett", "role": "Chairperson"},
+    {"name": "KC Cunilio", "first": "KC", "last": "Cunilio", "role": "Vice Chair & Secretary"},
+    {"name": "Electra Chronis", "first": "Electra", "last": "Chronis", "role": "Member"},
+    {"name": "Nick Legan", "first": "Nick", "last": "Legan", "role": "Member"},
+    {"name": "Caroline Gezon", "first": "Caroline", "last": "Gezon", "role": "Member"},
+    {"name": "CT Hutt", "first": "CT", "last": "Hutt", "role": "Member"},
+    {"name": "Adam Stroup", "first": "Adam", "last": "Stroup", "role": "Alternate"},
+    {"name": "Luke Miller", "first": "Luke", "last": "Miller", "role": "Trustee Liaison"}
+  ]
+}

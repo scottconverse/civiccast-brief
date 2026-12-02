@@ -153,6 +153,7 @@ def transcribe(
     raw_dir: Path,
     meeting_id: str,
     *,
+    audio: Path | None = None,
     ffmpeg: str = "ffmpeg",
     speech: list[str] | None = None,
     runner: Runner | None = None,
@@ -174,7 +175,8 @@ def transcribe(
     if reused:
         transcript_file = reused[-1]
     else:
-        audio = fetch_audio(media_url, raw_dir / "audio", name, ffmpeg=ffmpeg)
+        if audio is None:
+            audio = fetch_audio(media_url, raw_dir / "audio", name, ffmpeg=ffmpeg)
         out_dir.mkdir(parents=True, exist_ok=True)
         argv = [*(speech or speech_command()), *textflowkit_argv(str(audio), str(out_dir))[1:]]
         run = runner or _run

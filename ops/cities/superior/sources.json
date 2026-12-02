@@ -6,7 +6,11 @@
       "kind": "civicclerk",
       "tenant": "superiorco",
       "bodies": [
-        "Town Council"
+        "Town Council",
+        "Historical Commission"
+      ],
+      "documents_only_bodies": [
+        "Historical Commission"
       ]
     },
     {
@@ -15,7 +19,8 @@
       "channel_id": "UCCJOCWkhQvQAZ-Oq4OJKEyg",
       "bodies": [
         "Planning Commission",
-        "Town Council"
+        "Town Council",
+        "Historical Commission"
       ]
     },
     {

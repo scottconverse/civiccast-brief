@@ -47,6 +47,17 @@ def test_vendored_skill_is_pinned() -> None:
     assert skill.skill_pin_ok() is True
 
 
+def test_skill_directory_accepts_documented_override_and_legacy_spelling(tmp_path) -> None:
+    current = tmp_path / "current"
+    legacy = tmp_path / "legacy"
+    old_path = {"CIVICAST_REPORT_LOCAL_NEWS_DIR": str(legacy)}
+    new_path = {"CIVICCAST_REPORT_LOCAL_NEWS_DIR": str(current)}
+
+    assert skill.skill_dir(old_path) == legacy
+    assert skill.skill_dir(new_path) == current
+    assert skill.skill_dir({**old_path, **new_path}) == current
+
+
 def test_transcript_has_a_stamp_on_every_line() -> None:
     text = skill.format_transcript(
         "Town Council Meeting",

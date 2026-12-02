@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -139,14 +140,15 @@ class Chrome:
             ) from exc
         self._playwright = sync_playwright().start()
         try:
-            # headless=False: the site refuses headless Chrome, which names itself HeadlessChrome.
-            self._browser = self._playwright.chromium.launch(channel="chrome", headless=False)
+            headless = os.environ.get("CIVICCAST_BROWSER_HEADLESS") == "1"
+            self._browser = self._playwright.chromium.launch(channel="chrome", headless=headless)
         except Error as exc:
             self.close()
             raise FetchError(f"Google Chrome could not be opened: {exc}") from exc
         self._page = self._browser.new_page()
         self._page.set_default_timeout(TIMEOUT_MS)
-        _minimize(self._page, self._log)
+        if not headless:
+            _minimize(self._page, self._log)
         self._log("opened Google Chrome to read pages that open only in a browser")
         return self._page
 

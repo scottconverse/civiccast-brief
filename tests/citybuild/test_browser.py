@@ -119,6 +119,7 @@ def _fake_playwright(monkeypatch, launched, sent):
 
 
 def test_chrome_opens_headed_with_its_window_minimized(monkeypatch):
+    monkeypatch.delenv("CIVICCAST_BROWSER_HEADLESS", raising=False)
     launched, sent = [], []
     _fake_playwright(monkeypatch, launched, sent)
     browser.Chrome()._open()
@@ -127,3 +128,12 @@ def test_chrome_opens_headed_with_its_window_minimized(monkeypatch):
         "Browser.setWindowBounds",
         {"windowId": 7, "bounds": {"windowState": "minimized"}},
     ) in sent
+
+
+def test_unattended_chrome_has_no_window(monkeypatch):
+    launched, sent = [], []
+    _fake_playwright(monkeypatch, launched, sent)
+    monkeypatch.setenv("CIVICCAST_BROWSER_HEADLESS", "1")
+    browser.Chrome()._open()
+    assert launched == [{"channel": "chrome", "headless": True}]
+    assert not sent

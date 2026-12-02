@@ -31,7 +31,9 @@ from civiccast_brief.article.writer import (
 from civiccast_brief.audio.ffmpeg import probe_duration
 from civiccast_brief.meeting import transcript as transcript_mod
 from civiccast_brief.meeting.roster import load_roster
+from civiccast_brief.record.video.vimeo import watch_url_from_meeting_id
 from civiccast_brief.review.desk import stage_item
+from civiccast_brief.review.store import ReviewStore, compute_content_hash
 from civiccast_brief.script.checker import check_script
 from civiccast_brief.script.recap import (
     Recap,
@@ -93,16 +95,32 @@ def _meeting_id(recap: Recap, data: dict[str, Any]) -> str:
     return str(data["video_id"])
 
 
-def stage(db: Path, meeting_dir: Path, script_json: Path, *, auto_publish: bool = True) -> int:
+def stage(
+    db: Path,
+    meeting_dir: Path,
+    script_json: Path,
+    *,
+    auto_publish: bool = True,
+    roster_path: Path | None = None,
+    recheck: bool = False,
+    require_published: bool = False,
+) -> int:
     """Add the meeting to the desk. Returns the new item id.
 
     The script is checked against the recap again. A script that passes is published at once;
     one that fails is held in review. With ``auto_publish=False`` a passing script waits in
-    review too.
+    review too. ``recheck`` retries an unchanged failed draft already on the desk.
     """
+    if not auto_publish and (recheck or require_published):
+        raise EpisodeError("a review-only episode cannot require publication or retry auto-publish")
     recap, data = _meeting(meeting_dir)
     script = load_script(script_json)
-    report = check_script(recap, script)
+    if roster_path is None:
+        recorded = _roster_of(meeting_dir)
+        roster = recorded[0] if recorded else None
+    else:
+        roster = load_roster(roster_path)
+    report = check_script(recap, script, roster=roster)
     passed, note = report.passed, report.render()
     # Boulder, Nov 15 2026: a recap with no facts gave a 24-second intro and sign-off, and it
     # published by itself. An episode that tells nothing about the meeting waits for the editor.
@@ -113,20 +131,37 @@ def stage(db: Path, meeting_dir: Path, script_json: Path, *, auto_publish: bool 
             f"HELD: the script states no fact from the meeting "
             f"({len(recap.claims)} claim(s) in the recap).\n{note}"
         )
-    item = stage_item(
-        db,
-        kind="episode",
-        meeting_id=_meeting_id(recap, data),
-        title=str(data.get("title") or f"{named_bodies(recap)} {recap.meeting_date}"),
-        meeting_date=recap.meeting_date,
-        body=named_bodies(recap),
-        checks_passed=passed,
-        checks_note=note,
-        speakers=voice_map(meeting_dir),
-        recap=recap_text(recap),
-        script=render_txt(script),
-        auto_publish=auto_publish,
-    )
+    meeting_id = _meeting_id(recap, data)
+    recap_content, script_content = recap_text(recap), render_txt(script)
+    if recheck:
+        if not db.is_file():
+            raise EpisodeError(f"review database not found: {db}")
+        with ReviewStore(db) as store:
+            item = store.recheck_staged(
+                meeting_id,
+                kind="episode",
+                recap=recap_content,
+                script=script_content,
+                passed=passed,
+                report=note,
+            )
+    else:
+        item = stage_item(
+            db,
+            kind="episode",
+            meeting_id=meeting_id,
+            title=str(data.get("title") or f"{named_bodies(recap)} {recap.meeting_date}"),
+            meeting_date=recap.meeting_date,
+            body=named_bodies(recap),
+            checks_passed=passed,
+            checks_note=note,
+            speakers=voice_map(meeting_dir),
+            recap=recap_content,
+            script=script_content,
+            auto_publish=auto_publish,
+        )
+    if require_published and item.status != "published":
+        raise EpisodeError(f"episode {item.id} ({meeting_id}) needs script repair:\n{note}")
     return item.id
 
 
@@ -189,7 +224,7 @@ def _article(
     documents: Path | None = None,
     evidence: Recap | None = None,
 ) -> dict[str, Any]:
-    """The published story for the episode, in the site's format, checked once more.
+    """Render the exact story approved on the desk.
 
     ``documents`` is the meeting's ``documents.json``, for a story that cites document pages.
     """
@@ -202,22 +237,37 @@ def _article(
             f"not {_meeting_id(recap, data)}"
         )
     try:
-        article = load_article(article_dir / "article.json")
-        article, _ = merge_announcements(article)
-        found_roster = _roster_of(documents.parent if documents else None)
-        roster = found_roster[0] if found_roster else None
-        speakers = claim_speakers(recap, segments, roster) if segments and roster else None
-        windows = caption_windows(recap, segments) if segments else None
+        article_path = article_dir / "article.json"
+        article = load_article(article_path)
+        content_hash = meta.get("content_hash")
+        if content_hash:
+            _verify_export_hash(meta, article=json.loads(article_path.read_text(encoding="utf-8")))
         pages = load_documents(documents) if documents and documents.exists() else None
         people = _people_of(documents.parent if documents else None, documents)
         if evidence is None:
             evidence = recap
-        skill_evidence = evidence is not recap
-        report = check_article(
-            evidence, article, windows, pages, speakers, people, skill_evidence=skill_evidence
-        )
-        if not report.passed:
-            raise EpisodeError(f"{article_dir} fails the check:\n{report.render()}")
+        checked = meta.get("checks_passed")
+        if checked is None:
+            # Earlier desk exports recorded this approval in the publisher field.
+            checked = meta.get("published_by") == "auto-publish (checks passed)"
+        if not (content_hash and checked):
+            # Legacy and explicitly unchecked editorial approvals still need a factual check.
+            article, _ = merge_announcements(article)
+            found_roster = _roster_of(documents.parent if documents else None)
+            roster = found_roster[0] if found_roster else None
+            speakers = claim_speakers(recap, segments, roster) if segments and roster else None
+            windows = caption_windows(recap, segments) if segments else None
+            report = check_article(
+                evidence,
+                article,
+                windows,
+                pages,
+                speakers,
+                people,
+                skill_evidence=evidence is not recap,
+            )
+            if not report.passed:
+                raise EpisodeError(f"{article_dir} fails the check:\n{report.render()}")
         return site_article(evidence, article, pages, people)
     except ArticleFormatError as exc:
         raise EpisodeError(f"{article_dir}: {exc}") from exc
@@ -457,8 +507,8 @@ def assemble_story(
     published: str,
     slug: str | None = None,
 ) -> dict[str, Any]:
-    """A published story as a stand-alone site file: no audio, no script. The story is checked
-    again against the recap, exactly as when it is added to an episode.
+    """A published story as a stand-alone site file: no audio, no script. The same approved
+    export is rendered when the story is added to an episode.
 
     ``published`` is used when the item has no publish time of its own. ``slug`` overrides the
     id computed from the recap: the run gives a second same-day meeting of one body its own.
@@ -503,6 +553,18 @@ def assemble_story(
     }
 
 
+def _verify_export_hash(meta: dict[str, Any], **content: Any) -> None:
+    expected = meta.get("content_hash")
+    if expected and expected != compute_content_hash(
+        meeting_id=meta["meeting_id"],
+        title=meta["title"],
+        meeting_date=meta["meeting_date"],
+        kind=meta.get("kind", "episode"),
+        **content,
+    ):
+        raise EpisodeError("the published export content does not match its desk hash")
+
+
 def _aware(text: str) -> str | None:
     """The text when it is an ISO time with a zone offset, else None."""
     try:
@@ -534,10 +596,15 @@ def assemble(
     recap, data = _meeting(meeting_dir)
     evidence, _ = _story_recap(meeting_dir, recap)
     script = load_script(script_json)
-    _same("recap", (item_dir / "recap.txt").read_text(encoding="utf-8"), recap_text(recap))
+    approved_recap = (item_dir / "recap.txt").read_text(encoding="utf-8")
+    approved_script = (item_dir / "script.txt").read_text(encoding="utf-8")
+    _verify_export_hash(
+        meta, recap=approved_recap, script=approved_script, speakers=meta.get("speakers")
+    )
+    _same("recap", approved_recap, recap_text(recap))
     # An export made before the label was removed still carries the old line as its second
     # line; parse_txt drops it, so the comparison is against the words that would publish.
-    exported = parse_txt((item_dir / "script.txt").read_text(encoding="utf-8"))
+    exported = parse_txt(approved_script)
     _same("script", render_txt(exported), render_txt(script))
 
     mp3 = audio_dir / "episode.mp3"
@@ -623,10 +690,12 @@ def _video_url(data: dict[str, Any]) -> str | None:
     source = data.get("source") or {}
     if source.get("video_url"):
         return str(source["video_url"])
+    video_id = str(data.get("video_id") or "")
+    if watch_url := watch_url_from_meeting_id(video_id):
+        return watch_url
     media = _media_url(data)
     if media:
         return media
-    video_id = str(data.get("video_id") or "")
     if source.get("platform") == "youtube" or _YOUTUBE_ID.match(video_id):
         return f"https://www.youtube.com/watch?v={video_id}"
     return None

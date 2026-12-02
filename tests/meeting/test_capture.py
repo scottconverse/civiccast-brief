@@ -1,10 +1,15 @@
 import json
+import subprocess
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
+from civiccast_brief.article.writer import video_link
 from civiccast_brief.meeting import capture as C
+from civiccast_brief.meeting import direct, pipeline
 from civiccast_brief.record import proc
+from civiccast_brief.script.recap import load_recap
 
 
 def test_video_id_must_look_like_a_youtube_id(tmp_path):
@@ -30,7 +35,11 @@ class FakeRunner:
         self.calls.append(list(argv))
         if self.write:
             (self.work / "abc123XYZ_-.en.srv3").write_bytes(SRV3)
-            info = {"id": "abc123XYZ_-", "title": "City Council Regular Session - 20 October 2026"}
+            info = {
+                "id": "abc123XYZ_-",
+                "title": "City Council Regular Session - 20 October 2026",
+                "channel_id": "UCbIqNnmnUXr1bWfNvYRyaAQ",
+            }
             (self.work / "abc123XYZ_-.info.json").write_text(json.dumps(info), encoding="utf-8")
         return proc.ProcessResult(
             argv=tuple(argv), returncode=self.returncode, stdout=b"", stderr=self.stderr
@@ -49,6 +58,7 @@ def test_captions_are_fetched_in_process_with_the_named_python(tmp_path):
     assert result.caption_reused is False
     assert result.caption_file.name == "abc123XYZ_-.en.srv3"
     assert result.info["title"].startswith("City Council")
+    assert result.info["channel_id"] == "UCbIqNnmnUXr1bWfNvYRyaAQ"
     assert result.segments == [{"start_ms": 0, "end_ms": 1000, "text": ">> hello"}]
 
 
@@ -141,6 +151,117 @@ def test_a_two_day_old_video_with_no_captions_is_not_yet(tmp_path):
     assert "posted 2026-11-23" in str(raised.value)
 
 
+PUBLIC_RECORDING = {
+    "id": "abc123XYZ_-",
+    "title": "City Council - November 23, 2026",
+    "upload_date": "20261123",
+    "availability": "public",
+    "live_status": "post_live",
+    "duration": 30,
+}
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"live_status": "is_upcoming"},
+        {"live_status": "is_live"},
+        {"availability": "private"},
+        {"id": "other_video"},
+        {"automatic_captions": {"en-orig": [{"ext": "vtt"}]}},
+    ],
+)
+def test_recovery_requires_the_completed_public_recording_and_no_caption_track(tmp_path, updates):
+    runner = NoCaptionsRunner(tmp_path, {**PUBLIC_RECORDING, **updates})
+    with pytest.raises(C.CaptionsNotYet):
+        C.capture_captions(
+            PUBLIC_RECORDING["id"],
+            tmp_path,
+            python="py",
+            runner=runner,
+            browser=NoPanel(),
+            now=datetime(2026, 11, 25, tzinfo=UTC),
+            allow_local_transcription=True,
+        )
+
+
+def test_meeting_recovery_uses_local_speech_under_the_original_youtube_identity(
+    tmp_path, monkeypatch
+):
+    video_id = PUBLIC_RECORDING["id"]
+    watch = f"https://www.youtube.com/watch?v={video_id}"
+    original_capture = C.capture_captions
+    roster = tmp_path / "roster.json"
+    roster.write_text(
+        json.dumps(
+            {
+                "city": "Test",
+                "body": "Council",
+                "members": [
+                    {"name": "Jane Smith", "first": "Jane", "last": "Smith", "role": "Mayor"}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    audio_calls = []
+    speech_calls = []
+
+    def capture(video, raw, **kwargs):
+        runner = NoCaptionsRunner(raw, PUBLIC_RECORDING)
+        return original_capture(video, raw, browser=NoPanel(), runner=runner, **kwargs)
+
+    def fetch_audio(video, audio_dir, *, python, expected_seconds):
+        audio_calls.append((video, audio_dir, expected_seconds))
+        return audio_dir / f"{video}.wav"
+
+    def speech(argv, timeout):
+        speech_calls.append(argv)
+        assert str(tmp_path / "audio" / f"{video_id}.wav") in argv
+        out_dir = Path(argv[argv.index("--output-dir") + 1])
+        transcript = out_dir / "meeting.json"
+        transcript.write_text(
+            json.dumps(
+                {
+                    "engine": "openai-whisper",
+                    "metadata": {
+                        "model": "small",
+                        "model_sha256": "a" * 64,
+                        "audio_sha256": "b" * 64,
+                    },
+                    "segments": [{"start": 1.0, "end": 2.5, "text": "Call to order."}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(argv, 0, stdout=str(transcript).encode(), stderr=b"")
+
+    monkeypatch.setattr(pipeline, "capture_captions", capture)
+    monkeypatch.setattr(pipeline.diarize_mod, "fetch_audio", fetch_audio)
+    monkeypatch.setattr(direct, "_run", speech)
+    for reused in (False, True):
+        summary = pipeline.run(
+            video_id,
+            tmp_path,
+            roster_path=roster,
+            ytdlp_python="py",
+            transcribe_youtube=True,
+            complete=lambda prompt: ("[]", {}),
+        )
+        assert summary["caption_kind"] == "local_speech_to_text"
+        source = json.loads((tmp_path / "transcript.json").read_text(encoding="utf-8"))["source"]
+        assert source["platform"] == "youtube"
+        assert source["video_id"] == video_id and source["video_url"] == watch
+        assert source["caption_file"] == f"youtube-local/{video_id}/transcript/meeting.json"
+        assert source["caption_download_reused"] is reused
+        assert source["speech_engine"] == "openai-whisper" and source["model"] == "small"
+        assert source["model_sha256"] == "a" * 64 and source["audio_sha256"] == "b" * 64
+        assert video_link(load_recap(tmp_path / "recap.json"), "0:00:22") == f"{watch}&t=22s"
+        assert not list((tmp_path / "raw").glob(f"{video_id}*.vtt"))
+    assert audio_calls == [(video_id, tmp_path / "audio", 30)] * 2
+    assert len(speech_calls) == 1
+
+
 def test_a_ten_day_old_video_with_no_captions_is_a_plain_error(tmp_path):
     runner = NoCaptionsRunner(tmp_path, {"id": "abc123XYZ_-", "upload_date": "20261115"})
     with pytest.raises(C.CaptureError) as raised:
@@ -227,6 +348,41 @@ def test_the_meeting_command_still_exits_1_for_a_caption_failure(tmp_path, monke
     monkeypatch.setattr(cli, "run", failed)
     code = cli.main(["run", "abc123XYZ_-", "--out", str(tmp_path)])
     assert code == 1
+
+
+def test_direct_meeting_cli_keeps_watch_page_separate_from_media(tmp_path, monkeypatch):
+    from civiccast_brief.meeting import cli
+
+    observed = {}
+
+    def run(*args, **kwargs):
+        observed.update(kwargs)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(cli, "run", run)
+    media = "https://cdn.example.test/exp=123/playlist.m3u8"
+    watch = "https://vimeo.com/1251412192"
+    caps = "https://cdn.example.test/1251412192.vtt"
+    assert (
+        cli.main(
+            [
+                "run",
+                "vimeo-svvsd-1251412192",
+                "--out",
+                str(tmp_path),
+                "--media-url",
+                media,
+                "--captions-url",
+                caps,
+                "--video-url",
+                watch,
+            ]
+        )
+        == 0
+    )
+    assert observed["media_url"] == media
+    assert observed["direct_video_url"] == watch
+    assert observed["captions_url"] == caps
 
 
 def test_ytdlp_that_writes_no_caption_file_is_a_plain_error(tmp_path):

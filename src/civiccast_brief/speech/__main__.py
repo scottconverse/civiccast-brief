@@ -8,7 +8,8 @@ and cannot take CivicCast Brief down with it. Three commands:
     transcribe AUDIO --output-dir DIR [--language en] [--model whistle] [--formats json]
         Turns any audio file ffmpeg can read into 16 kHz mono WAV, transcribes it with
         Whistle, writes ``DIR/<name>.json`` (textflowkit's transcript JSON) and prints
-        that path. ``--formats`` accepts only ``json``.
+        that path. Interrupted runs resume from a checked checkpoint in ``DIR``.
+        ``--formats`` accepts only ``json``.
     diarize AUDIO.wav OUT.json
         Splits the audio into speaker turns with pyannote, from the local model cache
         only (no network, no token), and writes the turns to OUT.json. The last line
@@ -28,6 +29,7 @@ import tempfile
 import time
 import wave
 from pathlib import Path
+from typing import Any
 
 from civiccast_brief.speech import VERSION
 
@@ -63,6 +65,18 @@ def _as_whistle_wav(source: Path, scratch: Path) -> Path:
     return out
 
 
+def _replace_text(path: Path, text: str) -> None:
+    """Publish the complete file atomically, even if a child is stopped mid-write."""
+    handle, name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    staged = Path(name)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as pending:
+            pending.write(text)
+        staged.replace(path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def transcribe(audio: Path, output_dir: Path, *, language: str | None, model: str) -> Path:
     """Transcribe ``audio`` and return the path of the JSON transcript written."""
     from civiccast_brief.speech.whistle import WhistleEngine
@@ -70,12 +84,30 @@ def transcribe(audio: Path, output_dir: Path, *, language: str | None, model: st
     engine = WhistleEngine(model=model)
     engine.validate_language(language)
     output_dir.mkdir(parents=True, exist_ok=True)
+    out = output_dir / f"{audio.stem}.json"
+    # The meeting pipeline searches this directory for completed *.json transcripts.
+    checkpoint = output_dir / f".{audio.stem}.whistle-progress"
+    try:
+        saved_progress = json.loads(checkpoint.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        saved_progress = None
+    except (UnicodeError, ValueError) as exc:
+        raise ValueError(f"cannot read Whistle checkpoint {checkpoint}") from exc
+    else:
+        if not isinstance(saved_progress, dict):
+            raise TypeError(f"invalid Whistle checkpoint {checkpoint}")
+
+    def save_progress(progress: dict[str, Any]) -> None:
+        _replace_text(checkpoint, json.dumps(progress, ensure_ascii=False, separators=(",", ":")))
+
     with tempfile.TemporaryDirectory(prefix="civiccast-speech-") as scratch:
         wav = _as_whistle_wav(audio, Path(scratch))
-        transcript = engine.transcribe(wav, language=language)
+        transcript = engine.transcribe(
+            wav, language=language, on_progress=save_progress, resume_progress=saved_progress
+        )
     transcript.source = str(audio)
-    out = output_dir / f"{audio.stem}.json"
-    transcript.save_json(out)
+    _replace_text(out, transcript.to_json())
+    checkpoint.unlink(missing_ok=True)
     return out.resolve()
 
 

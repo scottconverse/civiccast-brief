@@ -1,6 +1,6 @@
 # CivicCast Brief user manual
 
-This manual covers **CivicCast Brief 0.6.1**. It has five parts:
+This manual covers **CivicCast Brief 1.0.0**. It has five parts:
 
 1. [New users](#1-new-users): what the program is and your first hour with it.
 2. [How to set up](#2-how-to-set-up): what you need, install, the desk and the setup wizard.
@@ -102,17 +102,23 @@ found and what to do about anything missing.
 
 ### Install the program
 
-There are two ways. Both need no administrator rights and install for your user only.
+The installers run for your user and require no administrator rights.
 
 **From a release (the easy way).**
 
-1. Download `civiccast-brief-install-v0.6.1.zip` from
-   [the latest release](https://github.com/scottconverse/civiccast-brief/releases/latest).
-2. Unpack the zip.
-3. Double-click `install.cmd` in the unpacked folder.
+1. Download `CivicCastBrief-Setup-1.0.0.exe` from
+   [the release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0).
+2. Run Setup. Its digital signature names Scott Converse. The release includes
+   `SHA256SUMS.txt` if you want to verify your download.
+3. Open **CivicCast Brief desk** from the Start menu.
 
-The zip holds `install.ps1` and `install.cmd`. The `install.ps1` in the zip is pinned to that
-release's tag, so it downloads that exact version.
+For the script installer, unpack `civiccast-brief-install-v1.0.0.zip` from the same release and
+double-click `install.cmd`. Both installers fetch the version named in the release. The Setup
+uninstaller removes the program and shortcut. It keeps `Documents\CivicCast Brief`, including
+your desk database and city files.
+
+Setup checks Windows Smart App Control before it installs. If enforcement is on, Setup stops
+and explains that Windows would block the Python runtime it needs.
 
 **With one command.** In PowerShell:
 
@@ -134,6 +140,14 @@ This one installs the newest code on `main`.
 
 TownRecord and the speech code are part of CivicCast Brief, so nothing else is installed for them.
 The voice engine is not set up here.
+
+**Upgrade or repair.** Close the desk and let any weekly run finish. Keep a verified copy of
+`Documents\CivicCast Brief` and any separate city working folders before running the new signed
+Setup in the same user account. Setup replaces the program and keeps the existing Python
+environment when usable. It rebuilds an incomplete environment if it finds one. Reopen the
+desk, sign in and check your cities, existing items and next scheduled run. If Setup fails,
+read `%LOCALAPPDATA%\CivicCastBrief\install.log`. Keep your data copy and the previous installer
+available for recovery. See [backup and recovery](../ops/README.md#nightly-backup).
 
 ### Start the desk and set up a city
 
@@ -542,13 +556,16 @@ episode, then writes and stages the story with the report-local-news skill. With
 two or more meetings, a weekly roundup follows (a combined recap, script, checked title, and a
 story built from the week's stories). Then it exports what is published, makes audio for new
 episodes, writes each published story as a stand-alone story file, assembles episodes, and builds
-the site. `weekly-state.json` records each step, so running the same command again retries only
-what failed. Exit 0 means everything finished.
+the site. `weekly-state.json` records progress. Run the same command with the same date window
+and folders to retry a failure. An empty recap reply gets one retry, and a later retry reuses
+successful windows for the same model. Exit 1 means a source, meeting or site-build step failed.
+Read the reported errors and reasons for skips or deferrals before interpreting a zero exit.
 
 The desk started with `--city` has a **Weekly job** page (in the nav) that sets this run's
 schedule from a form, saved in `weekly.json` in the city folder; **Run now** runs it at once.
 That job finds the week's meetings, writes each brief, and publishes it on the desk when its checks
-pass; the rest wait in Items for review.
+pass. In an automatic run, a failed publication check is reported as a run failure. The desk item
+and its report show where to investigate.
 **Test one meeting** runs the same command with `--limit 1 --review-only`, so only the newest
 meeting that would be run goes through, and everything it makes waits in Items for review even if
 it passes its checks; nothing is published, and the website is not built or deployed. The roundup
@@ -716,7 +733,7 @@ flowchart TB
     subgraph IN["Gathering"]
         RECORD["record<br/>capture and city records"]
         CB["citybuild<br/>find a city's sources"]
-        SPEECH["speech<br/>Whisper and pyannote"]
+        SPEECH["speech<br/>Whistle and pyannote"]
     end
     subgraph MAKE["Making"]
         MEET["meeting<br/>transcript, speakers, recap"]

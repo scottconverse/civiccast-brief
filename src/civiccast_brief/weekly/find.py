@@ -44,7 +44,7 @@ from civiccast_brief.citybuild.read import shortened_match
 from civiccast_brief.record.records.portal import body_name
 from civiccast_brief.record.video.watch import title_day
 from civiccast_brief.record.video.youtube.classify import MeetingClassifier
-from civiccast_brief.sources import Source
+from civiccast_brief.sources import MeetingCorrection, Source
 
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
@@ -90,6 +90,10 @@ class Found:
     )
     #: Why this meeting cannot be run; empty when it can.
     reason: str = ""
+    #: Explicit, reviewed link from an upload to the official record for this sitting.
+    official_record: MeetingCorrection | None = None
+    #: Stable public watch page when the playable media address can expire.
+    video_url: str = ""
 
     @property
     def key(self) -> str:
@@ -131,6 +135,9 @@ class Listers:
     documents: Callable[[Source, date, date], Sequence[Any]] | None = None
     #: (one meeting's listed.Doc rows) -> (documents.json data, report lines); fetched when called
     read_documents: Callable[[Sequence[Any]], tuple[dict[str, Any], list[str]]] | None = None
+    correction_documents: (
+        Callable[[MeetingCorrection, str], tuple[dict[str, Any], list[str]]] | None
+    ) = None
     classifier: MeetingClassifier = field(default_factory=MeetingClassifier)
     #: The city's name (city.json): a title may leave it off a body's name.
     city: str = ""
@@ -409,13 +416,16 @@ def _youtube(
 ) -> list[Found]:
     found: list[Found] = []
     feed = videos if videos is not None else listers.youtube(source.channel_id)  # type: ignore[misc]
+    corrections = {one.video_id: one for one in source.meeting_corrections}
     for video in feed:
-        title = str(video.title)
+        video_id = str(video.video_id)
+        correction = corrections.get(video_id)
+        title = correction.title if correction else str(video.title)
         posted = _day(video.published)
         # The meeting's day is the one its title names; the video goes up later, often the next
         # day in UTC and sometimes weeks after. A video posted in the days is listed even when
         # its meeting was before them, so a late video is not passed over.
-        named = title_day(title)
+        named = correction.day if correction else title_day(title)
         day = named or posted
         in_days = any(d is not None and first <= d <= last for d in (day, posted))
         if day is None or not in_days:
@@ -424,11 +434,31 @@ def _youtube(
         # another of the city's sources (find_meetings drops the rest): "11-17-26 Planning Board
         # Meeting" and "Water Board Meeting" have no meeting keyword.
         body = match_body(title, source.bodies, listers.city) or _only_body(title, source, listers)
-        if body:
+        documents = None
+        if body and correction:
+            if correction.day > last:
+                reason = f"the meeting is on {correction.day.isoformat()}, after this run"
+            elif listers.correction_documents is None:
+                reason = "no reader for the corrected meeting's official CivicWeb record"
+            else:
+                reason = ""
+                documents = partial(listers.correction_documents, correction, body)
+        elif body:
             reason = _day_reason(title, last)
         else:
             reason = f"the title names no body this source covers ({body_name(title)})"
-        found.append(Found(body, day, title, source.id, str(video.video_id), reason=reason))
+        found.append(
+            Found(
+                body,
+                day,
+                title,
+                source.id,
+                video_id,
+                documents=documents,
+                reason=reason,
+                official_record=correction,
+            )
+        )
     return found
 
 
@@ -678,6 +708,8 @@ def _video_source(source: Source, first: date, last: date, listers: Listers) -> 
             # The tenant carries every body's meetings; one the source does not cover is not
             # its meeting, as for a Cablecast site's shows.
             continue
+        if body in source.documents_only_bodies:
+            continue
         if "cancel" in title.lower():
             reason = "the meeting was cancelled"
         elif not video.media_url:
@@ -695,6 +727,7 @@ def _video_source(source: Source, first: date, last: date, listers: Listers) -> 
                 media_url=str(video.media_url or ""),
                 captions_url=str(video.captions_url or ""),
                 reason=reason,
+                video_url=str(getattr(video, "video_url", None) or ""),
             )
         )
     return found

@@ -88,6 +88,8 @@ class VideoListing:
     media_url: str | None = None
     #: A public caption file when the source exposes one (usually VTT).
     captions_url: str | None = None
+    #: The stable public page, separate from a direct media URL that may expire.
+    video_url: str | None = None
 
     @property
     def label(self) -> str:

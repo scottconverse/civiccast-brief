@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from civiccast_brief.article.writer import video_link
-from civiccast_brief.episode.build import _video_url
-from civiccast_brief.script.recap import Claim, Recap
+from civiccast_brief.episode.build import _media_url, _video_url
+from civiccast_brief.script.recap import Claim, Recap, recap_from_dict, recap_to_dict
+from civiccast_brief.site.urls import timestamp_link
 
 CIVICCLERK = Recap(
     city="Superior",
@@ -62,3 +65,25 @@ def test_an_episode_video_url_is_the_real_media_not_a_fake_youtube_id() -> None:
 
 def test_an_old_civicclerk_episode_gets_no_youtube_url() -> None:
     assert _video_url({"video_id": "civicclerk-superiorco-43"}) is None
+
+
+def test_vimeo_public_links_use_the_watch_page_and_keep_direct_media_for_capture():
+    media = "https://vod-adaptive-ak.vimeocdn.com/exp=123~acl=public/playlist.m3u8"
+    watch = "https://vimeo.com/1251412192"
+    meeting_id = "vimeo-svvsd-1251412192"
+    data = {
+        "video_id": meeting_id,
+        "source": {"platform": "direct", "media_url": media, "video_url": watch},
+    }
+    assert _media_url(data) == media
+    assert _video_url(data) == watch
+    recap = replace(CIVICCLERK, video_id=meeting_id, media_url=media, video_url=watch)
+    restored = recap_from_dict(recap_to_dict(recap))
+    assert restored.video_url == watch
+    assert video_link(restored, "0:01:42") == f"{watch}#t=1m42s"
+    assert timestamp_link(_video_url(data), 102) == f"{watch}#t=1m42s"
+
+    # Data from a previously saved run contains only the direct media address.
+    del data["source"]["video_url"]
+    assert _video_url(data) == watch
+    assert video_link(replace(recap, video_url=None), "0:01:42") == f"{watch}#t=1m42s"

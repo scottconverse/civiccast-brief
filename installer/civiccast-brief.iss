@@ -7,7 +7,7 @@
 ; stop-desk.ps1 to stop the desk before it deletes the app folder.
 ;
 ; AppVersion and SourceDir are given by the build:
-;   ISCC.exe /DSourceDir=<folder with install.ps1, run-install.ps1 and stop-desk.ps1> /DAppVersion=0.6.1 /O<out>
+;   ISCC.exe /DSourceDir=<folder with install.ps1, run-install.ps1 and stop-desk.ps1> /DAppVersion=1.0.0 /O<out>
 ;
 ; The folder SourceDir names holds install.ps1 ALONE beside the other scripts: install.ps1 treats
 ; a pyproject.toml beside it as a copy of the source and would install that instead.

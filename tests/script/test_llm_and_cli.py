@@ -38,6 +38,15 @@ def test_read_stream_flags_cut_off_answer():
         llm.read_stream(lines, started=time.monotonic())
 
 
+def test_read_stream_flags_a_cutoff_during_thinking_before_any_answer():
+    lines = ndjson(
+        {"message": {"thinking": "Analysis still in progress", "content": ""}},
+        {"done": True, "done_reason": "length", "eval_count": 32000},
+    )
+    with pytest.raises(llm.ModelCutOff, match="output cap"):
+        llm.read_stream(lines, started=time.monotonic())
+
+
 def test_read_stream_rejects_empty_answer():
     with pytest.raises(llm.ModelError, match="empty"):
         llm.read_stream(ndjson({"done": True, "done_reason": "stop"}), started=time.monotonic())

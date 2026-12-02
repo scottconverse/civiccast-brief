@@ -23,7 +23,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from civiccast_brief.review.export import export_published
+from civiccast_brief.review.export import EXPORT_INTEGRITY_EXIT, export_published
 from civiccast_brief.review.hub import make_hub_app
 from civiccast_brief.review.run_due import run_due
 from civiccast_brief.review.store import ReviewError, ReviewStore
@@ -179,6 +179,7 @@ def _export(db: Path, out: Path) -> int:
     for folder in result.exported:
         print(f"exported: {folder}")
     for skip in result.skipped:
-        print(f"skipped item {skip.item_id} ({skip.meeting_id}): {skip.reason}")
+        label = "published item failed verification" if skip.integrity_error else "skipped item"
+        print(f"{label} {skip.item_id} ({skip.meeting_id}): {skip.reason}")
     print(f"{len(result.exported)} exported, {len(result.skipped)} skipped")
-    return 0
+    return EXPORT_INTEGRITY_EXIT if any(skip.integrity_error for skip in result.skipped) else 0

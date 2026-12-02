@@ -2,11 +2,14 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace as NS
 
+import httpx
 import pytest
 
+from civiccast_brief.citybuild import platforms
+from civiccast_brief.sources import MeetingCorrection
 from civiccast_brief.speech.windows_process import task_parent_pid
 from civiccast_brief.weekly import __main__ as cli
 from civiccast_brief.weekly.find import Listers
@@ -100,6 +103,61 @@ def test_the_portal_client_stays_open_while_the_week_runs(tmp_path, monkeypatch,
     assert cli._run(_args(tmp_path)) == 0
     assert open_during_run == [True]
     assert clients[0].is_closed
+
+
+def test_recovery_selects_only_the_exact_id_and_skips_the_roundup(tmp_path, monkeypatch):
+    video = "xOGKDVKfI1Q"
+    meetings = [NS(key="youtube:unrelated01", reason=""), NS(key=f"youtube:{video}", reason="")]
+    monkeypatch.setattr(cli, "find_meetings", lambda *args: (meetings, []))
+    seen = []
+
+    def run_week(settings, selected, last, *, limit, **kwargs):
+        seen.append((settings.transcribe_youtube, selected, limit))
+        return NS(lines=[], failed=0)
+
+    monkeypatch.setattr(cli, "run_week", run_week)
+    assert cli._run(_args(tmp_path, "--transcribe-youtube", video), Listers()) == 0
+    assert seen == [(video, meetings[1:], 1)]
+
+
+def test_corrected_meeting_reads_the_public_agenda_from_its_exact_docket():
+    day = date(2026, 11, 18)
+    name = "Downtown Development Authority - 18 Nov 2026"
+    correction = MeetingCorrection("8xLtDBxDrUs", day, name, "nederlandco", 1958)
+    agenda = platforms.civicweb_document_url(correction.tenant, 133238, name, ".html")
+    meetings_url = platforms.civicweb_meetings_url(correction.tenant, day)
+    documents_url = platforms.civicweb_documents_url(correction.tenant, correction.meeting_id)
+    requests = []
+
+    def get(request):
+        url = str(request.url)
+        requests.append(url)
+        if url == meetings_url:
+            return httpx.Response(
+                200,
+                json=[{"Id": 1958, "Name": name, "Published": True, "MeetingDate": str(day)}],
+            )
+        if url == documents_url:
+            return httpx.Response(
+                200,
+                json=[
+                    {"Id": 133237, "DocumentType": 1, "IsPublic": False},
+                    {"Id": 133238, "DocumentType": 1, "IsPublic": True},
+                ],
+            )
+        assert url == agenda
+        return httpx.Response(200, text="Public DDA agenda", headers={"Content-Type": "text/plain"})
+
+    with httpx.Client(transport=httpx.MockTransport(get)) as client:
+        listers = cli.real_listers(client)
+        listers.city = "Nederland"
+        assert listers.correction_documents is not None
+        data, _ = listers.correction_documents(correction, "Downtown Development Authority")
+
+    assert requests == [meetings_url, documents_url, agenda]
+    [document] = data["documents"]
+    assert document["url"] == agenda
+    assert document["pages"] == [{"page": 1, "text": "Public DDA agenda"}]
 
 
 def test_publish_needs_the_site_settings(tmp_path, capsys):

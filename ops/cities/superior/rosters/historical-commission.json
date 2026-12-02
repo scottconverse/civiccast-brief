@@ -1,0 +1,22 @@
+{
+  "city": "Superior",
+  "state": "CO",
+  "body": "Historical Commission",
+  "retrieved": "2026-11-30",
+  "sources": [
+    "https://superiorco.portal.civicclerk.com/event/229/overview",
+    "https://superiorco.api.civicclerk.com/v1/Meetings/GetMeetingFileStream(fileId=4758,plainText=false)"
+  ],
+  "note": "Names and roles as the commission's own October 16, 2026 meeting notes print them (item 2a, Roll Call), copied on 2026-11-30 from the minutes linked in sources. The town's web page for the Historical Commission lists no members. The minutes print 'Errol (Wally) Waligorski' and call the members Commissioners; no chair or vice chair title is printed, so none is used.",
+  "members": [
+    {"name": "Larry Dorsey", "first": "Larry", "last": "Dorsey", "role": "Commissioner"},
+    {"name": "Mary Cartwright", "first": "Mary", "last": "Cartwright", "role": "Commissioner"},
+    {"name": "Susan Stanish", "first": "Susan", "last": "Stanish", "role": "Commissioner"},
+    {"name": "Scott Phillips", "first": "Scott", "last": "Phillips", "role": "Commissioner"},
+    {"name": "Maureen Hogg", "first": "Maureen", "last": "Hogg", "role": "Commissioner"},
+    {"name": "Jill Roberts", "first": "Jill", "last": "Roberts", "role": "Commissioner"},
+    {"name": "Karen Waligorski", "first": "Karen", "last": "Waligorski", "role": "Commissioner"},
+    {"name": "Errol (Wally) Waligorski", "first": "Errol", "last": "Waligorski", "role": "Commissioner"},
+    {"name": "Dalton Valette", "first": "Dalton", "last": "Valette", "role": "Commissioner"}
+  ]
+}

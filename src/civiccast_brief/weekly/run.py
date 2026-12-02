@@ -48,13 +48,21 @@ from civiccast_brief.audio.errors import ToolError
 from civiccast_brief.audio.ffmpeg import probe_duration
 from civiccast_brief.episode.build import meeting_slug, meeting_suffix
 from civiccast_brief.meeting.capture import CAPTIONS_NOT_YET_REASON, LIVE_NOT_STARTED_REASON
-from civiccast_brief.meeting.cli import CAPTIONS_NOT_YET_EXIT, LIVE_NOT_STARTED_EXIT
+from civiccast_brief.meeting.cli import (
+    CAPTIONS_NOT_YET_EXIT,
+    INCOMPLETE_RECAP_EXIT,
+    LIVE_NOT_STARTED_EXIT,
+)
+from civiccast_brief.meeting.roster import MEETING_ROSTER_FILE
 from civiccast_brief.review import voices
-from civiccast_brief.review.store import ReviewStore
+from civiccast_brief.review.export import EXPORT_INTEGRITY_EXIT, MANIFEST_NAME
+from civiccast_brief.review.store import DeskItem, ReviewStore, is_untouched_automatic_stage
 from civiccast_brief.script.writer import (
     ROUNDUP_ID,
     ScriptFormatError,
+    load_script,
     parse_txt,
+    render_txt,
     save_script,
 )
 from civiccast_brief.site.model import CITY_FILE, ROSTER_FILE, STORIES_DIR
@@ -149,6 +157,8 @@ class Settings:
     worker: Path | None = None
     #: Stage every item for review and publish nothing (the desk's Test one meeting).
     review_only: bool = False
+    #: Explicit caption recovery for one YouTube video in a local operator run.
+    transcribe_youtube: str | None = None
 
 
 def slug(text: str) -> str:
@@ -258,7 +268,7 @@ def _script(steps: Steps, settings: Settings, folder: Path, body: str = "") -> t
     recap = str(folder / "recap.json")
     txt, js = folder / "script.txt", folder / "script.json"
     city = ["--city", str(settings.city)]
-    roster = roster_for(settings.city, body) if body else None
+    roster = _sitting_roster(settings.city, body, folder)
     # A bare first name the claims carry ("Rob") prints as the roster's full name.
     roster_arg = ["--roster", str(roster)] if roster else []
     if steps.script(["write", "--recap", recap, "--out", str(txt), *city, *roster_arg]) == 0:
@@ -294,27 +304,44 @@ def _recap_facts(folder: Path) -> int:
     return len(claims) if isinstance(claims, list) else 0
 
 
-def _on_desk(settings: Settings, folder: Path, kind: str) -> bool:
-    """True when the desk already has this item: a run that stopped after staging it and
-    before saving its progress. Staging it again would fail with "already exists"."""
+def _on_desk(settings: Settings, folder: Path, kind: str) -> DeskItem | None:
+    """Find the row staged by a run that stopped before saving its progress."""
     if not Path(settings.db).is_file():
-        return False
+        return None
     recap = json.loads((folder / "recap.json").read_text(encoding="utf-8"))
     meeting_id = str(recap.get("video_id", ROUNDUP_ID))
     if meeting_id == ROUNDUP_ID:
         meeting_id = f"roundup {recap.get('meeting_date', '')}"
     with ReviewStore(settings.db) as store:
-        return any(i.kind == kind and i.meeting_id == meeting_id for i in store.list_items())
+        return next(
+            (i for i in store.list_items() if i.kind == kind and i.meeting_id == meeting_id),
+            None,
+        )
 
 
-def _review_only(settings: Settings) -> list[str]:
-    """The stage flag that keeps everything in review; empty for the normal weekly job."""
-    return ["--review-only"] if settings.review_only else []
+def _stage_mode(settings: Settings) -> list[str]:
+    """Manual runs request review; automatic runs report a failed publication check."""
+    return ["--review-only"] if settings.review_only else ["--require-published"]
 
 
-def _stage_episode(steps: Steps, settings: Settings, folder: Path, script_json: Path) -> None:
-    if _on_desk(settings, folder, "episode"):
+def _failed_stage(item: DeskItem, settings: Settings) -> bool:
+    if settings.review_only or item.status != "review" or item.checks_passed is not False:
+        return False
+    with ReviewStore(settings.db) as store:
+        return is_untouched_automatic_stage(
+            [(entry.action, entry.note) for entry in store.history(item.id)]
+        )
+
+
+def _stage_episode(
+    steps: Steps, settings: Settings, folder: Path, script_json: Path, body: str = ""
+) -> None:
+    prior = _on_desk(settings, folder, "episode")
+    if prior is not None and not _failed_stage(prior, settings):
         return
+    roster = _sitting_roster(settings.city, body, folder)
+    roster_arg = ["--roster", str(roster)] if roster is not None else []
+    recheck = ["--recheck"] if prior is not None else []
     _call(
         steps.episode,
         [
@@ -325,7 +352,9 @@ def _stage_episode(steps: Steps, settings: Settings, folder: Path, script_json: 
             str(folder),
             "--script",
             str(script_json),
-            *_review_only(settings),
+            *roster_arg,
+            *recheck,
+            *_stage_mode(settings),
         ],
         "episode stage",
     )
@@ -340,12 +369,14 @@ def _article(steps: Steps, settings: Settings, folder: Path) -> str:
     documents = folder / DOCUMENTS_NAME
     docs = ["--documents", str(documents)] if documents.is_file() else []
     article = out.with_suffix(".json")
-    if article.exists() and _on_desk(settings, folder, "article"):
+    prior = _on_desk(settings, folder, "article")
+    if prior is None:
+        article.unlink(missing_ok=True)
+        # The story is written the TownReporter way: Scott's report-local-news skill, run
+        # as an agent in its own folder, with the record supplied and no web search.
+        steps.article(["skill", "--recap", recap, "--out", str(out), *city, *docs])
+    elif not _failed_stage(prior, settings):
         return str(article)
-    article.unlink(missing_ok=True)
-    # The story is written the TownReporter way: Scott's report-local-news skill, run
-    # as an agent in its own folder, with the record supplied and no web search.
-    steps.article(["skill", "--recap", recap, "--out", str(out), *city, *docs])
     if not article.exists():
         raise StepFailed("article skill failed (no story was written)")
     _call(
@@ -360,14 +391,17 @@ def _article(steps: Steps, settings: Settings, folder: Path) -> str:
             str(article),
             *city,
             *docs,
-            *_review_only(settings),
+            *(["--recheck"] if prior is not None else []),
+            *_stage_mode(settings),
         ],
         "article stage",
     )
     return str(article)
 
 
-def _fill_roster(settings: Settings, meeting: Found, folder: Path) -> list[str]:
+def _fill_roster(
+    settings: Settings, meeting: Found, folder: Path, *, fill_configured: bool
+) -> list[str]:
     """Merge the members this meeting's records print into the body's roster. Never stops the
     meeting: a record that cannot be read is a line for the report."""
     try:
@@ -376,15 +410,53 @@ def _fill_roster(settings: Settings, meeting: Found, folder: Path) -> list[str]:
         )
         documents = folder / DOCUMENTS_NAME
         data = json.loads(documents.read_text(encoding="utf-8")) if documents.is_file() else None
+        local = rosterfill.write_sitting_roster(
+            folder, settings.city, meeting.body, meeting.day, data, configured=path
+        )
+        if (folder / MEETING_ROSTER_FILE).is_file() or not fill_configured:
+            return local
         agenda = meeting.agenda.text(meeting.day) if meeting.agenda is not None else ""
-        return rosterfill.fill_roster(path, settings.city, meeting.body, meeting.day, data, agenda)
+        return [
+            *local,
+            *rosterfill.fill_roster(path, settings.city, meeting.body, meeting.day, data, agenda),
+        ]
     except Exception as exc:  # noqa: BLE001 - a record that will not parse must not stop the meeting
+        (folder / MEETING_ROSTER_FILE).unlink(missing_ok=True)
         return [f"roster {meeting.body}: not filled from the records: {exc}"]
+
+
+def _sitting_roster(city: Path, body: str, folder: Path) -> Path | None:
+    path = folder / MEETING_ROSTER_FILE
+    if path.is_file():
+        return path
+    return roster_for(city, body) if body else None
+
+
+def _recap_retry_key(argv: list[str], evidence: list[Path]) -> str:
+    """Bind automatic draft reuse to the same source arguments and local evidence."""
+    revisions = [(str(path), hashlib.sha256(path.read_bytes()).hexdigest()) for path in evidence]
+    return hashlib.sha256(json.dumps([argv, revisions]).encode()).hexdigest()
 
 
 def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[str, Any]) -> None:
     """Run one meeting's steps, skipping the ones ``entry`` says are done. Updates ``entry``."""
     folder = settings.work / folder_for(meeting)
+    if meeting.official_record is not None:
+        previous = entry.get("folder")
+        if previous and Path(previous).resolve() != folder.resolve():
+            # A corrected date changes the run folder, while the source key stays the same.
+            # Preserve the earlier folder on disk, but never carry its stage outputs forward.
+            for field in (
+                "done",
+                "documents",
+                "roster",
+                "script_txt",
+                "script_json",
+                "article",
+                "incomplete_recap",
+            ):
+                entry.pop(field, None)
+        entry["official_record"] = meeting.official_record.to_json()
     folder.mkdir(parents=True, exist_ok=True)
     entry.update(folder=str(folder), body=meeting.body, day=meeting.day.isoformat())
     done: list[str] = entry.setdefault("done", [])
@@ -393,19 +465,30 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
     if "documents" not in done and meeting.documents is not None:
         try:
             data, lines = meeting.documents()
-        except Exception as exc:  # noqa: BLE001 - a portal or network failure must not stop the meeting
+        except Exception as exc:
             # Not done: no file was written, so the next run tries the portal again and the
             # meeting is never handed a documents.json that does not exist.
             entry["documents"] = [f"documents not read: {exc}"]
+            if meeting.official_record is not None:
+                raise StepFailed(
+                    f"corrected meeting's official documents could not be read: {exc}"
+                ) from exc
         else:
+            if meeting.official_record is not None and not data.get("documents"):
+                raise StepFailed(
+                    "corrected meeting's official docket returned no readable documents"
+                )
             write_documents(folder, data)
             entry["documents"] = lines
             done.append("documents")
-    if "roster" not in done:
-        entry["roster"] = _fill_roster(settings, meeting, folder)
+    roster_pending = "roster" not in done
+    roster_lines = _fill_roster(settings, meeting, folder, fill_configured=roster_pending)
+    if roster_pending or roster_lines:
+        entry["roster"] = roster_lines
+    if roster_pending:
         done.append("roster")
     if "recap" not in done:
-        roster = roster_for(settings.city, meeting.body)
+        roster = _sitting_roster(settings.city, meeting.body, folder)
         if roster is None:
             raise StepFailed(
                 f"no roster for {meeting.body} (add rosters/{slug(meeting.body)}.json)"
@@ -419,19 +502,29 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
                 raise Waiting("waiting for its captions from the PC worker")
         argv = ["run", "--out", str(folder), "--city", str(settings.city)]
         argv += ["--roster", str(roster)]
+        evidence = [roster]
+        model_settings = settings.city / "models.json"
+        if model_settings.is_file():
+            evidence.append(model_settings)
         if youtube:
             # The joined listed meeting is authoritative when the upload title has no day.
             argv += [
                 "--meeting-date",
                 f"{meeting.day:%B} {meeting.day.day}, {meeting.day.year}",
             ]
+            if meeting.official_record is not None:
+                argv += ["--title", meeting.title]
+            if settings.transcribe_youtube == meeting.video:
+                argv.append("--transcribe-youtube")
         if meeting.agenda is not None:
             agenda = folder / "agenda.txt"
             agenda.write_text(meeting.agenda.text(date.today()), encoding="utf-8", newline="\n")
             argv += ["--agenda", str(agenda)]
+            evidence.append(agenda)
         documents = folder / DOCUMENTS_NAME
         if documents.is_file():
             argv += ["--documents", str(documents)]
+            evidence.append(documents)
         if meeting.granicus_host:
             argv += [
                 "--granicus",
@@ -454,11 +547,22 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
             ]
             if meeting.captions_url:
                 argv += ["--captions-url", meeting.captions_url]
+            if meeting.video_url:
+                argv += ["--video-url", meeting.video_url]
         if settings.diarize:
             argv.append("--diarize")
         # argparse would read a leading-dash id as an option; -- keeps it positional.
-        argv += ["--", meeting.video]
-        code = steps.meeting(argv)
+        source = ["--", meeting.video]
+        try:
+            retry_key = _recap_retry_key([*argv, *source], evidence)
+        except OSError as exc:
+            raise StepFailed(f"cannot read recap inputs: {exc}") from exc
+        if entry.pop("incomplete_recap", None) == retry_key:
+            argv.append("--reuse-draft")
+        code = steps.meeting([*argv, *source])
+        if code == INCOMPLETE_RECAP_EXIT:
+            entry["incomplete_recap"] = retry_key
+            raise StepFailed("meeting run failed: recap coverage incomplete")
         if code == LIVE_NOT_STARTED_EXIT:
             # A scheduled stream or premiere that has not aired: nothing to report yet, so the
             # meeting is "not run" and a later week tries the video again.
@@ -474,10 +578,10 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
         # Boulder, Nov 15 2026: the recap failed in every window and the podcast was a
         # 24-second welcome and sign-off. With no facts there is no podcast yet. The story is
         # written from the record on its own, so it still runs; the recap runs again next time.
+        done.remove("recap")
         if "article" not in done:
             entry["article"] = _article(steps, settings, folder)
             done.append("article")
-        done.remove("recap")
         raise StepFailed(
             "the recap has no facts from the meeting; no podcast yet, recap retried next run"
         )
@@ -486,12 +590,23 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
         txt, js = _script(steps, settings, folder, meeting.body)
         entry.update(script_txt=str(txt), script_json=str(js))
         done.append("script")
+    failures: list[str] = []
     if "episode" not in done:
-        _stage_episode(steps, settings, folder, Path(entry["script_json"]))
-        done.append("episode")
+        try:
+            _stage_episode(steps, settings, folder, Path(entry["script_json"]), meeting.body)
+        except StepFailed as exc:
+            failures.append(str(exc))
+        else:
+            done.append("episode")
     if "article" not in done:
-        entry["article"] = _article(steps, settings, folder)
-        done.append("article")
+        try:
+            entry["article"] = _article(steps, settings, folder)
+        except StepFailed as exc:
+            failures.append(str(exc))
+        else:
+            done.append("article")
+    if failures:
+        raise StepFailed("; ".join(failures))
 
 
 def _record(state: State, entry: dict[str, Any], error: str) -> None:
@@ -547,7 +662,8 @@ def run_roundup(steps: Steps, settings: Settings, state: State, last: date) -> s
         if "article" not in done:
             recap = str(folder / "recap.json")
             out = folder / "article"
-            if not _on_desk(settings, folder, "article"):
+            prior = _on_desk(settings, folder, "article")
+            if prior is None:
                 out.with_suffix(".json").unlink(missing_ok=True)
                 stories = [str(m["article"]) for m in meetings if m.get("article")]
                 steps.article(
@@ -560,6 +676,7 @@ def run_roundup(steps: Steps, settings: Settings, state: State, last: date) -> s
                         *[part for story in stories for part in ("--story", story)],
                     ]
                 )
+            if prior is None or _failed_stage(prior, settings):
                 if not out.with_suffix(".json").exists():
                     raise StepFailed("roundup article write failed (no story was written)")
                 _call(
@@ -574,7 +691,8 @@ def run_roundup(steps: Steps, settings: Settings, state: State, last: date) -> s
                         str(out.with_suffix(".json")),
                         "--city",
                         str(settings.city),
-                        *_review_only(settings),
+                        *(["--recheck"] if prior is not None else []),
+                        *_stage_mode(settings),
                     ],
                     "roundup article stage",
                 )
@@ -593,10 +711,22 @@ def run_roundup(steps: Steps, settings: Settings, state: State, last: date) -> s
 
 
 def _exported(folder: Path) -> list[tuple[Path, dict[str, Any]]]:
-    items = []
-    for item in sorted(p for p in folder.iterdir() if (p / "item.json").is_file()):
-        items.append((item, json.loads((item / "item.json").read_text(encoding="utf-8"))))
-    return items
+    """Read the items this export listed; skip stray folders from any earlier export."""
+    try:
+        manifest = json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
+        names = sorted(entry["folder"] for entry in manifest["items"])
+        items = []
+        for name in names:
+            item = folder / name
+            if item.name != name or item.resolve().parent != folder.resolve():
+                raise ValueError("invalid item folder")
+            meta = json.loads((item / "item.json").read_text(encoding="utf-8"))
+            if not isinstance(meta, dict) or meta.get("status") != "published":
+                raise ValueError("item manifest contains an unpublished entry")
+            items.append((item, meta))
+        return items
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StepFailed(f"review export is unreadable: {exc}") from exc
 
 
 def _run_folders(state: State) -> dict[str, dict[str, Any]]:
@@ -641,20 +771,27 @@ def _desk_script(
 
     The desk's script is the one published. When a redraft or an edit changed it from the run's,
     it is written to its own folder and spoken from there, so the old audio is not used."""
-    run_txt, run_json = Path(entry["script_txt"]), Path(entry["script_json"])
+    run_txt = Path(entry.get("script_txt") or folder / "script.txt")
+    run_json = Path(entry.get("script_json") or folder / "script.json")
     desk_txt = item / "script.txt"
     if not desk_txt.is_file():
         return run_txt, run_json, folder / "audio"
     words = desk_txt.read_text(encoding="utf-8")
-    if words.split() == run_txt.read_text(encoding="utf-8").split():
-        return run_txt, run_json, folder / "audio"
-    key = str(meta.get("content_hash") or hashlib.sha256(words.encode()).hexdigest())[:12]
-    desk = folder / f"desk-{key}"
-    desk.mkdir(exist_ok=True)
     try:
         lines = parse_txt(words)
     except ScriptFormatError as exc:
         raise StepFailed(f"the desk's script cannot be spoken: {exc}") from exc
+    if run_txt.is_file() and run_json.is_file():
+        try:
+            if parse_txt(run_txt.read_text(encoding="utf-8")) == lines and render_txt(
+                load_script(run_json)
+            ) == render_txt(lines):
+                return run_txt, run_json, folder / "audio"
+        except (OSError, ValueError):
+            pass  # Rebuild from the checked, published export when the draft is unusable.
+    key = str(meta.get("content_hash") or hashlib.sha256(words.encode()).hexdigest())[:12]
+    desk = folder / f"desk-{key}"
+    desk.mkdir(exist_ok=True)
     save_script(lines, desk / "script.txt", desk / "script.json")
     return desk / "script.txt", desk / "script.json", desk / "audio"
 
@@ -1021,9 +1158,13 @@ def publish(
     assert site is not None
     log: list[tuple[str, bool]] = []
     exported = settings.work / "exported"
-    _call(
-        steps.review, ["export", "--db", str(settings.db), "--out", str(exported)], "review export"
-    )
+    export_code = steps.review(["export", "--db", str(settings.db), "--out", str(exported)])
+    if export_code == EXPORT_INTEGRITY_EXIT:
+        log.append(
+            ("review export: published items failed verification; see item errors above", True)
+        )
+    elif export_code:
+        raise StepFailed("review export failed")
     items = _exported(exported)
     articles = {
         meta["meeting_id"]: path
@@ -1068,7 +1209,7 @@ def publish(
             if built_file.is_file():
                 log += _refresh_names(steps, built_file, runs.get(meeting_id), meeting_id)
                 log += _rebase_media(built_file, site.media, site.media_base_url)
-            continue
+                continue
         entry = runs.get(meeting_id)
         if entry is None:
             log.append((f"{meeting_id}: published, but no run of it is in this work folder", False))
@@ -1213,6 +1354,12 @@ def run_week(
         # A meeting run before keeps its run, even when it would not be run now: its episode
         # and story are on the desk and are built from that run's folder.
         if entry is not None and entry.get("status") == "done":
+            if meeting.official_record is not None and entry.get("day") != meeting.day.isoformat():
+                report.add(
+                    f"{meeting.key}: completed run has a different date from its official record",
+                    failed=True,
+                )
+                continue
             entry.update(title=meeting.title, week=last.isoformat())
             report.add(f"{meeting.day} {meeting.title}: done in an earlier run")
             continue

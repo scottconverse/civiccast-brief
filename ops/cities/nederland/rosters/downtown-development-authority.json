@@ -1,0 +1,20 @@
+{
+  "city": "Nederland",
+  "state": "CO",
+  "body": "Downtown Development Authority",
+  "retrieved": "2026-11-30",
+  "sources": [
+    "https://www.nederlandco.org/1244/Downtown-Development-Authority"
+  ],
+  "note": "Names and roles as the city's page prints them, copied on 2026-11-30 from the page in sources (text in evidence/nederland-downtown-development-authority.txt). The board's executive director and the vacant seat are not members and are left out. The page prints the Trustee Liaison as Kristopher Larson.",
+  "members": [
+    {"name": "Andrew Dewart", "first": "Andrew", "last": "Dewart", "role": "Chair"},
+    {"name": "John Thompson", "first": "John", "last": "Thompson", "role": "Treasurer"},
+    {"name": "Dwight de Broux", "first": "Dwight", "last": "de Broux", "role": "Member"},
+    {"name": "Meg Fox", "first": "Meg", "last": "Fox", "role": "Member"},
+    {"name": "Nathan Siegel", "first": "Nathan", "last": "Siegel", "role": "Member"},
+    {"name": "Ron Mitchell", "first": "Ron", "last": "Mitchell", "role": "Member"},
+    {"name": "Richard Brandon", "first": "Richard", "last": "Brandon", "role": "Member"},
+    {"name": "Kristopher Larson", "first": "Kristopher", "last": "Larson", "role": "Trustee Liaison"}
+  ]
+}

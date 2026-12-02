@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from civiccast_brief.meeting import rollcall
+from civiccast_brief.meeting.roster import MEETING_ROSTER_FILE
 
 #: The note a roster file made from records starts with.
 CREATED_NOTE = (
@@ -206,6 +207,44 @@ def fill_roster(
         + ("" if changed else "; nothing new to write"),
     )
     return lines
+
+
+def write_sitting_roster(
+    folder: Path,
+    city: Path,
+    body: str,
+    day: date,
+    documents: Mapping[str, Any] | None,
+    *,
+    configured: Path | None = None,
+) -> list[str]:
+    """Keep a dated agenda's explicit member list with this sitting and its proof."""
+    path = folder / MEETING_ROSTER_FILE
+    sightings = rollcall.sitting_board_members((documents or {}).get("documents", []), body, day)
+    baseline = (_read(configured) or {}).get("members", []) if configured is not None else []
+    known = (
+        {
+            _key(member["name"])
+            for member in baseline
+            if isinstance(member, dict) and isinstance(member.get("name"), str)
+        }
+        if isinstance(baseline, list)
+        else set()
+    )
+    if sightings and len(sightings) < len(known):
+        path.unlink(missing_ok=True)
+        return [f"roster {body}: agenda member list is shorter than the configured roster"]
+    if not sightings:
+        if path.is_file():
+            path.unlink()
+            return [f"roster {body}: removed a sitting roster without a complete dated agenda list"]
+        return []
+    data = _skeleton(city, body, day)
+    merge(data, sightings)
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    if not path.is_file() or path.read_text(encoding="utf-8") != text:
+        path.write_text(text, encoding="utf-8", newline="\n")
+    return [f"roster {body}: {len(sightings)} members listed in the agenda for {day.isoformat()}"]
 
 
 def loaded_rosters(city: Path) -> list[dict[str, Any]]:

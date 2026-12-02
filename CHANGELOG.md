@@ -2,10 +2,27 @@
 
 All notable changes to CivicCast Brief. Versions follow the repository's release tags.
 
-## Unreleased
+## 1.0.0 — 2026-12-02
+
+### Windows installer
+
+- The release includes a signed Windows Setup that installs the pinned version and adds
+  the CivicCast Brief desk shortcut. The pinned script ZIP remains available.
+- Release acceptance verifies the signed Setup's hash, publisher and timestamp before
+  running the Windows install and uninstall checks on that exact executable.
 
 ### Writing
 
+- Vimeo meeting citations use the permanent watch page with a playback timestamp.
+
+- The recap claim judge checks nearby transcript for qualifications that change the
+  meaning of a clipped quote. The listener's cited quote must still support the claim.
+- The recap checks caption-only given names at the start of personal actions against
+  official spellings, as it does for named people later in the sentence.
+
+- Podcast scripts recognise cited place and project labels as labels. Chapter headings can
+  use a cited agenda code such as `3B` without treating it as a numeric claim. Person names
+  and factual numbers still need evidence.
 - The name check no longer turns a place, program or company into a person. A single capitalised
   word with no title in front now matches a record name only by exact spelling, or by a fuzzy
   surname: a school named "Apex" is no longer printed as the Board of Education member "Alex". A
@@ -50,6 +67,14 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### The weekly run
 
+- An empty recap reply gets one immediate retry. If it is still empty, rerunning the same
+  meeting retries the missing window and reuses the successful windows for the same model.
+- Superior Historical Commission keeps its Town YouTube recording and adds the CivicClerk
+  agenda to that same meeting. Other CivicClerk bodies in the city retain their video settings.
+- Episodes use the meeting's roster when they enter the desk. Automatic runs report failed
+  publication checks as run failures. The explicit review-only test keeps drafts in review.
+- Site builds verify the approved desk export before assembling an episode. The export
+  reports a published item that fails verification and exits with an error.
 - A channel video titled with only a month and year ("Callahan House Advisory Meeting -
   November 2026") now joins that body's one listed meeting in that month on or before the day
   the video was posted, instead of being skipped as having no meeting day. A PrimeGov meeting

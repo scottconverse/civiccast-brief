@@ -12,7 +12,12 @@ from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from datetime import datetime
 
-from civiccast_brief.script.recap import Recap
+from civiccast_brief.script.recap import (
+    DISTRICT_VIDEO_PLACE,
+    DISTRICT_YOUTUBE_PLACE,
+    MIXED_VIDEO_PLACE,
+    Recap,
+)
 from civiccast_brief.script.writer import ROUNDUP_ID
 
 
@@ -39,11 +44,17 @@ def _body_label(
     the site's own city's, so such a roundup reads exactly as it did before. A carried body
     whose place is not known keeps its name with no place: the site's city is never attached
     to another city's board."""
-    if not site or all(r.city.casefold() == site.casefold() for r in recaps):
+    source_labels = {r.body: r.body_label for r in recaps if r.body_label}
+    if not source_labels and (
+        not site or all(r.city.casefold() == site.casefold() for r in recaps)
+    ):
         return ""
     first = {r.body: r for r in recaps}
     named = []
     for body in bodies:
+        if body in source_labels:
+            named.append(source_labels[body])
+            continue
         recap = first[body]
         if recap.city.casefold() == site.casefold():
             place = site
@@ -97,12 +108,16 @@ def combine(
                 )
             )
     site = city or recaps[0].city
+    video_places = {recap.video_place for recap in recaps}
+    mixed_district_sources = len(video_places) > 1 and bool(
+        video_places & {DISTRICT_VIDEO_PLACE, DISTRICT_YOUTUBE_PLACE}
+    )
     return Recap(
         city=site,
         body=" and ".join(bodies),
         meeting_date=" and ".join(dict.fromkeys(r.meeting_date for r in recaps)),
         video_id=ROUNDUP_ID,
         claims=tuple(claims),
-        video_place=recaps[0].video_place,
+        video_place=MIXED_VIDEO_PLACE if mixed_district_sources else recaps[0].video_place,
         body_label=_body_label(recaps, site, bodies, places or {}),
     )

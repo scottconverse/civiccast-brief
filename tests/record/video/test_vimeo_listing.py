@@ -55,9 +55,11 @@ def test_ytdlp_is_tried_first_then_the_public_player_config_is_used() -> None:
     assert videos[0].source_method == SOURCE_VIMEO_YTDLP
     assert videos[0].media_url == "https://cdn.example.test/111-720.mp4"
     assert videos[0].captions_url == "https://cdn.example.test/111.en.vtt"
+    assert videos[0].video_url == "https://vimeo.com/111111111"
     assert videos[1].source_method == SOURCE_VIMEO_PLAYER
     assert videos[1].media_url == "https://cdn.example.test/222-540.mp4"
     assert videos[1].captions_url == "https://cdn.example.test/222.en.vtt"
+    assert videos[1].video_url == "https://vimeo.com/222222222"
     assert [request.url.path for request in requested] == [
         "/svvsd/videos/rss",
         "/video/222222222",

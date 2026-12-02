@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from collections.abc import Sequence
 from datetime import date, timedelta
@@ -29,10 +30,10 @@ from typing import Any
 
 from civiccast_brief.city import CityError, load_city
 from civiccast_brief.claude_lock import TURNS_ENV
-from civiccast_brief.sources import SourceError, load_sources
+from civiccast_brief.sources import MeetingCorrection, SourceError, load_sources
 from civiccast_brief.speech.windows_process import parent_alive, task_parent_pid
 from civiccast_brief.weekly.documents import Fetcher, read_documents
-from civiccast_brief.weekly.find import Agenda, Listers, find_meetings
+from civiccast_brief.weekly.find import Agenda, Listers, find_meetings, match_body
 from civiccast_brief.weekly.run import Settings, Site, publish_site, run_week
 
 HTML_AGENDA = 3
@@ -78,6 +79,7 @@ def real_listers(client: Any) -> Listers:
             fetchers[url] = Fetcher(adapter(url))
         return read_documents(fetchers[url], meeting, body)
 
+    from civiccast_brief.citybuild import platforms
     from civiccast_brief.citybuild.fetch import Fetcher as PageFetcher
     from civiccast_brief.weekly import listed
 
@@ -88,6 +90,26 @@ def real_listers(client: Any) -> Listers:
 
     def read_listed(docs: Any) -> tuple[dict[str, Any], list[str]]:
         return listed.read_all(docs, pages)
+
+    def correction_documents(
+        correction: MeetingCorrection, body: str
+    ) -> tuple[dict[str, Any], list[str]]:
+        meeting = next(
+            (
+                row
+                for row in platforms.civicweb_meetings(correction.tenant, pages, correction.day)
+                if int(row["Id"]) == correction.meeting_id
+                and row["day"] == correction.day
+                and match_body(platforms.civicweb_body(row["Name"]), (body,), listers.city) == body
+            ),
+            None,
+        )
+        if meeting is None:
+            raise ValueError(
+                f"CivicWeb meeting {correction.meeting_id} does not match {body} on {correction.day}"
+            )
+        docs = platforms.civicweb_docs(correction.tenant, meeting, pages, public_only=True)
+        return read_listed([listed.Doc(d.body, d.day, d.title, d.url, d.what) for d in docs])
 
     def civicclerk(tenant: str, first: date, last: date) -> list[Any]:
         return civicclerk_lister(client, tenant).list_videos(first, last)
@@ -112,6 +134,7 @@ def real_listers(client: Any) -> Listers:
         vimeo=vimeo,
         documents=documents,
         read_documents=read_listed,
+        correction_documents=correction_documents,
     )
     return listers
 
@@ -160,6 +183,9 @@ def _run(args: argparse.Namespace, listers: Listers | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    if args.worker and args.transcribe_youtube:
+        print("error: --transcribe-youtube needs local audio without --worker", file=sys.stderr)
+        return 1
     settings = Settings(
         city=args.city,
         work=args.work,
@@ -168,6 +194,7 @@ def _run(args: argparse.Namespace, listers: Listers | None = None) -> int:
         site=site,
         worker=args.worker,
         review_only=args.review_only,
+        transcribe_youtube=args.transcribe_youtube,
     )
     if listers is not None:
         return _week(
@@ -232,6 +259,16 @@ def _week(
     print(f"{name}: {len(meetings)} meeting(s) from {first} to {last}")
     for problem in problems:
         print(f"source problem: {problem}", file=sys.stderr)
+    if settings.transcribe_youtube:
+        video_key = f"youtube:{settings.transcribe_youtube}"
+        meetings = [
+            meeting for meeting in meetings if meeting.key == video_key and not meeting.reason
+        ]
+        if not meetings:
+            print(f"error: no runnable {video_key} in this city and date range", file=sys.stderr)
+            return 1
+        # This is a repair of one meeting, so leave the week's roundup alone.
+        limit = 1
     parent_pid = task_parent_pid()
     report = run_week(
         settings,
@@ -268,6 +305,12 @@ def _positive(text: str) -> int:
     return value
 
 
+def _youtube_id(text: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", text):
+        raise argparse.ArgumentTypeError("expected an 11-character YouTube video id")
+    return text
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m civiccast_brief.weekly")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -279,6 +322,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--first", type=date.fromisoformat, help="first day, YYYY-MM-DD")
     run.add_argument("--last", type=date.fromisoformat, help="last day (default: today)")
     run.add_argument("--diarize", action="store_true", help="label caption lines with voices")
+    run.add_argument(
+        "--transcribe-youtube",
+        type=_youtube_id,
+        metavar="VIDEO_ID",
+        help="run only this YouTube meeting and locally transcribe if both caption paths fail",
+    )
     run.add_argument(
         "--time-budget-hours",
         type=_budget_hours,

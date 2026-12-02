@@ -1,8 +1,8 @@
-# Builds the Windows install files for one CivicCast Brief release.
+# Builds the pinned script installer files for one CivicCast Brief release.
 #
-# There is no .exe. The installer is install.cmd plus install.ps1. A copy of install.ps1 with
-# the default Ref changed to the release tag installs that exact version, so this script pins
-# the copy and puts it, install.cmd, a zip of the two, and SHA256SUMS.txt in -OutDir.
+# A copy of install.ps1 with the default Ref changed to the release tag installs that exact
+# version. This script puts it, install.cmd, a zip of the two, and SHA256SUMS.txt in -OutDir.
+# Setup.exe is built separately. The release checksums must be generated after it is signed.
 #
 # Runs on Windows PowerShell 5.1 and PowerShell 7. It changes nothing outside -OutDir.
 

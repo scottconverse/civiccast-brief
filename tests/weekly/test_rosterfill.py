@@ -1,18 +1,22 @@
 """The roster filled from the meeting's own records during the weekly run, and shown on the desk."""
 
 import json
+from argparse import Namespace
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from desk_signin import signed_in
 from test_weekly_run import COUNCIL, LAST, Fake, _settings
 
-from civiccast_brief.meeting.roster import load_roster
+from civiccast_brief.article.__main__ import _roster_paths
+from civiccast_brief.meeting.roster import MEETING_ROSTER_FILE, load_roster
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.review.web import make_desk_app
 from civiccast_brief.weekly import rosterfill
 from civiccast_brief.weekly.find import Found
-from civiccast_brief.weekly.run import STATE_NAME, run_week
+from civiccast_brief.weekly.run import STATE_NAME, folder_for, run_week
 
 PAGE = """MINUTES
 City Council Regular Session
@@ -112,6 +116,104 @@ def test_a_body_with_no_roster_file_gets_one_made_from_its_records(tmp_path):
         "Sean McCoy",
     ]
     assert fake.calls[0][1][fake.calls[0][1].index("--roster") + 1] == str(path)
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+def test_dated_board_agenda_roster_applies_only_to_that_sitting(tmp_path, resumed):
+    body, day = "Board of Education", date(2026, 11, 18)
+    settings = _settings(tmp_path, rosters=(COUNCIL, body))
+    old = settings.city / "rosters" / "board-of-education.json"
+    old.write_text(
+        json.dumps({"body": body, "members": [{"name": "Jacqueline Weiss", "role": "Treasurer"}]}),
+        encoding="utf-8",
+    )
+    before = old.read_bytes()
+    page = """Jocelyn Gilligan, President, Board of Education
+NOTICE OF REGULAR STUDY SESSION AND AGENDA
+November 18, 2026
+BOARD MEMBERS
+● Jocelyn Gilligan, President
+● Annie Larner, Board Member
+● Hadley Solomon, Treasurer
+● Jackie Weiss, Vice President
+
+PUBLIC COMMENT PROCESS
+● A Different Person, Member"""
+    url = "https://www.svvsd.org/official-agenda.pdf"
+    docs = {"documents": [{"kind": "agenda", "url": url, "pages": [{"page": 1, "text": page}]}]}
+    found = Found(body, day, "Study session", "p", "BOEBOEBOE01", documents=lambda: (docs, []))
+    fake = Fake()
+    if resumed:
+        existing = settings.work / folder_for(found)
+        existing.mkdir(parents=True)
+        (existing / "documents.json").write_text(json.dumps(docs), encoding="utf-8")
+        (settings.work / STATE_NAME).write_text(
+            json.dumps(
+                {
+                    "meetings": {found.key: {"status": "failed", "done": ["documents", "roster"]}},
+                    "roundups": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    report = run_week(settings, [found], day, fake.steps())
+
+    assert report.failed == 0, report.lines
+    assert old.read_bytes() == before
+    (path,) = settings.work.glob(f"*/{MEETING_ROSTER_FILE}")
+    assert load_roster(path).by_name("Jackie Weiss").role == "Vice President"
+    latest = json.loads(path.read_bytes())
+    assert [member["name"] for member in latest["members"]] == [
+        "Jocelyn Gilligan",
+        "Annie Larner",
+        "Hadley Solomon",
+        "Jackie Weiss",
+    ]
+    (record,) = latest["members"][-1]["records"]
+    assert (record["status"], record["date"], record["url"]) == (
+        "listed",
+        day.isoformat(),
+        f"{url}#page=1",
+    )
+    for step, argv in fake.calls:
+        if step in {"meeting", "script", "episode"}:
+            assert argv[argv.index("--roster") + 1] == str(path)
+
+    recap = SimpleNamespace(body=body)
+    args = Namespace(roster=None, city=settings.city, recap=path.with_name("recap.json"))
+    assert _roster_paths(args, recap)[0] == path
+    assert old not in _roster_paths(args, recap)
+    historical = path.parent / "historical"
+    historical.mkdir()
+    assert rosterfill.write_sitting_roster(historical, settings.city, body, DAY, docs) == []
+    args.recap = historical / "recap.json"
+    assert _roster_paths(args, recap)[0] == old
+
+    # Existing evidence loses authority if the document changes date/body or is incomplete.
+    for changed in (
+        page.replace("November 18", "November 11"),
+        page.replace("Board of Education", "Water Board"),
+        page.split("PUBLIC COMMENT PROCESS")[0],
+    ):
+        path.write_text(json.dumps(latest), encoding="utf-8")
+        bad_docs = {
+            "documents": [{**docs["documents"][0], "pages": [{"page": 1, "text": changed}]}]
+        }
+        assert rosterfill.write_sitting_roster(path.parent, settings.city, body, day, bad_docs)
+        assert not path.exists()
+    old.write_text(
+        json.dumps({"body": body, "members": [*latest["members"], {"name": "Existing Member"}]}),
+        encoding="utf-8",
+    )
+    path.write_text(json.dumps(latest), encoding="utf-8")
+    assert (
+        "shorter"
+        in rosterfill.write_sitting_roster(
+            path.parent, settings.city, body, day, docs, configured=old
+        )[0]
+    )
+    assert not path.exists()
 
 
 def test_no_list_in_the_records_leaves_the_roster_and_says_so(tmp_path):

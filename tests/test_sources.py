@@ -93,6 +93,27 @@ def test_a_broken_file_is_reported(tmp_path):
         S.load_sources(tmp_path)
 
 
+def test_civicclerk_document_only_bodies_are_kept_in_the_source_file(tmp_path):
+    fields = {"tenant": "superiorco", "bodies": ["Town Council", "Historical Commission"]}
+    source = S.make_source(
+        "civicclerk", {**fields, "documents_only_bodies": ["historical commission"]}
+    )
+    S.add_source(tmp_path, source)
+    assert S.load_sources(tmp_path) == [source]
+    assert source.documents_only_bodies == ("Historical Commission",)
+
+    edit = S.make_source("civicclerk", {**fields, "bodies": [*fields["bodies"], "Library Board"]})
+    S.replace_source(tmp_path, source.id, edit)
+    assert S.load_sources(tmp_path)[0].documents_only_bodies == ("Historical Commission",)
+
+    S.replace_source(
+        tmp_path, source.id, S.make_source("civicclerk", {**fields, "bodies": ["Town Council"]})
+    )
+    assert S.load_sources(tmp_path)[0].documents_only_bodies == ()
+    with pytest.raises(S.SourceError, match="must also be in the source's bodies"):
+        S.make_source("civicclerk", {**fields, "documents_only_bodies": ["Unlisted Body"]})
+
+
 def test_an_empty_form_names_the_address_first():
     with pytest.raises(S.SourceError) as info:
         S.make_source("primegov", {})

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 ROSTERS_DIR = Path(__file__).parent / "rosters"
+MEETING_ROSTER_FILE = "meeting-roster.json"
 #: The roster of the first city, kept as a worked example and for the tests.
 EXAMPLE_ROSTER = ROSTERS_DIR / "longmont.json"
 

@@ -1,6 +1,8 @@
 import json
 import subprocess
 import sys
+import wave
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +15,30 @@ from civiccast_brief.meeting.transcript import Segment
 
 def seg(start, end, text="x", turn=False):
     return Segment(start=start, end=end, text=text, turn_start=turn)
+
+
+def test_recovery_rejects_incomplete_audio_before_it_is_cached(tmp_path, monkeypatch):
+    captured = []
+
+    def download(argv, **kwargs):
+        captured.append(argv)
+        template = argv[argv.index("-o") + 1]
+        output = Path(template.replace("%(id)s", "video").replace("%(ext)s", "wav"))
+        with wave.open(str(output), "wb") as source:
+            source.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            source.writeframes(b"\0\0" * 16000)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(D.subprocess, "run", download)
+    with pytest.raises(D.DiarizeError, match="incomplete or changed audio"):
+        D.fetch_audio("video", tmp_path, python="py", expected_seconds=80)
+    assert "--abort-on-unavailable-fragments" in captured[0]
+    assert list(tmp_path.iterdir()) == []
+
+    audio = D.fetch_audio("video", tmp_path, python="py", expected_seconds=1)
+    assert audio == tmp_path / "video.wav" and audio.is_file()
+    assert D.fetch_audio("video", tmp_path, python="py", expected_seconds=1) == audio
+    assert len(captured) == 2
 
 
 def test_each_line_gets_the_voice_that_overlaps_it_most():

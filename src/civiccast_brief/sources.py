@@ -44,7 +44,8 @@ Kinds and what each needs:
   ``/boardmeetings/``, for a page that links one page per meeting instead of the documents.
 - ``gdrive``: a public Google Drive folder of meeting documents, by its folder id.
 - ``civicclerk``: a CivicClerk portal, by its tenant: ``erieco`` in
-  ``https://erieco.portal.civicclerk.com``.
+  ``https://erieco.portal.civicclerk.com``. A body's documents can be used without its
+  CivicClerk video by also naming it in ``documents_only_bodies``.
 - ``escribe``: an eScribe meetings site, by its tenant: ``bouldercounty`` in
   ``https://pub-bouldercounty.escribemeetings.com``.
 - ``vimeo``: a public Vimeo account, by its name: ``svvsd`` in ``https://vimeo.com/svvsd``.
@@ -67,6 +68,7 @@ import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from datetime import date
 from pathlib import Path
 from typing import Any, Final
 from urllib.parse import parse_qs, urlsplit
@@ -130,6 +132,26 @@ class SourceError(ValueError):
 
 
 @dataclass(frozen=True)
+class MeetingCorrection:
+    """A specific channel upload tied to an official CivicWeb meeting record."""
+
+    video_id: str
+    day: date
+    title: str
+    tenant: str
+    meeting_id: int
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "video_id": self.video_id,
+            "date": self.day.isoformat(),
+            "title": self.title,
+            "civicweb_tenant": self.tenant,
+            "civicweb_meeting_id": self.meeting_id,
+        }
+
+
+@dataclass(frozen=True)
 class Source:
     kind: str
     bodies: tuple[str, ...]
@@ -143,6 +165,9 @@ class Source:
     tenant: str = ""
     #: The CivicPlus site's host.
     site: str = ""
+    #: CivicClerk bodies whose recordings come from another configured source.
+    documents_only_bodies: tuple[str, ...] = ()
+    meeting_corrections: tuple[MeetingCorrection, ...] = ()
 
     @property
     def id(self) -> str:
@@ -191,6 +216,8 @@ class Source:
             data["url"] = self.url
         elif self.kind == "youtube":
             data["channel_id"] = self.channel_id
+            if self.meeting_corrections:
+                data["meeting_corrections"] = [m.to_json() for m in self.meeting_corrections]
         elif self.kind == "webpage":
             data["url"] = self.url
             if self.follow:
@@ -199,6 +226,8 @@ class Source:
             data["folder_id"] = self.folder_id
         elif self.kind in ("civicclerk", "escribe", "vimeo", "civicweb"):
             data["tenant"] = self.tenant
+            if self.kind == "civicclerk" and self.documents_only_bodies:
+                data["documents_only_bodies"] = list(self.documents_only_bodies)
         elif self.kind == "civicplus":
             data["site"] = self.site
         elif self.kind == "laserfiche":
@@ -438,6 +467,37 @@ def _laserfiche_url(value: str) -> str:
     return browse_url(host, base, folder, repo)
 
 
+def _meeting_corrections(value: Any) -> tuple[MeetingCorrection, ...]:
+    field = "meeting_corrections"
+    if not isinstance(value, (list, tuple)):
+        raise SourceError("expected a list of YouTube meeting corrections", field)
+    by_video: dict[str, MeetingCorrection] = {}
+    for row in value:
+        if not isinstance(row, Mapping):
+            raise SourceError("a YouTube meeting correction must be an object", field)
+        video = str(row.get("video_id") or "")
+        title = " ".join(str(row.get("title") or "").split())
+        docket = row.get("civicweb_meeting_id")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video) or video in by_video:
+            raise SourceError("each correction needs a unique YouTube video id", field)
+        if not title or type(docket) is not int or docket <= 0:
+            raise SourceError(
+                "each correction needs a title and a positive CivicWeb meeting id", field
+            )
+        try:
+            day = date.fromisoformat(str(row.get("date") or ""))
+        except ValueError as exc:
+            raise SourceError("each correction needs a date in YYYY-MM-DD form", field) from exc
+        tenant = _tenant(
+            str(row.get("civicweb_tenant") or ""),
+            _CIVICWEB_HOST,
+            field,
+            "https://yourtown.civicweb.net",
+        )
+        by_video[video] = MeetingCorrection(video, day, title, tenant, docket)
+    return tuple(by_video.values())
+
+
 def make_source(kind: str, fields: Mapping[str, Any]) -> Source:
     """Check one source's fields and return it, or raise SourceError naming the field."""
     kind = str(kind).strip().lower()
@@ -449,7 +509,12 @@ def make_source(kind: str, fields: Mapping[str, Any]) -> Source:
         return Source(kind, parse_bodies(fields.get("bodies") or ""), url=url)
     if kind == "youtube":
         channel = _channel_id(str(fields.get("channel_id") or ""))
-        return Source(kind, parse_bodies(fields.get("bodies") or ""), channel_id=channel)
+        return Source(
+            kind,
+            parse_bodies(fields.get("bodies") or ""),
+            channel_id=channel,
+            meeting_corrections=_meeting_corrections(fields.get("meeting_corrections", ())),
+        )
     if kind == "webpage":
         # The desk form calls the field page_url, beside PrimeGov's url; the file calls it url.
         page = fields.get("page_url") or fields.get("url") or ""
@@ -464,7 +529,22 @@ def make_source(kind: str, fields: Mapping[str, Any]) -> Source:
         tenant = _tenant(
             value, _CLERK_HOST, "clerk_tenant", "https://yourtown.portal.civicclerk.com"
         )
-        return Source(kind, parse_bodies(fields.get("bodies") or ""), tenant=tenant)
+        bodies = parse_bodies(fields.get("bodies") or "")
+        only = fields.get("documents_only_bodies") or ()
+        if not isinstance(only, (str, list, tuple)):
+            raise SourceError("expected a list of body names", "documents_only_bodies")
+        named = {body.casefold() for body in parse_bodies(only)} if only else set()
+        if named.difference(body.casefold() for body in bodies):
+            raise SourceError(
+                "document-only bodies must also be in the source's bodies",
+                "documents_only_bodies",
+            )
+        return Source(
+            kind,
+            bodies,
+            tenant=tenant,
+            documents_only_bodies=tuple(body for body in bodies if body.casefold() in named),
+        )
     if kind == "escribe":
         value = str(fields.get("escribe_tenant") or fields.get("tenant") or "")
         tenant = _tenant(
@@ -575,6 +655,17 @@ def replace_source(city_dir: str | Path, source_id: str, source: Source) -> Path
         raise SourceError(f"no source {source_id}; it may have been removed")
     if source.id != source_id and any(s.id == source.id for s in sources):
         raise SourceError(f"{source.address} is already a source")
+    previous = sources[at].documents_only_bodies
+    if previous and source.id == source_id and not source.documents_only_bodies:
+        # The Sources form edits the address and body names. Keep the portal's config-only
+        # preference for bodies still on this source.
+        named = {body.casefold() for body in previous}
+        source = replace(
+            source,
+            documents_only_bodies=tuple(body for body in source.bodies if body.casefold() in named),
+        )
+    if source.id == source_id and not source.meeting_corrections:
+        source = replace(source, meeting_corrections=sources[at].meeting_corrections)
     sources[at] = source
     return save_sources(city_dir, sources)
 

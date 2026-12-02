@@ -15,6 +15,7 @@ out/summary.json        the numbers for the run
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import replace
@@ -27,7 +28,11 @@ from civiccast_brief.meeting import direct as direct_mod
 from civiccast_brief.meeting import granicus as granicus_mod
 from civiccast_brief.meeting import transcript as transcript_mod
 from civiccast_brief.meeting.agenda import document_vocabulary, load_agenda
-from civiccast_brief.meeting.capture import caption_origin, capture_captions
+from civiccast_brief.meeting.capture import (
+    RecordedVideoWithoutCaptions,
+    caption_origin,
+    capture_captions,
+)
 from civiccast_brief.meeting.judge import judge as judge_claims
 from civiccast_brief.meeting.recap import (
     DEFAULT_WINDOW_S,
@@ -56,6 +61,7 @@ from civiccast_brief.script.recap import (
     Claim,
     Recap,
     save_recap,
+    with_official_source,
 )
 
 Complete = Callable[[str], tuple[str, Any]]
@@ -69,6 +75,10 @@ TRANSCRIBED_CAPTURE = (
 
 class PipelineError(RuntimeError):
     """A stage cannot continue (for example, no meeting date can be read)."""
+
+
+class IncompleteRecapError(PipelineError):
+    """One or more time windows still lack a usable model response."""
 
 
 def _write(path: Path, data: Any) -> None:
@@ -87,10 +97,12 @@ def run(
     model: str = llm.DEFAULT_MODEL,
     reuse_draft: bool = False,
     diarize: bool = False,
+    transcribe_youtube: bool = False,
     granicus_host: str | None = None,
     granicus_view_id: int | None = None,
     cablecast_host: str | None = None,
     media_url: str | None = None,
+    direct_video_url: str | None = None,
     captions_url: str | None = None,
     title: str | None = None,
     meeting_date: str | None = None,
@@ -103,6 +115,8 @@ def run(
     ``media_url`` meeting reads the source's public caption file at ``captions_url``, or
     transcribes its audio on this machine when the source lists no captions; ``title`` is the
     listing's title, used when the command cannot read one.
+    ``transcribe_youtube`` opts one public recording into the same local speech program when
+    YouTube lists no English caption track and the transcript panel yields none.
 
     ``complete`` writes the recap drafts and ``judge_complete`` judges the claims; each falls
     back to the Ollama ``model``. ``models.complete_for`` makes them from the city's picks.
@@ -113,11 +127,14 @@ def run(
     """
     if roster_path is None:
         raise PipelineError("a run needs the city's roster file (--roster, or --city)")
+    if transcribe_youtube and (granicus_host or cablecast_host or media_url or captions_url):
+        raise PipelineError("--transcribe-youtube requires a YouTube video id")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     raw_dir = out / "raw"
 
     fetch_audio: Callable[[Path], Path]
+    youtube_channel_id = ""
     if granicus_host:
         if granicus_view_id is None:
             raise PipelineError("a Granicus run needs the publisher view id")
@@ -197,6 +214,7 @@ def run(
         source = {
             "platform": "direct",
             "media_url": media_url,
+            **({"video_url": direct_video_url} if direct_video_url else {}),
             "captions_url": captions_url or "",
             "caption_kind": caption_kind,
             "caption_file": dcap.caption_file.name,
@@ -213,30 +231,79 @@ def run(
 
     else:
         log(f"[{video_id}] capture: caption command")
-        capture = capture_captions(video_id, raw_dir, python=ytdlp_python)
-        title = str(capture.info.get("title") or "")
+        youtube_id = video_id
+        video_url = f"https://www.youtube.com/watch?v={youtube_id}"
+        expected_seconds: float | None = None
+        speech_provenance: dict[str, str] = {}
+
+        def fetch_audio(audio_dir: Path) -> Path:
+            if expected_seconds is None:
+                return diarize_mod.fetch_audio(youtube_id, audio_dir, python=ytdlp_python)
+            return diarize_mod.fetch_audio(
+                youtube_id, audio_dir, python=ytdlp_python, expected_seconds=expected_seconds
+            )
+
+        try:
+            capture = capture_captions(
+                youtube_id,
+                raw_dir,
+                python=ytdlp_python,
+                allow_local_transcription=transcribe_youtube,
+            )
+        except RecordedVideoWithoutCaptions as exc:
+            log(f"[{youtube_id}] capture: local speech transcription of the YouTube audio")
+            youtube_channel_id = str(exc.info.get("channel_id") or "")
+            expected_seconds = float(exc.info["duration"])
+            try:
+                local = direct_mod.transcribe(
+                    video_url,
+                    raw_dir / "youtube-local" / youtube_id,
+                    youtube_id,
+                    audio=fetch_audio(out / "audio"),
+                )
+            except (diarize_mod.DiarizeError, direct_mod.DirectError) as error:
+                raise PipelineError(str(error)) from error
+            title = title or str(exc.info.get("title") or "")
+            items = local.items
+            caption_kind = "local_speech_to_text"
+            caption_file = local.caption_file.resolve().relative_to(raw_dir.resolve()).as_posix()
+            caption_reused = local.caption_reused
+            # A recovered transcript can be produced on an operator's transcription host.
+            # The retained transcript identifies its engine and model when available.
+            capture_method = "local speech transcription of the source recording"
+            speech_record = json.loads(local.caption_file.read_bytes())
+            if isinstance(speech_record.get("engine"), str):
+                speech_provenance["speech_engine"] = speech_record["engine"]
+            model = speech_record.get("metadata")
+            if isinstance(model, dict):
+                for key in ("model", "model_sha256", "audio_sha256"):
+                    if isinstance(model.get(key), str):
+                        speech_provenance[key] = model[key]
+        else:
+            youtube_channel_id = str(capture.info.get("channel_id") or "")
+            title = title or str(capture.info.get("title") or "")
+            items = capture.segments
+            caption_kind = caption_origin(raw_dir, video_id)["kind"]
+            caption_file = capture.caption_file.name
+            caption_reused = capture.caption_reused
+            capture_method = (
+                "caption command (civiccast_brief.record.capture.command, copied from "
+                "TownRecord); srv3 parsed by civiccast_brief.record.captions.parse"
+            )
         found = meeting_date or transcript_mod.meeting_date_from_title(title)
         if found is None:
             raise PipelineError(f"no meeting date in the title {title!r}")
         meeting_date = found
-        items = capture.segments
-        caption_kind = caption_origin(raw_dir, video_id)["kind"]
         source = {
             "platform": "youtube",
             "video_id": video_id,
-            "video_url": f"https://www.youtube.com/watch?v={video_id}",
+            "video_url": video_url,
             "caption_kind": caption_kind,
-            "caption_file": capture.caption_file.name,
-            "caption_download_reused": capture.caption_reused,
-            "capture": (
-                "caption command (civiccast_brief.record.capture.command, copied from "
-                "TownRecord); srv3 parsed by civiccast_brief.record.captions.parse"
-            ),
+            "caption_file": caption_file,
+            "caption_download_reused": caption_reused,
+            "capture": capture_method,
+            **speech_provenance,
         }
-        youtube_id = video_id
-
-        def fetch_audio(audio_dir: Path) -> Path:
-            return diarize_mod.fetch_audio(youtube_id, audio_dir, python=ytdlp_python)
 
     segments = transcript_mod.segments_from_capture(items)
 
@@ -332,17 +399,22 @@ def run(
         # The official spellings the judge may accept or repair: the agenda and documents'
         # terms, and the roster's full names (a roll call says "Council Member Miller").
         terms=[*sorted(vocabulary), *(m.name for m in roster.members)][:200],
+        nearby_text=index.nearby_text,
     )
-    recap = Recap(
-        city=roster.city,
-        body=roster.body,
-        meeting_date=meeting_date,
-        video_id=video_id,
-        claims=tuple(claims),
-        video_place=GRANICUS_VIDEO_PLACE
-        if granicus_host or cablecast_host
-        else DEFAULT_VIDEO_PLACE,
-        media_url=media_url,
+    recap = with_official_source(
+        Recap(
+            city=roster.city,
+            body=roster.body,
+            meeting_date=meeting_date,
+            video_id=video_id,
+            claims=tuple(claims),
+            video_place=GRANICUS_VIDEO_PLACE
+            if granicus_host or cablecast_host or direct_video_url
+            else DEFAULT_VIDEO_PLACE,
+            media_url=media_url,
+            video_url=direct_video_url,
+        ),
+        youtube_channel_id=youtube_channel_id,
     )
     save_recap(recap, out / "recap.json")
     verify_report["agenda_source"] = agenda.source if agenda else None
@@ -426,9 +498,10 @@ def _judged(
     complete: Complete,
     log: Callable[[str], None],
     terms: list[str] | tuple[str, ...] = (),
+    nearby_text: Callable[[Claim], str] | None = None,
 ) -> list[Claim]:
     """Run the claim judge, write judge.json, add its drops to the report, renumber the rest."""
-    judgments, calls = judge_claims(claims, complete, log=log, terms=terms)
+    judgments, calls = judge_claims(claims, complete, log=log, terms=terms, nearby_text=nearby_text)
     _write(
         out / "judge.json",
         {"claims": [j.to_json() for j in judgments], "calls": calls},
@@ -480,17 +553,20 @@ def _drafts(
 ) -> list[dict[str, Any]]:
     """Model drafts for every window, from draft.json when reuse is asked for and it exists."""
     draft_file = out / "draft.json"
+    cached: dict[int, list[dict[str, Any]]] = {}
     if reuse and draft_file.exists():
-        log(f"[{video_id}] recap: reusing {draft_file.name}")
-        return list(json.loads(draft_file.read_text(encoding="utf-8"))["windows"])
+        previous = json.loads(draft_file.read_text(encoding="utf-8"))
+        if previous.get("model") == model:
+            for entry in previous["windows"]:
+                cached.setdefault(entry["window"], []).append(entry)
 
     call: Complete = complete or (lambda prompt: llm.chat(prompt, model=model))
     answers = out / "draft-answers"
     answers.mkdir(parents=True, exist_ok=True)
     results: list[dict[str, Any]] = []
 
-    def run_one(window, suffix: str) -> list[dict[str, Any]]:
-        prompt = build_prompt(
+    def prompt_for(window):
+        return build_prompt(
             title=title,
             meeting_date=meeting_date,
             part=window.index,
@@ -501,6 +577,8 @@ def _drafts(
             roster=roster,
             agenda_text=agenda_text,
         )
+
+    def run_one(window, prompt, suffix: str, *, retry_empty: bool = True) -> list[dict[str, Any]]:
         log(
             f"[{video_id}] recap part {window.index}/{len(cut)}{suffix} "
             f"({transcript_mod.hms(window.start)} to {transcript_mod.hms(window.end)})"
@@ -520,6 +598,14 @@ def _drafts(
             "error": draft.error,
             "receipt": draft.receipt,
         }
+        if (
+            retry_empty
+            and draft.error
+            and not draft.answer.strip()
+            and ("model answer was empty" in draft.error or "no JSON array" in draft.error)
+        ):
+            log(f"[{video_id}] recap part {window.index}{suffix} returned no answer; retrying")
+            return run_one(window, prompt, suffix + "-retry", retry_empty=False)
         # A cut-off answer is no answer. The window is split in half and asked again: a long,
         # fact-dense part can ask for more output than the model will give in one call.
         if draft.error and "output cap" in draft.error:
@@ -528,11 +614,42 @@ def _drafts(
                 log(f"[{video_id}] recap part {window.index}{suffix} hit the output cap; splitting")
                 out_entries: list[dict[str, Any]] = []
                 for half_suffix, half in zip("ab", halves):
-                    out_entries.extend(run_one(half, suffix + half_suffix))
+                    out_entries.extend(run_one(half, prompt_for(half), suffix + half_suffix))
                 return out_entries
         return [entry]
 
     for window in cut:
-        results.extend(run_one(window, ""))
-        _write(draft_file, {"model": model, "windows": results})
+        prompt = prompt_for(window)
+        fingerprint = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        entries = cached.get(window.index, [])
+        if (
+            entries
+            and all(
+                not entry["error"] and entry.get("input_hash") == fingerprint for entry in entries
+            )
+            and entries[0]["start"] == transcript_mod.hms(window.start)
+            and entries[-1]["end"] == transcript_mod.hms(window.end)
+        ):
+            log(f"[{video_id}] recap: reusing part {window.index}")
+            results.extend(entries)
+        else:
+            entries = run_one(window, prompt, "")
+            for entry in entries:
+                entry["input_hash"] = fingerprint
+            results.extend(entries)
+        remaining = [
+            entry
+            for part in cut
+            if part.index > window.index
+            for entry in cached.get(part.index, [])
+        ]
+        _write(draft_file, {"model": model, "windows": results + remaining})
+    failed = [entry for entry in results if entry["error"]]
+    if failed:
+        detail = ", ".join(
+            f"{entry['start']} to {entry['end']}: {entry['error']}" for entry in failed
+        )
+        raise IncompleteRecapError(
+            f"recap coverage incomplete ({detail}); retry with --reuse-draft"
+        )
     return results
