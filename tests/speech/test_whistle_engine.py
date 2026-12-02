@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 from civiccast_brief.speech import whistle as W
+from civiccast_brief.speech.__main__ import main as speech_main
 from civiccast_brief.speech.cancel import CancelledError
 from civiccast_brief.speech.whistle_assets import PinnedAsset, PlatformBinary
 
@@ -804,6 +805,43 @@ def test_child_environment_forces_telemetry_off(monkeypatch, tmp_path, fake_cli)
 
 
 # --- progress and resume ---------------------------------------------------
+
+
+def test_speech_cli_resumes_after_interrupted_core(monkeypatch, tmp_path, fake_cli, capsys):
+    audio = _write_wav(tmp_path / "meeting.wav", 25.0)
+    out_dir = tmp_path / "transcript"
+    args = ["transcribe", str(audio), "--output-dir", str(out_dir)]
+    _word_script(monkeypatch, [["council", 1.0, 1.5, 0.9]])
+    native = W._run_native
+    windows = []
+
+    def run_window(command, **kwargs):
+        name = Path(command[-1]).stem
+        windows.append(name)
+        if name == "window-0001" and windows.count(name) == 1:
+            raise W.WhistleError("interrupted second core")
+        return native(command, **kwargs)
+
+    monkeypatch.setattr(W, "_run_native", run_window)
+    assert speech_main(args) == 1
+    assert "interrupted second core" in capsys.readouterr().err
+    assert list(out_dir.glob("*.json")) == []
+    checkpoint = out_dir / ".meeting.whistle-progress"
+    assert json.loads(checkpoint.read_bytes())["completed_core_index"] == 1
+
+    assert speech_main(args) == 0
+    output = out_dir / "meeting.json"
+    assert capsys.readouterr().out.strip() == str(output)
+    assert windows.count("window-0000") == 1
+    assert windows.count("window-0001") == 2
+    assert windows.count("window-0002") == 1
+    uninterrupted = _engine().transcribe(audio, language="en")
+    saved = json.loads(output.read_bytes())
+    assert saved["source"] == str(audio)
+    assert saved["segments"] == uninterrupted.to_dict()["segments"]
+    assert saved["metadata"]["resumed_from_core"] == 1
+    assert saved["metadata"]["binary_sha256"] == "aa" * 32
+    assert list(out_dir.iterdir()) == [output]
 
 
 def test_on_progress_fires_once_per_completed_core(monkeypatch, tmp_path, fake_cli):

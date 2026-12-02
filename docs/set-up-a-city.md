@@ -224,6 +224,10 @@ fetched with ffmpeg and the local speech program turns it into caption lines. Er
 CivicClerk MP4s have no caption file and take this path. No hosted model is called. A meeting with
 neither captions nor media is listed with the reason and not run.
 
+If local Whistle transcription is interrupted, retry the meeting with its existing work folder.
+Whistle resumes completed audio windows when the audio, language, model and runtime match the
+saved checkpoint. Keep the work folder until a complete transcript is present.
+
 A Cablecast source reads the archive's list of the newest 200 shows that have a video. A body's
 meeting is the newest show dated today or earlier whose title names the body (a title may leave off
 the city's name and "Meeting", see below); the captions are read when the meeting is run. Find
