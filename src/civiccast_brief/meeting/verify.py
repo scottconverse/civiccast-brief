@@ -181,10 +181,17 @@ def _term(word: str) -> str:
 
 def _capitalised_words(text: str) -> list[str]:
     """Check matching words, allowing ordinary sentence openers."""
+    first_word = re.search(r"\w", text)
+    if first_word is None:
+        return []
     return [
         match.group()
         for match in _CAP_WORD_RE.finditer(text)
-        if re.search(r"\w", text[: match.start()]) or _PERSON_ACTION.match(text[match.end() :])
+        if match.start() != first_word.start()
+        or (
+            _term(match.group()) not in _PRONOUN_OPENERS
+            and _PERSON_ACTION.match(text[match.end() :])
+        )
     ]
 
 
