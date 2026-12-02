@@ -1,5 +1,7 @@
 # Goal: the 22-item finish list (set by Scott, 2026-11-11)
 
+The December 2 release record tracks these 22 outcomes against the Windows installer and the eight city sites. [CivicCast Brief 1.0 acceptance](docs/release-1.0-acceptance.md)
+
 Scott: "Then do everyone of the items on the list. ... Make this your goal."
 Scott chose option 1 for newsletter replies (forward brief@ to his Gmail).
 This OKs the scope calls the list named: new weekly readers (item 1), a weekly schedule (item 3) and naming more speakers (item 6).

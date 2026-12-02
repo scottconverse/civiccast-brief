@@ -207,6 +207,10 @@ body. A Vimeo account supplies video only, and is added by hand in `sources.json
 not have a field for one yet): a line like
 `{"id": "vimeo:svvsd", "kind": "vimeo", "tenant": "svvsd", "bodies": ["Board of Education"]}`.
 
+The St. Vrain Vimeo account and the Boulder Valley School District YouTube channel use the
+district's board name and recording destination in new captions-based stories and episodes.
+Register the official account or channel ID even when a city site carries the district's meetings.
+
 If a YouTube upload names the wrong meeting date and the matching CivicWeb record has been checked,
 add a `meeting_corrections` entry to that channel in `sources.json`. Record the `video_id`, meeting
 `date` in `YYYY-MM-DD` format, corrected `title`, `civicweb_tenant` and numeric
