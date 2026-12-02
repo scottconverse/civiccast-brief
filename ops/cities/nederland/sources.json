@@ -8,7 +8,8 @@
       "bodies": [
         "Board of Trustees",
         "Planning Commission",
-        "Downtown Development Authority"
+        "Downtown Development Authority",
+        "Parks, Recreation & Open Space Advisory Board"
       ],
       "meeting_corrections": [
         {
@@ -17,6 +18,20 @@
           "title": "Nederland Downtown Development Authority Regular Meeting November 18, 2026",
           "civicweb_tenant": "nederlandco",
           "civicweb_meeting_id": 1958
+        },
+        {
+          "video_id": "XJrnFvQopMI",
+          "date": "2026-11-19",
+          "title": "PROSAB - Nederland Parks, Recreation, and Open Space Advisory Board - 19 Nov 2026",
+          "civicweb_tenant": "nederlandco",
+          "civicweb_meeting_id": 1961
+        },
+        {
+          "video_id": "K6gqRL2wH5s",
+          "date": "2026-12-01",
+          "title": "Nederland Board of Trustees Regular Meeting December 1, 2026",
+          "civicweb_tenant": "nederlandco",
+          "civicweb_meeting_id": 1963
         }
       ]
     },
