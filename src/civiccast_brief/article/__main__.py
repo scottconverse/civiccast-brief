@@ -67,7 +67,7 @@ from civiccast_brief.article.writer import (
     write_article,
 )
 from civiccast_brief.meeting import transcript as transcript_mod
-from civiccast_brief.meeting.roster import load_roster
+from civiccast_brief.meeting.roster import MEETING_ROSTER_FILE, load_roster
 from civiccast_brief.review.desk import stage_item
 from civiccast_brief.review.store import ReviewError, ReviewStore
 from civiccast_brief.script.recap import load_recap, named_bodies, save_recap
@@ -135,9 +135,13 @@ def _roster_paths(args: argparse.Namespace, recap) -> list[Path]:
     first = args.city / "rosters" / f"{name}.json"
     if not first.is_file():
         first = args.city / "roster.json"
-    paths = [first] if first.is_file() else []
+    sitting = args.recap.with_name(MEETING_ROSTER_FILE)
+    primary = sitting if sitting.is_file() else first
+    paths = [primary] if primary.is_file() else []
     paths += (
-        sorted((args.city / "rosters").glob("*.json")) if (args.city / "rosters").is_dir() else []
+        sorted(path for path in (args.city / "rosters").glob("*.json") if path != first)
+        if (args.city / "rosters").is_dir()
+        else []
     )
     unique: dict[Path, None] = {}
     for path in paths:

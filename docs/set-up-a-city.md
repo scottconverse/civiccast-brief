@@ -228,6 +228,10 @@ If local Whistle transcription is interrupted, retry the meeting with its existi
 Whistle resumes completed audio windows when the audio, language, model and runtime match the
 saved checkpoint. Keep the work folder until a complete transcript is present.
 
+When a dated board agenda prints a member list with offices, the weekly run uses that list for
+the sitting's recap, podcast and article. The city's saved roster remains available for other
+meetings, and the sitting keeps the links and printed lines for its member list.
+
 A Cablecast source reads the archive's list of the newest 200 shows that have a video. A body's
 meeting is the newest show dated today or earlier whose title names the body (a title may leave off
 the city's name and "Meeting", see below); the captions are read when the meeting is run. Find

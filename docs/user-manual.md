@@ -733,7 +733,7 @@ flowchart TB
     subgraph IN["Gathering"]
         RECORD["record<br/>capture and city records"]
         CB["citybuild<br/>find a city's sources"]
-        SPEECH["speech<br/>Whisper and pyannote"]
+        SPEECH["speech<br/>Whistle and pyannote"]
     end
     subgraph MAKE["Making"]
         MEET["meeting<br/>transcript, speakers, recap"]

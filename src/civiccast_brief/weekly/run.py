@@ -53,6 +53,7 @@ from civiccast_brief.meeting.cli import (
     INCOMPLETE_RECAP_EXIT,
     LIVE_NOT_STARTED_EXIT,
 )
+from civiccast_brief.meeting.roster import MEETING_ROSTER_FILE
 from civiccast_brief.review import voices
 from civiccast_brief.review.export import EXPORT_INTEGRITY_EXIT, MANIFEST_NAME
 from civiccast_brief.review.store import DeskItem, ReviewStore, is_untouched_automatic_stage
@@ -267,7 +268,7 @@ def _script(steps: Steps, settings: Settings, folder: Path, body: str = "") -> t
     recap = str(folder / "recap.json")
     txt, js = folder / "script.txt", folder / "script.json"
     city = ["--city", str(settings.city)]
-    roster = roster_for(settings.city, body) if body else None
+    roster = _sitting_roster(settings.city, body, folder)
     # A bare first name the claims carry ("Rob") prints as the roster's full name.
     roster_arg = ["--roster", str(roster)] if roster else []
     if steps.script(["write", "--recap", recap, "--out", str(txt), *city, *roster_arg]) == 0:
@@ -338,7 +339,7 @@ def _stage_episode(
     prior = _on_desk(settings, folder, "episode")
     if prior is not None and not _failed_stage(prior, settings):
         return
-    roster = roster_for(settings.city, body) if body else None
+    roster = _sitting_roster(settings.city, body, folder)
     roster_arg = ["--roster", str(roster)] if roster is not None else []
     recheck = ["--recheck"] if prior is not None else []
     _call(
@@ -398,7 +399,9 @@ def _article(steps: Steps, settings: Settings, folder: Path) -> str:
     return str(article)
 
 
-def _fill_roster(settings: Settings, meeting: Found, folder: Path) -> list[str]:
+def _fill_roster(
+    settings: Settings, meeting: Found, folder: Path, *, fill_configured: bool
+) -> list[str]:
     """Merge the members this meeting's records print into the body's roster. Never stops the
     meeting: a record that cannot be read is a line for the report."""
     try:
@@ -407,10 +410,26 @@ def _fill_roster(settings: Settings, meeting: Found, folder: Path) -> list[str]:
         )
         documents = folder / DOCUMENTS_NAME
         data = json.loads(documents.read_text(encoding="utf-8")) if documents.is_file() else None
+        local = rosterfill.write_sitting_roster(
+            folder, settings.city, meeting.body, meeting.day, data, configured=path
+        )
+        if (folder / MEETING_ROSTER_FILE).is_file() or not fill_configured:
+            return local
         agenda = meeting.agenda.text(meeting.day) if meeting.agenda is not None else ""
-        return rosterfill.fill_roster(path, settings.city, meeting.body, meeting.day, data, agenda)
+        return [
+            *local,
+            *rosterfill.fill_roster(path, settings.city, meeting.body, meeting.day, data, agenda),
+        ]
     except Exception as exc:  # noqa: BLE001 - a record that will not parse must not stop the meeting
+        (folder / MEETING_ROSTER_FILE).unlink(missing_ok=True)
         return [f"roster {meeting.body}: not filled from the records: {exc}"]
+
+
+def _sitting_roster(city: Path, body: str, folder: Path) -> Path | None:
+    path = folder / MEETING_ROSTER_FILE
+    if path.is_file():
+        return path
+    return roster_for(city, body) if body else None
 
 
 def _recap_retry_key(argv: list[str], evidence: list[Path]) -> str:
@@ -462,11 +481,14 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
             write_documents(folder, data)
             entry["documents"] = lines
             done.append("documents")
-    if "roster" not in done:
-        entry["roster"] = _fill_roster(settings, meeting, folder)
+    roster_pending = "roster" not in done
+    roster_lines = _fill_roster(settings, meeting, folder, fill_configured=roster_pending)
+    if roster_pending or roster_lines:
+        entry["roster"] = roster_lines
+    if roster_pending:
         done.append("roster")
     if "recap" not in done:
-        roster = roster_for(settings.city, meeting.body)
+        roster = _sitting_roster(settings.city, meeting.body, folder)
         if roster is None:
             raise StepFailed(
                 f"no roster for {meeting.body} (add rosters/{slug(meeting.body)}.json)"

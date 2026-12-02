@@ -107,6 +107,13 @@ _CONTACT: Final = re.compile(r"\S+@\S+|\(?\d{3}\)?[-.\s]\d{3}[-.]\d{4}")
 #: Pages after a minutes heading that still count as that minutes document.
 _CARRY_PAGES: Final = 3
 _MAX_SECTION_LINES: Final = 14
+_BOARD_LIST: Final = re.compile(r"^board members\s*:?$", re.IGNORECASE)
+_BOARD_ROW: Final = re.compile(
+    r"^\s*[•●▪*-]?\s*(?P<name>[^,]+),\s*(?P<role>"
+    r"vice president|president|assistant secretary|secretary|treasurer|board member|member)\s*$",
+    re.IGNORECASE,
+)
+_AFTER_BOARD_LIST: Final = re.compile(r"^[A-Z][A-Z &/\-]+[A-Z]\s*:?$")
 
 
 @dataclass(frozen=True)
@@ -117,7 +124,7 @@ class Sighting:
     first: str
     last: str
     role: str
-    status: str  # "present" or "absent"
+    status: str  # "present", "absent" or "listed" without an attendance assertion
     document: str  # "packet", "minutes", "agenda"
     url: str
     page: int  # page of the PDF; 0 for a text agenda
@@ -398,3 +405,49 @@ def read_agenda(text: str, body: str, day: date) -> list[Sighting]:
             )
         )
     return out
+
+
+def sitting_board_members(
+    documents: Iterable[Mapping[str, Any]], body: str, day: date
+) -> list[Sighting]:
+    """Read the explicitly labeled board roster on the agenda for this dated sitting."""
+    for document in documents:
+        if document.get("kind") != "agenda":
+            continue
+        for index, page in enumerate(document.get("pages", ()), 1):
+            lines = _page_lines_of(page)
+            header = _header(lines)
+            if held_on(header) != day.isoformat() or not _names_body(header, body):
+                continue
+            start = next(
+                (i for i, line in enumerate(lines) if _BOARD_LIST.fullmatch(line.strip())), None
+            )
+            if start is None:
+                continue
+            seen: dict[str, Sighting] = {}
+            closed = False
+            for line_no, line in enumerate(lines[start + 1 :], start + 2):
+                if not line.strip():
+                    continue
+                match = _BOARD_ROW.fullmatch(line)
+                name = page_members.as_name(match["name"].strip()) if match else None
+                if not name or match is None:
+                    closed = _AFTER_BOARD_LIST.fullmatch(line.strip()) is not None
+                    break
+                first, last = page_members.split_name(name)
+                seen[name.casefold()] = Sighting(
+                    name=name,
+                    first=first,
+                    last=last,
+                    role=match["role"].title(),
+                    status="listed",
+                    document="agenda",
+                    url=str(document.get("url", "")),
+                    page=int(page.get("page", index)),
+                    line=line_no,
+                    held=day.isoformat(),
+                    text=line.strip(),
+                )
+            if closed and len(seen) >= page_members.MIN_MEMBERS:
+                return list(seen.values())
+    return []
