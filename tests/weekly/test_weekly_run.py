@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from civiccast_brief.meeting.capture import CAPTIONS_NOT_YET_REASON
+from civiccast_brief.sources import MeetingCorrection
 from civiccast_brief.weekly.find import Agenda, Found
 from civiccast_brief.weekly.run import (
     STATE_NAME,
@@ -85,7 +86,9 @@ class Fake:
         if command in ("write", "repair"):
             out = Path(_opt(argv, "--out"))
             out.write_text("[S1] hi\n", encoding="utf-8")
-            out.with_suffix(".json").write_text("[]", encoding="utf-8")
+            out.with_suffix(".json").write_text(
+                '[{"speaker": "S1", "text": "hi", "claim_ids": []}]', encoding="utf-8"
+            )
             return 1 if self._failing(command) else 0
         if command == "check":
             Path(_opt(argv, "--report")).write_text("line 3 ERROR outro", encoding="utf-8")
@@ -133,7 +136,10 @@ class Fake:
     def review(self, argv):
         self.calls.append(("review", list(argv)))
         out = Path(_opt(argv, "--out"))
-        out.mkdir(parents=True, exist_ok=True)  # the real export always writes manifest.json
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "manifest.json").write_text(
+            json.dumps({"items": [{"folder": name} for name in self.exported]}), encoding="utf-8"
+        )
         for name, meta in self.exported.items():
             (out / name).mkdir(parents=True, exist_ok=True)
             (out / name / "item.json").write_text(json.dumps(meta), encoding="utf-8")
@@ -172,6 +178,61 @@ def _settings(tmp_path, site=None, **kw):
     return Settings(
         city=_city(tmp_path, **kw), work=tmp_path / "work", db=tmp_path / "desk.db", site=site
     )
+
+
+def test_corrected_partial_run_restarts_its_stages_under_the_same_source_key(tmp_path):
+    settings = _settings(tmp_path)
+    settings.work.mkdir()
+    old_folder = settings.work / "wrong-date"
+    old_folder.mkdir()
+    old_recap = old_folder / "recap.json"
+    old_recap.write_text("previous evidence", encoding="utf-8")
+    state_path = settings.work / STATE_NAME
+    key = "youtube:8xLtDBxDrUs"
+    state_path.write_text(
+        json.dumps(
+            {
+                "meetings": {
+                    key: {
+                        "folder": str(old_folder),
+                        "day": "2026-11-19",
+                        "status": "failed",
+                        "done": ["documents", "roster", "recap", "script"],
+                        "script_json": str(old_folder / "script.json"),
+                        "incomplete_recap": "old-inputs",
+                    }
+                },
+                "roundups": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    day = date(2026, 11, 18)
+    title = "City Council November 18, 2026"
+    correction = MeetingCorrection("8xLtDBxDrUs", day, title, "nederlandco", 1958)
+    documents = {"documents": [{"url": "https://nederlandco.civicweb.net/document/133238/"}]}
+    meeting = Found(
+        COUNCIL,
+        day,
+        title,
+        "channel",
+        correction.video_id,
+        documents=lambda: (documents, []),
+        official_record=correction,
+    )
+    fake = Fake()
+    report = run_week(settings, [meeting], day, fake.steps(), limit=1)
+    assert report.failed == 0, report.lines
+    (args,) = [argv for step, argv in fake.calls if step == "meeting"]
+    assert _opt(args, "--meeting-date") == "November 18, 2026"
+    assert _opt(args, "--title") == title
+    assert Path(_opt(args, "--documents")).is_file()
+    assert "--reuse-draft" not in args
+    entries = json.loads(state_path.read_text(encoding="utf-8"))["meetings"]
+    assert list(entries) == [key]
+    assert entries[key]["status"] == "done"
+    assert entries[key]["official_record"] == correction.to_json()
+    assert old_recap.read_text(encoding="utf-8") == "previous evidence"
 
 
 def _loveland(tmp_path):
@@ -425,6 +486,33 @@ def test_captions_not_posted_yet_leaves_the_meeting_waiting(tmp_path):
     assert state["meetings"][COUNCIL_MEETING.key]["error"] == CAPTIONS_NOT_YET_REASON
     # Nothing after the meeting ran.
     assert fake.names() == [("meeting", "run")]
+
+
+def test_only_an_incomplete_recap_with_unchanged_inputs_resumes_its_draft(tmp_path):
+    from civiccast_brief.meeting.cli import INCOMPLETE_RECAP_EXIT
+
+    class IncompleteRecap(Fake):
+        def meeting(self, argv):
+            self.calls.append(("meeting", list(argv)))
+            return INCOMPLETE_RECAP_EXIT
+
+    settings = _settings(tmp_path)
+    first = IncompleteRecap()
+    report = run_week(settings, [COUNCIL_MEETING], LAST, first.steps())
+    assert report.failed == 1
+    assert "--reuse-draft" not in first.calls[0][1]
+
+    second = IncompleteRecap()
+    report = run_week(settings, [COUNCIL_MEETING], LAST, second.steps())
+    assert report.failed == 1
+    assert "--reuse-draft" in second.calls[0][1]
+
+    roster = roster_for(settings.city, COUNCIL)
+    roster.write_text(roster.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    changed = IncompleteRecap()
+    report = run_week(settings, [COUNCIL_MEETING], LAST, changed.steps())
+    assert report.failed == 1
+    assert "--reuse-draft" not in changed.calls[0][1]
 
 
 def test_a_failed_story_does_not_redo_the_steps_before_it(tmp_path):
@@ -746,6 +834,84 @@ def test_a_run_that_stopped_after_staging_resumes_without_staging_again(tmp_path
     assert "2026-11-03 City Council Regular Session: done" in report.lines
     assert ("episode", "stage") not in rerun.names()  # the episode on the desk is kept
     assert ("article", "stage") in rerun.names()
+
+
+def test_an_auto_stage_failure_is_reported_and_the_story_can_still_publish(tmp_path):
+    from civiccast_brief.review import desk
+    from civiccast_brief.review.store import ReviewStore
+
+    class FailingEpisode(DeskFake):
+        def _stage(self, kind, argv):
+            if kind != "episode":
+                return super()._stage(kind, argv)
+            assert "--require-published" in argv
+            if "--recheck" not in argv:
+                desk.stage_item(
+                    self.db,
+                    kind="episode",
+                    meeting_id=COUNCIL_MEETING.video,
+                    title="t",
+                    meeting_date="2026-11-03",
+                    body=COUNCIL,
+                    checks_passed=False,
+                    script="s",
+                    recap="r",
+                )
+                return 1
+            with ReviewStore(self.db) as store:
+                store.recheck_staged(
+                    COUNCIL_MEETING.video,
+                    kind="episode",
+                    recap="r",
+                    script="s",
+                    passed=True,
+                    report="passed",
+                )
+            return 0
+
+    settings = _settings(tmp_path)
+    first = FailingEpisode(settings.db)
+    report = run_week(settings, [COUNCIL_MEETING], LAST, first.steps())
+    assert report.failed == 1
+    assert any("episode stage failed" in line for line in report.lines)
+    with ReviewStore(settings.db) as store:
+        assert {(i.kind, i.status) for i in store.list_items()} == {
+            ("episode", "review"),
+            ("article", "published"),
+        }
+
+    retry = FailingEpisode(settings.db)
+    report = run_week(settings, [COUNCIL_MEETING], LAST, retry.steps())
+    assert report.failed == 0, report.lines
+    assert retry.names() == [("episode", "stage")]
+    with ReviewStore(settings.db) as store:
+        assert len(store.list_items("published")) == 2
+
+
+def test_auto_stage_preserves_a_failed_draft_intentionally_sent_to_review(tmp_path):
+    from civiccast_brief.review import desk
+    from civiccast_brief.review.store import ReviewStore
+
+    settings = _settings(tmp_path)
+    prior = desk.stage_item(
+        settings.db,
+        kind="episode",
+        meeting_id=COUNCIL_MEETING.video,
+        title="t",
+        meeting_date="2026-11-03",
+        body=COUNCIL,
+        checks_passed=False,
+        script="s",
+        recap="r",
+        auto_publish=False,
+    )
+    fake = DeskFake(settings.db)
+    report = run_week(settings, [COUNCIL_MEETING], LAST, fake.steps())
+    assert report.failed == 0, report.lines
+    assert ("episode", "stage") not in fake.names()
+    with ReviewStore(settings.db) as store:
+        assert store.get_item(prior.id).status == "review"
+        assert [entry.action for entry in store.history(prior.id)] == ["staged"]
 
 
 def test_a_story_already_on_the_desk_is_not_written_again(tmp_path):

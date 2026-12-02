@@ -3,6 +3,8 @@ import json
 import pytest
 
 from civiccast_brief.meeting import judge as J
+from civiccast_brief.meeting.transcript import Segment
+from civiccast_brief.meeting.verify import TranscriptIndex
 from civiccast_brief.script.recap import Claim
 
 
@@ -250,3 +252,49 @@ def test_the_judge_is_told_a_roster_full_name_may_back_a_surname_in_the_quote():
     assert "Stephanie Miller" in prompt
     assert "Council Member Miller" in prompt
     assert "chair's call and the member's answer" in prompt
+
+
+def test_judge_sees_consultant_bidding_context_at_the_cited_occurrence():
+    quote = "the bid process, everything that is part of like our work has been completed."
+    planned = "what we have to bid is to get the consultant."
+    transcript = TranscriptIndex(
+        [
+            Segment(start=25, end=29, turn_start=False, text=quote),
+            Segment(start=1876, end=1883, turn_start=False, text=quote),
+            Segment(start=1885, end=1889, turn_start=False, text=planned),
+            Segment(start=1910, end=1912, turn_start=False, text="consultants other towns use."),
+        ]
+    )
+    draft = Claim(
+        id="c09",
+        topic="Bid process completed",
+        text="An unidentified speaker said the bid process had been completed.",
+        quote=quote,
+        timestamp="0:31:16",
+    )
+    seen = []
+
+    def complete(prompt):
+        rows = json.loads(prompt.split("\nCLAIMS\n", 1)[1])
+        seen.append(rows[0])
+        return answer(
+            [
+                {
+                    "index": 0,
+                    "verdict": J.NOT_SUPPORTED,
+                    "reason": "the nearby transcript says bidding to get the consultant is pending",
+                }
+            ]
+        )
+
+    judgments, _ = J.judge([draft], complete, nearby_text=transcript.nearby_text)
+    assert seen == [
+        {
+            "index": 0,
+            "claim": draft.text,
+            "quote": quote,
+            "nearby_transcript": f"{quote} {planned}",
+        }
+    ]
+    assert judgments[0].verdict == J.NOT_SUPPORTED
+    assert not judgments[0].kept

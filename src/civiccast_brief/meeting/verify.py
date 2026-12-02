@@ -30,6 +30,7 @@ from civiccast_brief.meeting.transcript import Segment, hms, normalize_quote, se
 from civiccast_brief.script.recap import Claim
 
 WINDOW_S = 60.0
+JUDGE_CONTEXT_S = 15.0
 #: Speech-to-text noise that states no fact ("read the Superior sample for accurate dates").
 #: A claim built on such a phrase is dropped, never printed.
 _NONSENSE_RE = re.compile(
@@ -64,6 +65,12 @@ _TITLED_NAME_RE = re.compile(
     r"((?:[A-Z][A-Za-z'\-]+)(?:\s+[A-Z][A-Za-z'\-]+)?)"
 )
 _CAP_WORD_RE = re.compile(r"\b[A-Z][A-Za-z'\-]*\b")
+# A capitalised first name before a personal action is more than sentence casing.
+_PRONOUN_OPENERS = frozenset({"you", "he", "she", "it", "we", "they", "someone"})
+_PERSON_ACTION = re.compile(
+    r"^\s+(?:said|asked|told|volunteered|took|has taken|reported|mentioned|"
+    r"explained|suggested|responded|replied|announced|answered)\b"
+)
 _NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _UNITS = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
@@ -88,6 +95,7 @@ class TranscriptIndex:
 
     def __init__(self, segments: list[Segment]) -> None:
         self._segments = segments
+        self._times = [segment.start for segment in segments]
         self._starts: list[int] = []
         pieces: list[str] = []
         offset = 0
@@ -108,6 +116,17 @@ class TranscriptIndex:
             found.append(Occurrence(first=first, last=last, seconds=self._segments[first].start))
             position = self.flat.find(quote, position + 1)
         return found
+
+    def nearby_text(self, claim: Claim) -> str:
+        """Return the time around the nearest exact quote for the claim judge."""
+        cited = seconds_of(claim.timestamp)
+        occurrences = self.occurrences(claim.quote)
+        if not occurrences:
+            return ""
+        nearest = min(occurrences, key=lambda match: abs(match.seconds - cited))
+        first = bisect.bisect_left(self._times, nearest.seconds - JUDGE_CONTEXT_S)
+        last = bisect.bisect_right(self._times, self._segments[nearest.last].end + JUDGE_CONTEXT_S)
+        return " ".join(segment.text for segment in self._segments[first:last])
 
 
 def _number_words_value(words: list[str]) -> int:
@@ -161,8 +180,12 @@ def _term(word: str) -> str:
 
 
 def _capitalised_words(text: str) -> list[str]:
-    """Capitalised words, except the first word of the text (a sentence opener)."""
-    return [m.group(0) for m in _CAP_WORD_RE.finditer(text)][1:]
+    """Check matching words, allowing ordinary sentence openers."""
+    return [
+        match.group()
+        for match in _CAP_WORD_RE.finditer(text)
+        if re.search(r"\w", text[: match.start()]) or _PERSON_ACTION.match(text[match.end() :])
+    ]
 
 
 def verify(

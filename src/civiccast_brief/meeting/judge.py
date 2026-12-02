@@ -5,8 +5,8 @@ It cannot tell that "the traffic control condition carried unanimously" says mor
 "that carries unanimously". This step does, the way TownReporter's evidence check does
 (src/lib/news/evidence-ai.ts):
 
-1. A model judges each claim against its quote only, and answers Supported, Not supported or
-   Needs a human. The quote is what a listener is shown, so the quote alone must carry the claim.
+1. A model checks whether the quoted passage supports the claim in context, then answers
+   Supported, Not supported or Needs a human. The quote alone must carry the claim.
 2. The model must name the exact words of the quote it relied on. Code checks those words are in
    the quote; if not, the verdict does not count.
 3. A code rule can veto a Supported verdict: a claim that says approved, adopted, passed,
@@ -54,6 +54,8 @@ RULES
 6. A quoted word that is a misheard form of an official term below ("surre" for SURA) is not garbling by itself: judge whether the claim's fact is stated, and let the record's spelling be repaired later. A second sentence that is garbled does not make a clear first sentence unclear, but it cannot be the only evidence for part of the claim.
 7. A claim may print a person's full name as the official names below print it when the quote gives that person's surname or calls them by title and surname ("Council Member Miller" -> "Stephanie Miller"). That is the record's name for the person the quote names, not a new fact; judge the rest of the claim as usual. A roll-call claim whose quote is the chair's call and the member's answer ("Council Member Miller? Yes.") is supported.
 
+8. Nearby transcript, when supplied, can reveal a qualification, a changed referent, or that something is only planned. Reject a claim if this context contradicts it or shows that its quote is misleading in isolation. Nearby transcript cannot supply missing support; the listener will see only the quote.
+
 OFFICIAL TERMS AND NAMES (the records' spellings; the captions may mangle them):
 {terms}
 
@@ -75,8 +77,17 @@ def overstates(claim: str, quote: str) -> bool:
     return not _DECISION_IN_QUOTE.search(quote) or bool(_CONDITIONAL_DECISION.search(quote))
 
 
-def build_prompt(claims: list[Claim], terms: list[str] | tuple[str, ...] = ()) -> str:
-    batch = [{"index": n, "claim": c.text, "quote": c.quote} for n, c in enumerate(claims)]
+def build_prompt(
+    claims: list[Claim],
+    terms: list[str] | tuple[str, ...] = (),
+    nearby_text: Callable[[Claim], str] | None = None,
+) -> str:
+    batch = []
+    for index, claim in enumerate(claims):
+        row = {"index": index, "claim": claim.text, "quote": claim.quote}
+        if nearby_text is not None and (context := nearby_text(claim)):
+            row["nearby_transcript"] = context
+        batch.append(row)
     shown = ", ".join(sorted(terms)[:200]) or "(none given)"
     return PROMPT.format(claims=json.dumps(batch, ensure_ascii=False, indent=1), terms=shown)
 
@@ -151,6 +162,7 @@ def judge(
     batch: int = BATCH,
     log: Callable[[str], None] = lambda _line: None,
     terms: list[str] | tuple[str, ...] = (),
+    nearby_text: Callable[[Claim], str] | None = None,
 ) -> tuple[list[Judgment], list[dict[str, Any]]]:
     """Judge every claim. Returns one judgment per claim (same order) and one record per call.
 
@@ -170,7 +182,7 @@ def judge(
         error = ""
         for attempt in (1, 2):
             try:
-                answer, receipt = complete(build_prompt(part, terms))
+                answer, receipt = complete(build_prompt(part, terms, nearby_text))
                 rows = parse_rows(answer)
                 line = getattr(receipt, "line", None)
                 calls.append(

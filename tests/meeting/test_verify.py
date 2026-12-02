@@ -385,3 +385,34 @@ def test_a_mangled_surname_in_a_roll_call_still_names_the_record_member():
     )
     assert report["dropped_items"] == [], report["dropped_items"]
     assert [c.text for c in claims] == ["Heather Cracraft voted yes."]
+
+
+def test_caption_only_given_name_at_the_start_of_a_claim_is_dropped():
+    quote = "Angeline has taken on a stack of publications"
+    claims, report = check(
+        [
+            item("Angeline took on a stack of publications.", quote, "2:01:38"),
+            item("A volunteer took on a stack of publications.", quote, "2:01:38"),
+        ],
+        segments=[seg(7298.0, quote)],
+    )
+    assert [claim.text for claim in claims] == ["A volunteer took on a stack of publications."]
+    assert report["dropped_items"][0]["reason"].endswith(": Angeline")
+
+
+def test_the_first_capitalized_word_inside_a_sentence_is_still_checked():
+    quote = "the proposal names Calcoffer"
+    claims, report = check(
+        [item("the proposal names Calcoffer.", quote, "0:00:01")], segments=[seg(1, quote)]
+    )
+    assert claims == []
+    assert report["dropped_items"][0]["reason"].endswith(": Calcoffer")
+
+
+def test_an_action_after_a_pronoun_does_not_turn_it_into_a_name():
+    quote = "a donor would be announced"
+    claims, _ = check(
+        [item("They said a donor would be announced.", quote, "0:00:01")],
+        segments=[seg(1, quote)],
+    )
+    assert len(claims) == 1

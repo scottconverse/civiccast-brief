@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 MANIFEST_NAME: Final = "manifest.json"
 MANIFEST_FORMAT: Final = 2
+EXPORT_INTEGRITY_EXIT: Final = 3
 _FOLDER_PATTERN: Final = re.compile(r"^\d+-[A-Za-z0-9-]*$")
 
 
@@ -38,6 +39,7 @@ class SkippedItem:
     item_id: int
     meeting_id: str
     reason: str
+    integrity_error: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,7 +80,9 @@ def export_published(db: str | Path, out_dir: str | Path) -> ExportResult:
     for item in items:
         reason = gate_reason(item)
         if reason is not None:
-            skipped.append(SkippedItem(item.id, item.meeting_id, reason))
+            skipped.append(
+                SkippedItem(item.id, item.meeting_id, reason, item.status == "published")
+            )
             logger.info("export skipped item %d (%s): %s", item.id, item.meeting_id, reason)
             continue
         ready[folder_name(item)] = item
@@ -126,6 +130,7 @@ def _write_item(out: Path, name: str, item: ReviewItem) -> Path:
     }
     if item.kind == "article":
         _write_json(folder / "article.json", item.article)
+        meta["checks_passed"] = item.checks_passed
     else:
         (folder / "recap.txt").write_text(item.recap, encoding="utf-8", newline="\n")
         (folder / "script.txt").write_text(item.script, encoding="utf-8", newline="\n")

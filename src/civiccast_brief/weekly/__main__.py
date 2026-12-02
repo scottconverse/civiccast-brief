@@ -29,10 +29,10 @@ from typing import Any
 
 from civiccast_brief.city import CityError, load_city
 from civiccast_brief.claude_lock import TURNS_ENV
-from civiccast_brief.sources import SourceError, load_sources
+from civiccast_brief.sources import MeetingCorrection, SourceError, load_sources
 from civiccast_brief.speech.windows_process import parent_alive, task_parent_pid
 from civiccast_brief.weekly.documents import Fetcher, read_documents
-from civiccast_brief.weekly.find import Agenda, Listers, find_meetings
+from civiccast_brief.weekly.find import Agenda, Listers, find_meetings, match_body
 from civiccast_brief.weekly.run import Settings, Site, publish_site, run_week
 
 HTML_AGENDA = 3
@@ -78,6 +78,7 @@ def real_listers(client: Any) -> Listers:
             fetchers[url] = Fetcher(adapter(url))
         return read_documents(fetchers[url], meeting, body)
 
+    from civiccast_brief.citybuild import platforms
     from civiccast_brief.citybuild.fetch import Fetcher as PageFetcher
     from civiccast_brief.weekly import listed
 
@@ -88,6 +89,26 @@ def real_listers(client: Any) -> Listers:
 
     def read_listed(docs: Any) -> tuple[dict[str, Any], list[str]]:
         return listed.read_all(docs, pages)
+
+    def correction_documents(
+        correction: MeetingCorrection, body: str
+    ) -> tuple[dict[str, Any], list[str]]:
+        meeting = next(
+            (
+                row
+                for row in platforms.civicweb_meetings(correction.tenant, pages, correction.day)
+                if int(row["Id"]) == correction.meeting_id
+                and row["day"] == correction.day
+                and match_body(platforms.civicweb_body(row["Name"]), (body,), listers.city) == body
+            ),
+            None,
+        )
+        if meeting is None:
+            raise ValueError(
+                f"CivicWeb meeting {correction.meeting_id} does not match {body} on {correction.day}"
+            )
+        docs = platforms.civicweb_docs(correction.tenant, meeting, pages, public_only=True)
+        return read_listed([listed.Doc(d.body, d.day, d.title, d.url, d.what) for d in docs])
 
     def civicclerk(tenant: str, first: date, last: date) -> list[Any]:
         return civicclerk_lister(client, tenant).list_videos(first, last)
@@ -112,6 +133,7 @@ def real_listers(client: Any) -> Listers:
         vimeo=vimeo,
         documents=documents,
         read_documents=read_listed,
+        correction_documents=correction_documents,
     )
     return listers
 

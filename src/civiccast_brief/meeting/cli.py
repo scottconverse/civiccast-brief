@@ -13,7 +13,8 @@ With --city and no --model, the recap and the judge use the city's model picks (
 Writes transcript.json, speakers.json and recap.json (plus draft.json, verify-report.json and
 summary.json) under DIR. Exit 0 when every stage finished; 1 when capture or the pipeline failed;
 3 when the video is a live event that has not started yet (nothing to run; try a later week);
-4 when YouTube has not posted the video's captions yet (try a later week).
+4 when YouTube has not posted the video's captions yet (try a later week);
+5 when recap coverage is incomplete and the checked draft windows can be resumed.
 """
 
 from __future__ import annotations
@@ -29,7 +30,9 @@ from civiccast_brief.meeting import cablecast as cablecast_mod
 from civiccast_brief.meeting import capture as capture_mod
 from civiccast_brief.meeting import direct as direct_mod
 from civiccast_brief.meeting import granicus as granicus_mod
-from civiccast_brief.meeting.pipeline import Complete, PipelineError, run
+from civiccast_brief.meeting.pipeline import Complete, IncompleteRecapError, PipelineError, run
+from civiccast_brief.meeting.recap import DEFAULT_WINDOW_S
+from civiccast_brief.script import llm
 
 #: Exit code for a scheduled live event or premiere that has not aired yet: not a failure, and
 #: the weekly run records it as "not run" so a later week picks the video up again.
@@ -37,8 +40,7 @@ LIVE_NOT_STARTED_EXIT = 3
 #: Exit code for a recently posted video whose captions YouTube has not made yet: not a failure,
 #: and the weekly run leaves it "waiting" so a later run tries the video again.
 CAPTIONS_NOT_YET_EXIT = 4
-from civiccast_brief.meeting.recap import DEFAULT_WINDOW_S
-from civiccast_brief.script import llm
+INCOMPLETE_RECAP_EXIT = 5
 
 
 def _city_defaults(args: argparse.Namespace) -> None:
@@ -124,6 +126,9 @@ def _run(args: argparse.Namespace) -> int:
         # YouTube has not made this new video's captions yet: nothing to report, so try later.
         print(f"not run: {exc}", file=sys.stderr)
         return CAPTIONS_NOT_YET_EXIT
+    except IncompleteRecapError as exc:
+        print(f"run failed: {exc}", file=sys.stderr)
+        return INCOMPLETE_RECAP_EXIT
     except (
         capture_mod.CaptureError,
         granicus_mod.GranicusError,
@@ -174,7 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_cmd.add_argument(
         "--title",
-        help="the listing's title for a --media-url meeting, when it has no date of its own",
+        help="the authoritative meeting title, including for a corrected upload title",
     )
     run_cmd.add_argument("--out", type=Path, required=True, help="output folder")
     run_cmd.add_argument("--agenda", type=Path, help="official agenda text file (see agenda.py)")
@@ -190,7 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_cmd.add_argument("--roster", type=Path, help="roster JSON (default: the --city roster)")
     run_cmd.add_argument(
         "--meeting-date",
-        help="the meeting date when a YouTube title has no date, e.g. 'November 2, 2026'",
+        help="the authoritative meeting date, e.g. 'November 2, 2026'",
     )
     run_cmd.add_argument(
         "--ytdlp-python",

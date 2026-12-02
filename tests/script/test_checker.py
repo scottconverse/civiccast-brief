@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from civiccast_brief.script.checker import _named_voters, _partial_vote, check_script, model_check
 from civiccast_brief.script.recap import Claim, Recap
 from civiccast_brief.script.writer import ScriptLine
@@ -121,6 +123,32 @@ def test_a_chapter_title_is_shown_not_spoken_so_it_may_use_digits():
     # Its numbers must still be in the cited claim.
     lines[1] = ScriptLine("CHAPTER", "Ordinance 2026-70", ("c02",))
     assert (2, "number") in errors_by_code(lines)
+
+
+def test_a_cited_project_and_chapter_item_code_keep_their_own_evidence():
+    project = replace(
+        RECAP.claims[1],
+        topic="3B Marshall Fire Memorial Project schedule",
+        text="They expected to be ready by December.",
+    )
+    recap = replace(RECAP, claims=(RECAP.claims[0], project, RECAP.claims[2]))
+    lines = good_script()
+    lines[1] = ScriptLine("CHAPTER", "Review of 3B", ("c02",))
+    lines[2] = ScriptLine(
+        "S2",
+        "On the Marshall Fire Memorial Project, they expected to be ready by December.",
+        ("c02",),
+    )
+    report = check_script(recap, lines)
+    assert report.passed, report.render()
+
+    lines[1] = ScriptLine("CHAPTER", "Review of 3C: Jon Marshall", ("c02",))
+    lines[2] = ScriptLine(
+        "S2", "On the Marshall Fire Memorial Project, Marshall said they would be ready.", ("c02",)
+    )
+    report = check_script(recap, lines)
+    assert {(i.line, i.code) for i in report.errors} == {(2, "number"), (2, "name"), (3, "name")}
+    assert any(i.line == 3 and "Marshall" in i.message for i in report.errors)
 
 
 def test_unknown_claim_id_fails():

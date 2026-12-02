@@ -4,6 +4,7 @@ Deterministic rules (these decide pass or fail):
 - every line that states a fact cites at least one claim id, and every cited id exists;
 - every number in a line (after spoken numbers become digits) appears in a cited claim;
 - every capitalised name in a line appears in a cited claim (or is a host name or show name);
+- a cited topic can also supply a place or project label or a chapter's agenda item code;
 - spoken text holds no digits;
 - uncited lines are allowed only when they are reactions or questions;
 - the intro names the show and city; the outro is Alex's last line and points to the city's
@@ -21,7 +22,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from civiccast_brief.article.names import is_plural_civic_title
+from civiccast_brief.article.names import People, Person, is_plural_civic_title, spans
 from civiccast_brief.meeting.roster import Roster
 from civiccast_brief.script.numbers import NUMBER_WORDS, number_atoms
 from civiccast_brief.script.recap import DEFAULT_VIDEO_PLACE, Recap, named_place
@@ -31,6 +32,10 @@ MAX_LINE_WORDS = 45
 _NAME_RE = re.compile(r"\b[A-Z][A-Za-z]+(?:'[A-Za-z]+)?\b")
 _WORD_RE = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
 _DIGIT_RE = re.compile(r"\d")
+_CHAPTER_ITEM_RE = re.compile(r"\b\d+[A-Za-z]\b")
+_CHAPTER_OPENERS = frozenset(
+    {"adjournment", "general", "public", "review", "scope", "staffing", "volunteer"}
+)
 _SPOKEN_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?")
 
 # Names the show itself uses. Everything else must come from a cited claim. The old host
@@ -784,6 +789,21 @@ def _roster_name_words(roster: Roster | None, cited_texts: list[str]) -> set[str
     return out
 
 
+def _name_check_text(text: str, topics: list[str], people: People, chapter: bool) -> str:
+    """Remove a cited topic's place/project label from the person-name heuristic."""
+    # Mask only occurrences of the complete label. Its surname-like tokens must not authorise
+    # a person elsewhere in the same line ("Marshall Fire Memorial Project ... Jon Marshall").
+    for span in reversed(spans(text)):
+        in_topic = re.compile(rf"(?<!\w){re.escape(span.name)}(?!\w)", re.IGNORECASE)
+        if not span.role and people.not_a_person(span.name) and any(map(in_topic.search, topics)):
+            text = text[: span.start] + " " * (span.end - span.start) + text[span.end :]
+    if chapter:
+        opener = _WORD_RE.match(text)
+        if opener is not None and opener.group().lower() in _CHAPTER_OPENERS:
+            text = opener.group().lower() + text[opener.end() :]
+    return text
+
+
 def _check_line(
     number: int,
     line: ScriptLine,
@@ -792,6 +812,7 @@ def _check_line(
     *,
     frame: bool = False,
     roster: Roster | None = None,
+    people: People,
 ) -> None:
     """Check one line. ``frame`` marks the intro and the outro: they may use the recap header
     and need no claim id."""
@@ -826,12 +847,30 @@ def _check_line(
             issues.append(Issue(number, "error", "uncited", "states a fact but cites no claim id"))
         return
     cited_texts = [c.text for c in cited] + ([header_text(recap)] if frame else [])
+    topics = [c.topic for c in cited]
+    number_text = line.text
+    if line.is_chapter:
+        # An agenda identifier is checked as one token. A claim about three members cannot
+        # support item 3B, and a topic about item 3B does not supply the numeric fact "three".
+        item_codes = {
+            match.group().lower()
+            for text in [*cited_texts, *topics]
+            for match in _CHAPTER_ITEM_RE.finditer(text)
+        }
+        for match in _CHAPTER_ITEM_RE.finditer(number_text):
+            if match.group().lower() not in item_codes:
+                issues.append(
+                    Issue(number, "error", "number", f"item code {match.group()} is not cited")
+                )
+        number_text = _CHAPTER_ITEM_RE.sub(" ", number_text)
     allowed_numbers = set()
     for text in cited_texts:
-        allowed_numbers |= number_atoms(text)
+        allowed_numbers |= number_atoms(
+            _CHAPTER_ITEM_RE.sub(" ", text) if line.is_chapter else text
+        )
     for text in cited_texts:
         allowed_numbers |= _clock_atoms(text) | _spoken_one(text)
-    for missing in sorted(number_atoms(line.text) - allowed_numbers):
+    for missing in sorted(number_atoms(number_text) - allowed_numbers):
         issues.append(
             Issue(number, "error", "number", f"number {missing} is not in the cited claim(s)")
         )
@@ -841,7 +880,8 @@ def _check_line(
         | _roster_name_words(roster, cited_texts)
         | set(_WORD_RE.findall(recap.city.lower()))
     )
-    for name in _proper_nouns(line.text, skip_plural_titles=True):
+    name_text = _name_check_text(_normalise(line.text), topics, people, line.is_chapter)
+    for name in _proper_nouns(name_text, skip_plural_titles=True):
         word = name.lower()
         # "Boulder's" is the place "Boulder" the claim or the header names.
         if word not in allowed_words and _POSSESSIVE_RE.sub("", word) not in allowed_words:
@@ -979,10 +1019,16 @@ def check_script(
     unique first name (the writer's first-name expansion)."""
     lines = strip_old_disclaimer(lines)
     report = CheckReport(lines=list(lines))
+    people = People(
+        tuple(Person(m.name, m.first, m.last, m.role, "", "") for m in roster.members)
+        if roster
+        else (),
+        "",
+    )
     _check_structure(lines, report.issues, recap.video_place)
     for number, line in enumerate(lines, 1):
         frame = number in (1, len(lines)) and not line.is_chapter
-        _check_line(number, line, recap, report.issues, frame=frame, roster=roster)
+        _check_line(number, line, recap, report.issues, frame=frame, roster=roster, people=people)
     return report
 
 

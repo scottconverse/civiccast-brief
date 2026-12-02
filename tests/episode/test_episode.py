@@ -7,7 +7,7 @@ import pytest
 from civiccast_brief.episode import build as B
 from civiccast_brief.episode.cli import main as episode_main
 from civiccast_brief.review.export import export_published
-from civiccast_brief.review.store import ReviewStore
+from civiccast_brief.review.store import ReviewError, ReviewStore
 from civiccast_brief.site.build import build_site
 
 CITY = Path(__file__).parents[1] / "site" / "fixtures" / "episodes" / "city.json"
@@ -329,6 +329,31 @@ def test_a_published_article_is_added_to_the_episode_in_the_site_format(
     ]
 
 
+def test_assembly_uses_checked_article_export_and_rejects_changed_bytes(
+    tmp_path, meeting, monkeypatch
+):
+    meeting_dir, _ = meeting
+    _, article_dir = _published_article(tmp_path, meeting_dir, _story())
+
+    def repeat_check(*args, **kwargs):
+        raise AssertionError("assembly must use the article checked on the desk")
+
+    monkeypatch.setattr(B, "check_article", repeat_check)
+    options = {
+        "article_dir": article_dir,
+        "meeting_dir": meeting_dir,
+        "city_slug": "example",
+        "published": "2026-10-21T09:00:00-06:00",
+    }
+    assert B.assemble_story(**options)["article"]["headline"] == "Consent agenda passes"
+    path = article_dir / "article.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["headline"] = "Changed after export"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(B.EpisodeError, match="does not match its desk hash"):
+        B.assemble_story(**options)
+
+
 def test_assemble_refuses_an_article_edited_on_the_desk_to_add_a_number(
     tmp_path, meeting, monkeypatch
 ):
@@ -392,6 +417,65 @@ def test_stage_checks_the_script_and_publishes_it_at_once(tmp_path, meeting):
     assert item.checks_passed is True
     assert item.status == "published"
     assert item.body == "City Council"
+
+
+def test_stage_rechecks_the_same_failed_script_with_the_recorded_roster(tmp_path, meeting):
+    meeting_dir, _ = meeting
+    script = _passing_script(meeting_dir)
+    recap_path = meeting_dir / "recap.json"
+    recap = json.loads(recap_path.read_text(encoding="utf-8"))
+    recap["claims"][0]["text"] = "Morgan said the consent agenda passed."
+    recap_path.write_text(json.dumps(recap), encoding="utf-8")
+    lines = json.loads(script.read_text(encoding="utf-8"))
+    lines[2]["text"] = "Morgan Torres said the consent agenda passed."
+    script.write_text(json.dumps(lines), encoding="utf-8")
+    db = tmp_path / "review.db"
+    command = ["stage", "--db", str(db), "--meeting", str(meeting_dir), "--script", str(script)]
+    assert episode_main([*command, "--require-published"]) == 1
+    with ReviewStore(db) as store:
+        [draft] = store.list_items()
+    assert draft.status == "review" and draft.checks_passed is False
+    assert "Torres" in draft.checks_note
+
+    roster = "body-roster.json"
+    (tmp_path / roster).write_text(
+        json.dumps(
+            {
+                "city": "Longmont",
+                "body": "City Council",
+                "members": [
+                    {"name": "Morgan Torres", "first": "Morgan", "last": "Torres", "role": "Member"}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (meeting_dir / "speakers.json").write_text(
+        json.dumps({"roster": {"file": roster, "city": "Longmont", "body": "City Council"}}),
+        encoding="utf-8",
+    )
+    assert episode_main([*command, "--recheck", "--require-published"]) == 0
+    assert episode_main([*command, "--recheck", "--require-published"]) == 0
+    with ReviewStore(db) as store:
+        [published] = store.list_items()
+        actions = [entry.action for entry in store.history(draft.id)]
+    assert published.id == draft.id and published.content_hash == draft.content_hash
+    assert published.checks_passed is True and published.status == "published"
+    assert published.published_hash == draft.content_hash
+    assert actions == ["published", "rechecked", "staged"]
+
+
+def test_recheck_respects_an_editorial_hold(tmp_path, meeting):
+    meeting_dir, _ = meeting
+    db = tmp_path / "review.db"
+    script = meeting_dir / "script.json"
+    item_id = B.stage(db, meeting_dir, script)
+    with ReviewStore(db) as store:
+        store.hold(item_id)
+    with pytest.raises(ReviewError, match="not a failed staged draft"):
+        B.stage(db, meeting_dir, script, recheck=True)
+    with ReviewStore(db) as store:
+        assert store.get_item(item_id).status == "held"
 
 
 def test_stage_review_only_keeps_a_passing_script_in_review(tmp_path, meeting):

@@ -35,10 +35,11 @@ It keeps its window open for as long as the desk runs: closing that window stops
 `install.ps1` sets up everything below except Chrome, Ollama and the voice engine, for the
 signed-in user, with no administrator rights.
 
-The easy way: download `civiccast-brief-install-v0.6.1.zip` from
-[the latest release](https://github.com/scottconverse/civiccast-brief/releases/latest), unpack it,
-and double-click `install.cmd`. The zip holds `install.ps1` and `install.cmd`, and the
-`install.ps1` in it is pinned to that release's tag, so it downloads that exact version.
+Download and run the signed `CivicCastBrief-Setup-1.0.0.exe` from
+[the release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0), then open
+**CivicCast Brief desk** from the Start menu. For the script installer, unpack
+`civiccast-brief-install-v1.0.0.zip` from the same release and double-click `install.cmd`.
+Both installers download the version named in the release.
 
 With no copy yet, run this in PowerShell instead (it installs the newest code on `main`):
 
@@ -72,7 +73,7 @@ Brief, so nothing is installed for them. Add `-Diarize` for speaker diarization 
 | Ollama at `127.0.0.1:11434` with the writer model | recap, script | The default model is `deepseek-v4.1-flash:1017-cloud`. Pass `--model` to use another. City Council's built-in pick is `claude:claude-opus-5-5`, so a Claude sign-in is also needed for it. |
 | Claude Code, signed in to a Claude subscription | the weekly story (`article skill`) | The report-local-news skill runs the `claude` CLI. `article skill --model` picks the CLI model or alias (default `opus`). |
 | yt-dlp, installed by CivicCast Brief | YouTube capture | Run `python -m civiccast_brief tools --test-video <URL>` once, with any public YouTube meeting video that has captions. It installs yt-dlp into `~/.civiccast-brief/record/runtimes/yt-dlp` and makes it active only after it fetches that video's captions. Not needed for a Granicus city. |
-| The `diarize` extra and a Hugging Face token | `--diarize` only | `uv sync --extra diarize`, and set `HF_TOKEN` to a free Hugging Face token that has accepted the pyannote model terms. Without `--diarize`, names come from the roll call only. |
+| The `diarize` extra and cached pyannote model | `--diarize` only | Prepare the model cache from the Windows account that runs the weekly job. Without diarization the run can still name speakers from the roll call and records. See [Speaker model cache](../ops/README.md#speaker-model-cache). |
 | A voice engine | audio | Gemini TTS (a Google API key in `GEMINI_API_KEY` or Credential Manager `CivicCastBrief/gemini-api`), LFM3 through `llama-tts` on the PC, or Dia2 or Chatterbox on a separate Windows PC with an NVIDIA GPU, reached over ssh. The live weekly runs use Gemini first and LFM3 as the fallback; the plain `audio` command defaults to Dia2. Dia2 setup: [voice-bakeoff.md](voice-bakeoff.md#dia2-setup). |
 
 ## 1. Start the city folder
@@ -128,6 +129,11 @@ reads each source once (without YouTube captions) and lists each body as READ, w
 date, title and document link, or NOT READ with the reason. Checking all sources saves
 `city-check.json` as the command does; checking one source does not change that file. It can take
 a minute, and the button says it is working until the result page opens.
+
+If one body uses CivicClerk for its documents and another configured source for its recording,
+list that body under both `bodies` and `documents_only_bodies` in the CivicClerk entry in
+`sources.json`. The weekly run uses the portal's documents for that body and keeps the
+recording from its configured video source. Superior Historical Commission uses this setting.
 
 A body's name matches a show or video title that leaves off the city's name (from `city.json`) and a
 trailing "Meeting": `LOVELAND CITY COUNCIL MEETING` finds "City Council Meeting November 4, 2026".
@@ -200,6 +206,12 @@ or calendar lists the meetings, and its media endpoint gives a direct MP4 (and, 
 body. A Vimeo account supplies video only, and is added by hand in `sources.json` (the desk does
 not have a field for one yet): a line like
 `{"id": "vimeo:svvsd", "kind": "vimeo", "tenant": "svvsd", "bodies": ["Board of Education"]}`.
+
+If a YouTube upload names the wrong meeting date and the matching CivicWeb record has been checked,
+add a `meeting_corrections` entry to that channel in `sources.json`. Record the `video_id`, meeting
+`date` in `YYYY-MM-DD` format, corrected `title`, `civicweb_tenant` and numeric
+`civicweb_meeting_id`. CivicCast keeps the video as the meeting's identity and uses the confirmed
+date, title and public documents from that docket.
 
 ### Captions or transcription
 
@@ -610,9 +622,16 @@ no source covers is listed with the reason and not run.
 `rosters/planning-and-zoning-commission.json`), or `roster.json` when its `body` is that body. A
 meeting with no roster fails with a message that names the file to add.
 
-**Reruns.** `weekly-state.json` in the work folder records each meeting's steps. Run the same
-command again to retry what failed: finished meetings and steps are not run again. Exit code 0
-means every runnable meeting and the site finished; 1 means something failed (the output says what).
+**Reruns.** `weekly-state.json` in the work folder records each meeting's progress. Keep this file
+with the rest of the run. Use the same city, date window, work folder and desk database to retry.
+A recap window that gets an empty answer retries once. If it still gets no answer, the next run
+retries that window and reuses the successful windows for the same model.
+
+**Read the result.** Exit 1 means a source, meeting or site-build step reported an error. Read
+the named source or meeting and its report. A run can also contain lines for meetings that were
+already done, deferred by the time budget, or skipped for a stated reason. After a local site
+build, check the site's episode list and feed. On a hosted site, also verify the deployment and
+fetch the public feed and the new audio.
 
 **Time budget.** `--time-budget-hours HOURS` sets how long a run may keep starting new meetings
 (default 6; `0` means no budget). Once the budget has passed, each meeting left is listed with a
@@ -640,9 +659,10 @@ schtasks /Create /TN "CivicCast Brief weekly" /SC WEEKLY /D TUE /ST 06:00 /TR "C
 
 The editor desk started with `--city` also has a **Weekly job** page that sets this schedule from
 a form, saved in `weekly.json` in the city folder; **Run now** runs the job immediately. The desk's
-job finds the week's meetings and writes each brief: a brief that passes its checks is published on
-the desk at once, and one that fails a check waits in Items for review. Building and deploying the
-site stays with the weekly command's site options.
+job finds the week's meetings and writes each brief. In an automatic run, items that pass their
+checks publish on the desk. A failed publication check is a run failure to investigate in the
+meeting's report and the desk item. **Test one meeting** explicitly keeps its items in review.
+Building and deploying the site stays with the weekly command's site options.
 
 ## 10. A cloud station with a Windows PC worker
 

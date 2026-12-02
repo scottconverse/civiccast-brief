@@ -54,10 +54,77 @@ Both read the Cloudflare deploy token from Windows Credential Manager
 `CIVICCAST_CF_ACCOUNT_ID`. Neither is stored here.
 
 Scheduled tasks named `CivicCast Brief weekly (<City>)` run the weekly script for Boulder,
-Erie, Lafayette, Longmont, Louisville, Lyons, Nederland and Superior.
+Erie, Lafayette, Longmont, Louisville, Lyons, Nederland and Superior. Invoke the launcher
+with the base Python installation's windowless interpreter so Windows records the weekly
+script's exit status.
+
+    pythonw.exe <repo>\ops\run-weekly-task.py <pwsh.exe> -NoProfile -ExecutionPolicy Bypass -File <city-script>
+
+Keep the city's working directory and existing task settings. The launcher starts PowerShell
+without a console window, returns its exit status to Task Scheduler, and terminates its child
+processes if Task Scheduler stops the launcher. It sets `CIVICCAST_BROWSER_HEADLESS=1` so a
+record or transcript lookup cannot open a Chrome window on the desktop. Set that variable for
+manual headless jobs as well. If a record site refuses headless access, the reader reports it.
 
 `city-check.json` (a city's setup check) is left out because it copies agenda text that includes
 staff contact details; the city setup writes it again.
+
+## Check a weekly outcome
+
+1. Check the task's state, its most recent start time, and the matching dated log under the
+   city's `live\logs`. Read both the weekly and deploy exit codes. A deploy can succeed after
+   a partial weekly run because it can still serve existing published items.
+2. For a failed meeting, read its `verify-report.json`, `script-report.txt`, and the matching
+   desk item. A failed recap window names its time range. Run the same configuration and date
+   window after correcting the cause so the run can use its cached captions and complete recap
+   windows. Keep `weekly-state.json` in the work folder.
+3. For a published episode whose audio or site build failed, verify the voice and ffmpeg
+   dependencies, then use `civiccast_brief.weekly publish` with that city's existing paths to
+   rebuild from the approved desk content on a copy. For an already published story, verify
+   its story URL. The podcast feed lists rendered episodes.
+4. After the intended deploy, compare the local and public feed by episode link and inspect
+   the new episode page and audio enclosure. If a public result differs immediately after a
+   deploy, compare the deployment-specific Pages URL with the custom domain and check again.
+
+## Speaker model cache
+
+By default `--diarize` loads `pyannote/speaker-diarization-3.1` in offline mode. The package
+and the model cache are separate. Install the optional package into the same environment as
+the weekly job. This command uses the signed Windows Setup's installed application.
+
+```powershell
+Set-Location (Join-Path $env:LOCALAPPDATA 'CivicCastBrief\app')
+uv sync --frozen --python 3.12 --no-dev --extra browser --extra diarize
+```
+
+Use the Windows account and cache settings that the scheduled task uses. With the default
+Hugging Face settings, the hub cache is under `%USERPROFILE%\.cache\huggingface\hub`.
+`HF_HOME` and `HF_HUB_CACHE` can point it to persistent storage. Keep the hub files together
+when copying a working cache. The dependency's token file can live beside the cache, so back
+up the model files without copying account credentials.
+
+If the cache is missing, first look for a known working copy. For a new download, accept the
+terms for [speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1)
+and [segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0). Use an authorized
+Hugging Face read token provisioned privately for the download process. In that process,
+turn off offline mode so pyannote can cache the model and its dependencies.
+
+```powershell
+$env:HF_HUB_OFFLINE = '0'
+.\.venv\Scripts\python.exe -c "from pyannote.audio import Pipeline; assert Pipeline.from_pretrained('pyannote/speaker-diarization-3.1') is not None"
+```
+
+Then close the download session. From a normal job session, test the cache on a short known
+WAV with two speakers and an output path in a working folder.
+
+```powershell
+.\.venv\Scripts\python.exe -m civiccast_brief.speech diarize sample.wav diarization-check.json
+```
+
+The proof is an exit code of 0 and speaker turns in the JSON, using the job's cache. A missing
+model or a failed inference is reported in the meeting log. The run can continue with
+caption and record-based speaker naming. Check the cache after migrating the run account,
+recreating the environment, or cleaning disks.
 
 ## Nightly backup
 
@@ -70,14 +137,27 @@ copy kept at `C:\dev\civiccast-brief-scratch\backup\backup-brief.ps1`.
   and the voice-render scratch files. Finished episode mp3s are kept. A run is about 0.8 GB.
 - Each `desk*.db` is copied with the SQLite backup API and checked with `PRAGMA integrity_check`.
 - Kept: the newest 30 runs, plus the oldest run of each month for a year.
-- `backup.log` has every run; `last-result.txt` has the last result (`OK ...` or `FAIL ...`).
+- `backup.log` has every run. Before an upgrade or restore, check that `last-result.txt`
+  records `OK` for the intended snapshot and that the expected city's files are present.
 - `-DryRun` shows what it would do; `-Source` and `-Dest` point it somewhere else for a test.
+
+For a standalone desk installed in `%LOCALAPPDATA%\CivicCastBrief\app`, also back up
+`Documents\CivicCast Brief` while the desk and its weekly job are closed. It contains the desk
+accounts, city folders, databases and weekly work. Back up any city data stored outside that
+folder separately. Keep the signed previous installer and the record of deployed site versions
+with the recovery plan. The nightly run PC backup above covers its work folders on `C:`; plan
+separate protection for the speaker model cache and credentials.
 
 ### Restore
 
-1. Stop the weekly task for the city (or wait until no run is going).
-2. Copy the city folder back:
-   `robocopy D:\CivicCast-Brief-backups\daily\<date>\weekly-<city> C:\dev\civiccast-brief-scratch\weekly-<city> /E`
-   This brings back the desk database, transcripts, documents, drafts and settings. It does not
-   delete newer files.
-3. The raw meeting audio is not in the backup. A re-run that needs it downloads it again.
+1. Wait until the desk and job are idle. Make a recovery copy of the current data before
+   restoring. Keep the database, city files and weekly state from one snapshot together.
+2. Copy the chosen city snapshot to a new empty folder. For Longmont the snapshot folder is
+   `weekly-real`. Inspect the city settings, compare the files, and check the restored database
+   with SQLite `PRAGMA integrity_check`. Open the copy with the previous or candidate version
+   as appropriate and verify the expected published items and saved meeting work.
+3. After verifying the copy, point the operator's desk and authorized schedule to the restored
+   data. Resume the next scheduled run only after verifying the city's configured paths. For a
+   hosted site, verify the intended deployment and public content separately. Ordinary file
+   restoration does not roll back a public deployment.
+4. Finished MP3s are in the backup. A rerun that needs a raw WAV fetches its source again.

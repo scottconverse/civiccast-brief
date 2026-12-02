@@ -1,0 +1,43 @@
+{
+ "city": "Boulder",
+ "state": "CO",
+ "body": "Boulder Junction Access District TDM & Parking",
+ "retrieved": "2026-11-15",
+ "sources": [
+  "https://bouldercolorado.gov/government/board-commission/boulder-junction-access-district-parking-commission",
+  "https://bouldercolorado.gov/government/board-commission/boulder-junction-access-district-travel-demand-management-commission"
+ ],
+ "note": "Joint meeting of the BJAD Parking Commission and the BJAD TDM Commission: the members of both rosters, as copied on 2026-11-15 from the pages in sources.",
+ "members": [
+  {
+   "name": "Daniel Aizenman",
+   "first": "Daniel",
+   "last": "Aizenman",
+   "role": "Parking Commission: Resident; TDM Commission: Resident"
+  },
+  {
+   "name": "Rebekah Dumouchelle",
+   "first": "Rebekah",
+   "last": "Dumouchelle",
+   "role": "Parking Commission: Vice Chair, Property Owner/Representative; TDM Commission: Chair, Property Owner"
+  },
+  {
+   "name": "Kevin Knapp",
+   "first": "Kevin",
+   "last": "Knapp",
+   "role": "Parking Commission: Property Owner/Representative"
+  },
+  {
+   "name": "Robyn Ronen",
+   "first": "Robyn",
+   "last": "Ronen",
+   "role": "Parking Commission: Chair, Resident"
+  },
+  {
+   "name": "Sage Dalton",
+   "first": "Sage",
+   "last": "Dalton",
+   "role": "TDM Commission: Vice Chair, Resident"
+  }
+ ]
+}

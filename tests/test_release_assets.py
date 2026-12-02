@@ -1,4 +1,4 @@
-"""release-assets.ps1 builds a pinned installer for one release, and the workflow attaches it.
+"""The asset builder prepares pinned scripts and the workflow tests the Windows installer.
 
 The script is PowerShell, so these tests run it with the PowerShell this machine has and read
 what it wrote. No network.
@@ -92,9 +92,25 @@ def test_the_sums_match_the_files(assets):
     assert sorted(names) == sorted(["install.cmd", "install.ps1", ZIP_NAME])
 
 
-def test_the_workflow_runs_for_releases_dispatches_and_pulls():
+def test_the_workflow_tests_installer_candidates_without_publishing_assets():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert re.search(r"^on:\s*$", text, re.MULTILINE)
-    for trigger in ("release:", "workflow_dispatch:", "pull_request:"):
+    for trigger in ("workflow_dispatch:", "pull_request:"):
         assert re.search(rf"^  {trigger}", text, re.MULTILINE), trigger
-    assert re.search(r"^permissions:\s*\n\s+contents: write\s*$", text, re.MULTILINE)
+    assert not re.search(r"^  release:", text, re.MULTILINE)
+    assert "gh release upload" not in text
+    assert "signed_sha256:" in text
+    assert "gh release download" in text
+    assert "Get-AuthenticodeSignature" in text
+
+    assert ".github\\scripts\\verify-setup-upgrade.ps1" in text
+    upgrade = (ROOT / ".github" / "scripts" / "verify-setup-upgrade.ps1").read_text(
+        encoding="utf-8"
+    )
+    assert "$baselineVersion = '0.6.1'" in upgrade
+    assert upgrade.index("Invoke-Setup $baseline") < upgrade.index("Invoke-Setup $Candidate")
+    assert upgrade.index("Invoke-Setup $Candidate") < upgrade.index(
+        "Start-Process -FilePath $uninstaller"
+    )
+    assert "Assert-FixtureHashes $beforeUpgrade" in upgrade
+    assert "Assert-FixtureHashes $beforeUninstall" in upgrade

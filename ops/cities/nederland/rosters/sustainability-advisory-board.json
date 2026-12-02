@@ -1,0 +1,18 @@
+{
+  "city": "Nederland",
+  "state": "CO",
+  "body": "Sustainability Advisory Board",
+  "retrieved": "2026-11-30",
+  "sources": [
+    "https://www.nederlandco.org/1278/Sustainability-Advisory-Board"
+  ],
+  "note": "Names and roles as the city's page prints them, copied on 2026-11-30 from the page in sources (text in evidence/nederland-sustainability-advisory-board.txt). The board's staff coordinator and the two vacant seats are not members and are left out.",
+  "members": [
+    {"name": "Melody Baumhover", "first": "Melody", "last": "Baumhover", "role": "Chair"},
+    {"name": "Jack Craighill Kerby-Miller III", "first": "Jack", "last": "Craighill Kerby-Miller III", "role": "Member"},
+    {"name": "Rich Orman", "first": "Rich", "last": "Orman", "role": "Member"},
+    {"name": "Eryka Thorley", "first": "Eryka", "last": "Thorley", "role": "Member"},
+    {"name": "Tim Rehder", "first": "Tim", "last": "Rehder", "role": "Member"},
+    {"name": "Topher Donahue", "first": "Topher", "last": "Donahue", "role": "Trustee Liaison"}
+  ]
+}

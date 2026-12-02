@@ -73,6 +73,24 @@ def test_export_refuses_text_changed_behind_the_desk(tmp_path):
     assert "content changed after publishing" in result.skipped[0].reason
 
 
+def test_export_cli_distinguishes_intentional_holds_from_broken_published_items(tmp_path, capsys):
+    from civiccast_brief.review.cli import main
+    from civiccast_brief.review.export import EXPORT_INTEGRITY_EXIT
+
+    db = tmp_path / "d.db"
+    broken = stage(db, "broken", checks=True)
+    stage(db, "valid", checks=True)
+    stage(db, "editor-review", checks=True, auto_publish=False)
+    out = tmp_path / "out"
+    args = ["export", "--db", str(db), "--out", str(out)]
+    assert main(args) == 0
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE items SET script = 'tampered' WHERE id = ?", (broken.id,))
+    assert main(args) == EXPORT_INTEGRITY_EXIT
+    assert "published item failed verification" in capsys.readouterr().out
+    assert sorted(path.name for path in out.iterdir()) == ["0002-valid", "manifest.json"]
+
+
 def test_export_never_creates_a_database(tmp_path):
     with pytest.raises(ReviewError, match="database not found"):
         export_published(tmp_path / "missing.db", tmp_path / "out")

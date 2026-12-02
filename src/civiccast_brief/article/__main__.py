@@ -69,7 +69,7 @@ from civiccast_brief.article.writer import (
 from civiccast_brief.meeting import transcript as transcript_mod
 from civiccast_brief.meeting.roster import load_roster
 from civiccast_brief.review.desk import stage_item
-from civiccast_brief.review.store import ReviewError
+from civiccast_brief.review.store import ReviewError, ReviewStore
 from civiccast_brief.script.recap import load_recap, named_bodies, save_recap
 from civiccast_brief.script.writer import ROUNDUP_ID
 
@@ -801,6 +801,9 @@ def _check(args: argparse.Namespace) -> int:
 
 
 def _stage(args: argparse.Namespace) -> int:
+    if args.recheck and args.review_only:
+        print("stage failed: a review-only article cannot retry auto-publish", file=sys.stderr)
+        return 1
     recap = _with_media(args, load_recap(args.recap))
     try:
         article = load_article(args.article)
@@ -836,24 +839,37 @@ def _stage(args: argparse.Namespace) -> int:
     )
     meeting_id = f"roundup {recap.meeting_date}" if recap.video_id == ROUNDUP_ID else recap.video_id
     try:
-        item = stage_item(
-            args.db,
-            kind="article",
-            meeting_id=meeting_id,
-            title=article.headline,
-            meeting_date=recap.meeting_date,
-            body=named_bodies(recap),
-            checks_passed=report.passed,
-            checks_note=report.render(),
-            article=article_to_dict(article),
-            auto_publish=not args.review_only,
-        )
+        content = article_to_dict(article)
+        if args.recheck:
+            if not args.db.is_file():
+                raise ReviewError(f"review database not found: {args.db}")
+            with ReviewStore(args.db) as store:
+                item = store.recheck_staged(
+                    meeting_id,
+                    kind="article",
+                    passed=report.passed,
+                    report=report.render(),
+                    article=content,
+                )
+        else:
+            item = stage_item(
+                args.db,
+                kind="article",
+                meeting_id=meeting_id,
+                title=article.headline,
+                meeting_date=recap.meeting_date,
+                body=named_bodies(recap),
+                checks_passed=report.passed,
+                checks_note=report.render(),
+                article=content,
+                auto_publish=not args.review_only,
+            )
     except ReviewError as exc:
         print(f"stage failed: {exc}", file=sys.stderr)
         return 1
     print(report.render())
     print(f"staged article item {item.id} ({item.status})")
-    return 0
+    return 1 if args.require_published and item.status != "published" else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -925,10 +941,17 @@ def main(argv: list[str] | None = None) -> int:
     stage.add_argument("--transcript", type=Path, help="default: transcript.json next to the recap")
     stage.add_argument("--documents", type=Path, help="default: documents.json next to the recap")
     stage.add_argument("--roster", type=Path, help="default: the city roster for the recap's body")
-    stage.add_argument(
+    stage.add_argument("--recheck", action="store_true", help="retry an unchanged failed article")
+    stage_mode = stage.add_mutually_exclusive_group()
+    stage_mode.add_argument(
         "--review-only",
         action="store_true",
         help="put the item in review even if its checks pass",
+    )
+    stage_mode.add_argument(
+        "--require-published",
+        action="store_true",
+        help="report a failure if the article does not auto-publish",
     )
     stage.set_defaults(func=_stage)
     args = parser.parse_args(argv)

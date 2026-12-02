@@ -1,26 +1,33 @@
 name: Release assets
 
-# Puts a pinned Windows installer on each published GitHub release, so a user can download
-# the install files for that exact version from the release page.
-# Docs changes never start it: the pull_request paths name code files only.
+# Build pinned test assets on pull requests and build release candidates on demand.
+# When a signed hash is supplied, test the exact Setup.exe uploaded to the draft release.
+# Publishing the release does not start this workflow or modify its assets.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to build the assets for, for example v0.6.0
+        description: Release tag, for example v1.0.0
         required: true
+        type: string
+      signed_sha256:
+        description: SHA-256 of the draft release's signed Setup.exe to test (leave empty to build)
+        required: false
         type: string
   pull_request:
     paths:
       - .github/scripts/release-assets.ps1
+      - .github/scripts/verify-setup-upgrade.ps1
+      - .github/scripts/verify-setup-upgrade.py
       - .github/workflows/release-assets.yml
       - installer/**
       - install.ps1
       - install.cmd
+      - pyproject.toml
+      - uv.lock
 
 permissions:
+  # GitHub exposes draft release assets only to clients with push access.
   contents: write
 
 jobs:
@@ -30,33 +37,35 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # A dispatch can name an older tag; the release and pull request events check out
-          # the ref they are about.
+          # A dispatch checks out the release tag. A pull request tests the merge result.
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || '' }}
+          persist-credentials: false
       - name: Checkout this workflow's own commit
         uses: actions/checkout@v4
         with:
-          # The Setup.exe build lives in installer/ and must come from this commit, even when
-          # a dispatch checked out an older tag that has no installer/ folder.
+          # Old release tags without installer/ use these templates as a fallback.
           ref: ${{ github.sha }}
           path: tools
+          persist-credentials: false
       - name: Work out the tag
         id: tag
         shell: powershell
         env:
           EVENT_NAME: ${{ github.event_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
           INPUT_TAG: ${{ inputs.tag }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           $tag = switch ($env:EVENT_NAME) {
-            'release' { $env:RELEASE_TAG }
             'workflow_dispatch' { $env:INPUT_TAG }
             default { $env:HEAD_SHA }
           }
           if (-not $tag) { throw 'no tag to build assets for' }
+          if ($env:EVENT_NAME -eq 'workflow_dispatch' -and $tag -notmatch '^v\d+\.\d+\.\d+$') {
+            throw 'expected a version tag such as v1.0.0'
+          }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "assets for $tag"
+          git rev-parse HEAD
       - name: Build the assets
         shell: powershell
         env:
@@ -64,12 +73,14 @@ jobs:
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'assets'
           .\.github\scripts\release-assets.ps1 -Tag $env:TAG -OutDir $out
-      - name: Build the Setup.exe
+      - name: Prepare Setup.exe
         id: setup
         shell: powershell
         env:
           EVENT_NAME: ${{ github.event_name }}
           TAG: ${{ steps.tag.outputs.tag }}
+          SIGNED_SHA256: ${{ inputs.signed_sha256 }}
+          GH_TOKEN: ${{ inputs.signed_sha256 && github.token || '' }}
         run: |
           $version = if ($env:EVENT_NAME -eq 'pull_request') {
             $line = Select-String -Path 'pyproject.toml' -Pattern '^version = "([^"]+)"' | Select-Object -First 1
@@ -81,12 +92,17 @@ jobs:
 
           # install.ps1 alone beside run-install.ps1. A pyproject.toml here would make
           # install.ps1 treat the folder as a copy of the source and install that instead.
+          $installer = Join-Path $env:GITHUB_WORKSPACE 'installer'
+          if (-not (Test-Path -LiteralPath (Join-Path $installer 'civiccast-brief.iss'))) {
+            $installer = Join-Path $env:GITHUB_WORKSPACE 'tools\installer'
+          }
+          "installer=$installer" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           $stage = Join-Path $env:RUNNER_TEMP 'setup-stage'
           if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item (Join-Path $env:RUNNER_TEMP 'assets\install.ps1') $stage
-          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'tools\installer\run-install.ps1') $stage
-          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'tools\installer\stop-desk.ps1') $stage
+          Copy-Item (Join-Path $installer 'run-install.ps1') $stage
+          Copy-Item (Join-Path $installer 'stop-desk.ps1') $stage
           $extra = @(Get-ChildItem $stage | Where-Object { $_.Name -notin @('install.ps1', 'run-install.ps1', 'stop-desk.ps1') })
           if ($extra.Count -gt 0) { throw "the staging folder holds more than the three scripts: $($extra.Name -join ', ')" }
 
@@ -105,9 +121,30 @@ jobs:
           if (-not $iscc) { throw 'ISCC.exe was not found, and installing Inno Setup did not add it' }
 
           $out = Join-Path $env:RUNNER_TEMP 'setup'
-          & $iscc "/DSourceDir=$stage" "/DAppVersion=$version" "/O$out" (Join-Path $env:GITHUB_WORKSPACE 'tools\installer\civiccast-brief.iss')
-          if ($LASTEXITCODE -ne 0) { throw "ISCC exited with code $LASTEXITCODE" }
-          $exe = Join-Path $out "CivicCastBrief-Setup-$version.exe"
+          $name = "CivicCastBrief-Setup-$version.exe"
+          $exe = Join-Path $out $name
+          if ($env:SIGNED_SHA256) {
+            if ($env:SIGNED_SHA256 -notmatch '^[a-f0-9]{64}$') { throw 'expected a SHA-256 digest' }
+            $draft = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json isDraft,tagName
+            if ($LASTEXITCODE -ne 0) { throw "could not read draft release $env:TAG" }
+            $release = $draft | ConvertFrom-Json
+            if (-not $release.isDraft -or $release.tagName -cne $env:TAG) { throw "expected draft release $env:TAG" }
+            New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
+            gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern $name --dir $out
+            if ($LASTEXITCODE -ne 0) { throw "could not download $name from draft release $env:TAG" }
+            $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+            if ($hash -ne $env:SIGNED_SHA256) { throw "signed Setup.exe hash mismatch: $hash" }
+            $signature = Get-AuthenticodeSignature -LiteralPath $exe
+            if ($signature.Status -ne 'Valid' -or
+                $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Scott Converse' -or
+                -not $signature.TimeStamperCertificate) {
+              throw "expected a valid, timestamped Scott Converse signature on $name"
+            }
+            "signed Setup.exe verified: $hash"
+          } else {
+            & $iscc "/DSourceDir=$stage" "/DAppVersion=$version" "/O$out" (Join-Path $installer 'civiccast-brief.iss')
+            if ($LASTEXITCODE -ne 0) { throw "ISCC exited with code $LASTEXITCODE" }
+          }
           if (-not (Test-Path -LiteralPath $exe)) { throw "ISCC wrote no $exe" }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "setup: $exe"
@@ -123,6 +160,7 @@ jobs:
           Copy-Item (Join-Path $env:RUNNER_TEMP 'assets\install.ps1') $here
           $app = Join-Path $env:RUNNER_TEMP 'app'
           powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'install.ps1') -AppDir $app
+          if ($LASTEXITCODE -ne 0) { throw "the pinned installer exited with $LASTEXITCODE" }
 
           $toml = Join-Path $app 'pyproject.toml'
           if (-not (Test-Path $toml)) { throw "no pyproject.toml in $app" }
@@ -145,10 +183,21 @@ jobs:
           Stop-Process -Id $desk.Id -Force
           if (-not $ok) { throw 'the editor desk did not answer on 127.0.0.1:8765' }
           "desk: HTTP 200"
+      - name: Upgrade 0.6.1 with the exact signed Setup and preserve desk data
+        if: ${{ inputs.signed_sha256 }}
+        shell: powershell
+        env:
+          VERSION: ${{ steps.setup.outputs.version }}
+          SIGNED_SHA256: ${{ inputs.signed_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $candidate = Join-Path $env:RUNNER_TEMP "setup\CivicCastBrief-Setup-$env:VERSION.exe"
+          .\.github\scripts\verify-setup-upgrade.ps1 -Candidate $candidate -CandidateSha256 $env:SIGNED_SHA256 -Version $env:VERSION
       - name: The Setup.exe installs, the desk answers, and it uninstalls
         shell: powershell
         env:
           VERSION: ${{ steps.setup.outputs.version }}
+          INSTALLER: ${{ steps.setup.outputs.installer }}
         run: |
           $civic = Join-Path $env:LOCALAPPDATA 'CivicCastBrief'
           $app = Join-Path $civic 'app'
@@ -159,6 +208,8 @@ jobs:
           $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\CivicCast Brief desk.lnk'
           $unins = Join-Path $civic 'setup\unins000.exe'
           $sacKey = 'HKCU:\Software\CivicCastBriefSacTest'
+          $dataDir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'CivicCast Brief'
+          $data = Join-Path $dataDir "acceptance-$([guid]::NewGuid()).txt"
           $desk = $null
 
           function Invoke-Setup {
@@ -191,6 +242,15 @@ jobs:
             "desk: HTTP 200"
           }
 
+          function Assert-InstalledVersion {
+            $py = Join-Path $venv 'Scripts\python.exe'
+            $got = & $py -c 'import civiccast_brief, civiccast_brief.record; print(civiccast_brief.__version__, civiccast_brief.record.__version__)'
+            if ($LASTEXITCODE -ne 0 -or $got -ne "$env:VERSION $env:VERSION") {
+              throw "installed imports report '$got', expected $env:VERSION"
+            }
+            "installed package version: $env:VERSION"
+          }
+
           function Invoke-Uninstall {
             if (-not (Test-Path -LiteralPath $unins)) { throw "no uninstaller at $unins" }
             Start-Process -FilePath $unins -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -Wait
@@ -216,6 +276,8 @@ jobs:
 
           try {
             if (-not (Test-Path -LiteralPath $exe)) { throw "no $exe" }
+            New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+            Set-Content -LiteralPath $data -Value 'user data'
 
             # 1. A first install, then the desk answers and a closed-desk uninstall works.
             Invoke-Setup
@@ -223,6 +285,7 @@ jobs:
               if (-not (Test-Path -LiteralPath $path)) { throw "Setup.exe did not leave $path" }
             }
             "installed: app, desk.cmd and the Start-menu shortcut"
+            Assert-InstalledVersion
 
             Start-Desk
             Stop-Process -Id $desk.Id -Force
@@ -231,7 +294,10 @@ jobs:
             Invoke-Uninstall
             if (Test-Path -LiteralPath $app) { throw "the uninstaller left the app folder: $app" }
             if (Test-Path -LiteralPath $shortcut) { throw "the uninstaller left the shortcut: $shortcut" }
-            "uninstalled: the app folder and the shortcut are gone"
+            if ((Get-Content -LiteralPath $data -Raw -ErrorAction Stop).Trim() -ne 'user data') {
+              throw 'the uninstaller changed user data'
+            }
+            "uninstalled: the app folder and shortcut are gone, user data is intact"
 
             # 2. Install again, forcing uv's own managed Python so pyvenv.cfg's home is checkable.
             Invoke-Setup @{ UV_PYTHON_PREFERENCE = 'only-managed' }
@@ -341,7 +407,7 @@ jobs:
             $sacDir = Join-Path $env:RUNNER_TEMP 'sac-check'
             $sacExe = Join-Path $sacDir "CivicCastBrief-Setup-$env:VERSION.exe"
             $sacLog = Join-Path $env:RUNNER_TEMP 'setup-sac.log'
-            & $iscc "/DSourceDir=$stage" "/DAppVersion=$env:VERSION" '/DSacRoot=HKCU' '/DSacKey=Software\CivicCastBriefSacTest' "/O$sacDir" (Join-Path $env:GITHUB_WORKSPACE 'tools\installer\civiccast-brief.iss')
+            & $iscc "/DSourceDir=$stage" "/DAppVersion=$env:VERSION" '/DSacRoot=HKCU' '/DSacKey=Software\CivicCastBriefSacTest' "/O$sacDir" (Join-Path $env:INSTALLER 'civiccast-brief.iss')
             if ($LASTEXITCODE -ne 0) { throw "ISCC exited with code $LASTEXITCODE for the Smart App Control copy" }
             if (-not (Test-Path -LiteralPath $sacExe)) { throw "ISCC wrote no $sacExe" }
 
@@ -404,11 +470,13 @@ jobs:
             throw
           } finally {
             if ($desk) { Stop-Process -Id $desk.Id -Force -ErrorAction SilentlyContinue }
+            Remove-Item -LiteralPath $data -Force -ErrorAction SilentlyContinue
             # The Smart App Control test key is this job's own, in HKCU, and goes at the end
             # whatever happened.
             Remove-Item -LiteralPath $sacKey -Recurse -Force -ErrorAction SilentlyContinue
           }
       - name: Upload the Setup.exe
+        if: ${{ !inputs.signed_sha256 }}
         uses: actions/upload-artifact@v4
         with:
           # Only the real exe in runner.temp\setup. The Smart App Control copy built above is in
@@ -416,18 +484,14 @@ jobs:
           name: civiccast-brief-setup-exe
           path: ${{ runner.temp }}\setup\CivicCastBrief-Setup-*.exe
           retention-days: 14
-      - name: Attach the assets to the release
-        if: github.event_name != 'pull_request'
-        shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: |
-          $out = Join-Path $env:RUNNER_TEMP 'assets'
-          $files = @(
-            (Join-Path $out 'install.ps1'),
-            (Join-Path $out 'install.cmd'),
-            (Join-Path $out "civiccast-brief-install-$env:TAG.zip"),
-            (Join-Path $out 'SHA256SUMS.txt')
-          )
-          gh release upload $env:TAG @files --clobber
+      - name: Upload the pinned script assets for release preparation
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.signed_sha256 }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: civiccast-brief-pinned-install
+          path: |
+            ${{ runner.temp }}\assets\install.ps1
+            ${{ runner.temp }}\assets\install.cmd
+            ${{ runner.temp }}\assets\civiccast-brief-install-*.zip
+          if-no-files-found: error
+          retention-days: 14

@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace as NS
 
-from civiccast_brief.sources import Source
+from civiccast_brief.sources import Source, make_source
 from civiccast_brief.weekly.find import Agenda, Listers, find_meetings, match_body, youtube_id
 
 COUNCIL = "City Council"
@@ -132,6 +132,56 @@ def test_the_same_video_from_portal_and_channel_is_one_meeting_with_the_agenda()
     assert len(found) == 1
     assert found[0].key == "youtube:oWZpzjzjwnE"
     assert found[0].agenda == agenda
+
+
+def test_a_verified_video_correction_keeps_the_key_and_uses_one_official_docket():
+    body = "Downtown Development Authority"
+    day = date(2026, 11, 18)
+    title = "Nederland Downtown Development Authority Regular Meeting November 18, 2026"
+    video_id = "8xLtDBxDrUs"
+    channel = make_source(
+        "youtube",
+        {
+            "channel_id": CHANNEL.channel_id,
+            "bodies": [body],
+            "meeting_corrections": [
+                {
+                    "video_id": video_id,
+                    "date": day.isoformat(),
+                    "title": title,
+                    "civicweb_tenant": "nederlandco",
+                    "civicweb_meeting_id": 1958,
+                }
+            ],
+        },
+    )
+    assert make_source("youtube", channel.to_json()) == channel
+    listing = NS(
+        video_id=video_id, title=title.replace("18", "19"), published="2026-11-19T16:44:22Z"
+    )
+    calls = []
+
+    def documents(correction, matched_body):
+        calls.append((correction.tenant, correction.meeting_id, matched_body))
+        return {"documents": [{"url": "https://nederlandco.civicweb.net/document/133238/"}]}, []
+
+    found, problems = find_meetings(
+        [channel],
+        day,
+        day,
+        Listers(youtube=lambda _: [listing], correction_documents=documents),
+    )
+    assert not problems
+    (meeting,) = found
+    assert (meeting.key, meeting.day, meeting.title, meeting.reason) == (
+        f"youtube:{video_id}",
+        day,
+        title,
+        "",
+    )
+    assert calls == []
+    assert meeting.documents()[0]["documents"]
+    assert calls == [("nederlandco", 1958, body)]
 
 
 def test_granicus_clips_and_a_broken_or_unread_source_are_reported():
@@ -1040,6 +1090,57 @@ def test_regular_alone_is_the_plain_meeting_and_the_portal_one_runs():
         "PLANNING001",
     ):
         assert reasons[video] == ""
+
+
+def test_civicclerk_documents_only_body_joins_its_existing_channel_video():
+    commission = "Historical Commission"
+    council = "Town Council"
+    day = date(2026, 11, 20)
+    portal = Source(
+        kind="civicclerk",
+        bodies=(council, commission),
+        tenant="superiorco",
+        documents_only_bodies=(commission,),
+    )
+    channel = Source(kind="youtube", bodies=(commission,), channel_id="UC" + "e" * 22)
+    agenda_url = "https://superiorco.api.civicclerk.com/v1/Meetings/agenda"
+    listers = Listers(
+        city="Superior",
+        civicclerk=lambda *_: [
+            NS(
+                video_id="230",
+                title="Superior Historical Commission (SHC)",
+                published="2026-11-20T10:00:00Z",
+                media_url="https://cdn.test/commission.mp4",
+                captions_url=None,
+            ),
+            NS(
+                video_id="232",
+                title="Town Council",
+                published="2026-11-21T18:00:00Z",
+                media_url="https://cdn.test/council.mp4",
+                captions_url="https://cdn.test/council.vtt",
+            ),
+        ],
+        youtube=lambda _: [
+            NS(
+                video_id="LRsRsvXjBpo",
+                title="Historical Commission (HC) 11/20/26",
+                published="2026-11-21T00:00:00Z",
+            )
+        ],
+        documents=lambda *_: [
+            NS(body=commission, day=day, title="Superior Historical Commission", url=agenda_url)
+        ],
+        read_documents=lambda docs: ({"documents": [{"url": docs[0].url}]}, []),
+    )
+    found, problems = find_meetings([portal, channel], day, day + timedelta(days=1), listers)
+    assert problems == []
+    assert [(item.video, item.day, item.reason) for item in found] == [
+        ("LRsRsvXjBpo", day, ""),
+        ("civicclerk-superiorco-232", day + timedelta(days=1), ""),
+    ]
+    assert found[0].documents() == ({"documents": [{"url": agenda_url}]}, [])
 
 
 def test_a_channel_video_that_names_a_listed_body_is_kept_with_no_meeting_keyword():

@@ -318,22 +318,26 @@ def civicweb_document_url(tenant: str, doc_id: int, name: str, suffix: str) -> s
 
 
 def civicweb_rows(
-    tenant: str, meeting: dict[str, Any], fetcher: Fetcher
+    tenant: str, meeting: dict[str, Any], fetcher: Fetcher, *, public_only: bool = False
 ) -> dict[int, dict[str, Any]]:
     """The meeting's documents by ``DocumentType`` (the first of each)."""
     by_type: dict[int, dict[str, Any]] = {}
     for row in _civicweb_json(fetcher, civicweb_documents_url(tenant, int(meeting["Id"]))):
+        if public_only and isinstance(row, dict) and row.get("IsPublic") is not True:
+            continue
         if isinstance(row, dict) and isinstance(row.get("DocumentType"), int) and row.get("Id"):
             by_type.setdefault(row["DocumentType"], row)
     return by_type
 
 
-def civicweb_docs(tenant: str, meeting: dict[str, Any], fetcher: Fetcher) -> list[Doc]:
+def civicweb_docs(
+    tenant: str, meeting: dict[str, Any], fetcher: Fetcher, *, public_only: bool = False
+) -> list[Doc]:
     """The meeting's agenda (HTML), packet and minutes, in that order, as :class:`Doc`.
 
     ``Doc.title`` is the meeting's name. Minutes are the adopted PDF, else the PDF, else the HTML.
     """
-    by_type = civicweb_rows(tenant, meeting, fetcher)
+    by_type = civicweb_rows(tenant, meeting, fetcher, public_only=public_only)
     name = str(meeting.get("Name") or "")
     chosen: list[tuple[int, str, str]] = []
     if 1 in by_type:

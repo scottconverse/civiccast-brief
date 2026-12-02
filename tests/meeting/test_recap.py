@@ -1,11 +1,45 @@
 import pytest
 
+from civiccast_brief.meeting import pipeline
 from civiccast_brief.meeting import recap as R
 from civiccast_brief.meeting.roster import EXAMPLE_ROSTER, load_roster
 from civiccast_brief.meeting.speakers import Turn
 from civiccast_brief.meeting.transcript import Segment
 
 ROSTER = load_roster(EXAMPLE_ROSTER)
+
+
+def test_incomplete_window_is_retried_and_recovered_from_checkpoint(tmp_path):
+    segments = [seg(0, "First meeting item."), seg(1810, "Second meeting item.")]
+    answers = iter(["[]", "", ""])
+    kwargs = {
+        "out": tmp_path,
+        "cut": R.windows(segments),
+        "segments": segments,
+        "turns": [],
+        "roster": ROSTER,
+        "agenda_text": "",
+        "title": "Meeting",
+        "meeting_date": "2026-11-20",
+        "model": "test",
+        "reuse": True,
+        "log": lambda line: None,
+        "video_id": "meeting",
+    }
+    with pytest.raises(pipeline.PipelineError, match="recap coverage incomplete"):
+        pipeline._drafts(**kwargs, complete=lambda prompt: (next(answers), "receipt"))
+    recovered = iter(["[]"])
+    drafts = pipeline._drafts(**kwargs, complete=lambda prompt: (next(recovered), "receipt"))
+    assert [(part["window"], part["error"]) for part in drafts] == [(1, None), (2, None)]
+    segments[1] = seg(1810, "The corrected second meeting item.")
+    prompts = []
+
+    def corrected(prompt):
+        prompts.append(prompt)
+        return "[]", "receipt"
+
+    pipeline._drafts(**kwargs, complete=corrected)
+    assert len(prompts) == 1 and "corrected second meeting item" in prompts[0]
 
 
 def seg(start, text, turn=False, speaker=None):

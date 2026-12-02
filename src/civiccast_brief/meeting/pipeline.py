@@ -15,6 +15,7 @@ out/summary.json        the numbers for the run
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import replace
@@ -69,6 +70,10 @@ TRANSCRIBED_CAPTURE = (
 
 class PipelineError(RuntimeError):
     """A stage cannot continue (for example, no meeting date can be read)."""
+
+
+class IncompleteRecapError(PipelineError):
+    """One or more time windows still lack a usable model response."""
 
 
 def _write(path: Path, data: Any) -> None:
@@ -214,7 +219,7 @@ def run(
     else:
         log(f"[{video_id}] capture: caption command")
         capture = capture_captions(video_id, raw_dir, python=ytdlp_python)
-        title = str(capture.info.get("title") or "")
+        title = title or str(capture.info.get("title") or "")
         found = meeting_date or transcript_mod.meeting_date_from_title(title)
         if found is None:
             raise PipelineError(f"no meeting date in the title {title!r}")
@@ -332,6 +337,7 @@ def run(
         # The official spellings the judge may accept or repair: the agenda and documents'
         # terms, and the roster's full names (a roll call says "Council Member Miller").
         terms=[*sorted(vocabulary), *(m.name for m in roster.members)][:200],
+        nearby_text=index.nearby_text,
     )
     recap = Recap(
         city=roster.city,
@@ -426,9 +432,10 @@ def _judged(
     complete: Complete,
     log: Callable[[str], None],
     terms: list[str] | tuple[str, ...] = (),
+    nearby_text: Callable[[Claim], str] | None = None,
 ) -> list[Claim]:
     """Run the claim judge, write judge.json, add its drops to the report, renumber the rest."""
-    judgments, calls = judge_claims(claims, complete, log=log, terms=terms)
+    judgments, calls = judge_claims(claims, complete, log=log, terms=terms, nearby_text=nearby_text)
     _write(
         out / "judge.json",
         {"claims": [j.to_json() for j in judgments], "calls": calls},
@@ -480,17 +487,20 @@ def _drafts(
 ) -> list[dict[str, Any]]:
     """Model drafts for every window, from draft.json when reuse is asked for and it exists."""
     draft_file = out / "draft.json"
+    cached: dict[int, list[dict[str, Any]]] = {}
     if reuse and draft_file.exists():
-        log(f"[{video_id}] recap: reusing {draft_file.name}")
-        return list(json.loads(draft_file.read_text(encoding="utf-8"))["windows"])
+        previous = json.loads(draft_file.read_text(encoding="utf-8"))
+        if previous.get("model") == model:
+            for entry in previous["windows"]:
+                cached.setdefault(entry["window"], []).append(entry)
 
     call: Complete = complete or (lambda prompt: llm.chat(prompt, model=model))
     answers = out / "draft-answers"
     answers.mkdir(parents=True, exist_ok=True)
     results: list[dict[str, Any]] = []
 
-    def run_one(window, suffix: str) -> list[dict[str, Any]]:
-        prompt = build_prompt(
+    def prompt_for(window):
+        return build_prompt(
             title=title,
             meeting_date=meeting_date,
             part=window.index,
@@ -501,6 +511,8 @@ def _drafts(
             roster=roster,
             agenda_text=agenda_text,
         )
+
+    def run_one(window, prompt, suffix: str, *, retry_empty: bool = True) -> list[dict[str, Any]]:
         log(
             f"[{video_id}] recap part {window.index}/{len(cut)}{suffix} "
             f"({transcript_mod.hms(window.start)} to {transcript_mod.hms(window.end)})"
@@ -520,6 +532,14 @@ def _drafts(
             "error": draft.error,
             "receipt": draft.receipt,
         }
+        if (
+            retry_empty
+            and draft.error
+            and not draft.answer.strip()
+            and ("model answer was empty" in draft.error or "no JSON array" in draft.error)
+        ):
+            log(f"[{video_id}] recap part {window.index}{suffix} returned no answer; retrying")
+            return run_one(window, prompt, suffix + "-retry", retry_empty=False)
         # A cut-off answer is no answer. The window is split in half and asked again: a long,
         # fact-dense part can ask for more output than the model will give in one call.
         if draft.error and "output cap" in draft.error:
@@ -528,11 +548,42 @@ def _drafts(
                 log(f"[{video_id}] recap part {window.index}{suffix} hit the output cap; splitting")
                 out_entries: list[dict[str, Any]] = []
                 for half_suffix, half in zip("ab", halves):
-                    out_entries.extend(run_one(half, suffix + half_suffix))
+                    out_entries.extend(run_one(half, prompt_for(half), suffix + half_suffix))
                 return out_entries
         return [entry]
 
     for window in cut:
-        results.extend(run_one(window, ""))
-        _write(draft_file, {"model": model, "windows": results})
+        prompt = prompt_for(window)
+        fingerprint = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        entries = cached.get(window.index, [])
+        if (
+            entries
+            and all(
+                not entry["error"] and entry.get("input_hash") == fingerprint for entry in entries
+            )
+            and entries[0]["start"] == transcript_mod.hms(window.start)
+            and entries[-1]["end"] == transcript_mod.hms(window.end)
+        ):
+            log(f"[{video_id}] recap: reusing part {window.index}")
+            results.extend(entries)
+        else:
+            entries = run_one(window, prompt, "")
+            for entry in entries:
+                entry["input_hash"] = fingerprint
+            results.extend(entries)
+        remaining = [
+            entry
+            for part in cut
+            if part.index > window.index
+            for entry in cached.get(part.index, [])
+        ]
+        _write(draft_file, {"model": model, "windows": results + remaining})
+    failed = [entry for entry in results if entry["error"]]
+    if failed:
+        detail = ", ".join(
+            f"{entry['start']} to {entry['end']}: {entry['error']}" for entry in failed
+        )
+        raise IncompleteRecapError(
+            f"recap coverage incomplete ({detail}); retry with --reuse-draft"
+        )
     return results

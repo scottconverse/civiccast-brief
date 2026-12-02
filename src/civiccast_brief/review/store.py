@@ -97,6 +97,17 @@ def normalize_speakers(speakers: Mapping[str, str]) -> dict[str, str]:
     return clean
 
 
+REVIEW_ONLY_STAGE_NOTE = "Editor requested review.\n"
+
+
+def is_untouched_automatic_stage(history: list[tuple[str, str]]) -> bool:
+    """A staged run may retry only while the desk has no editorial intervention."""
+    return any(action == "staged" for action, _ in history) and all(
+        action in ("staged", "rechecked") and not note.startswith(REVIEW_ONLY_STAGE_NOTE)
+        for action, note in history
+    )
+
+
 def _text(value: str) -> str:
     """Store text with Unix line endings. Browsers submit textareas with CRLF."""
     return str(value).replace("\r\n", "\n").replace("\r", "\n")
@@ -494,7 +505,10 @@ class ReviewStore:
                     ),
                 )
                 new_id = int(cursor.lastrowid or 0)
-                self._log(conn, new_id, "staged", "review", str(checks_note))
+                history_note = str(checks_note)
+                if not auto_publish:
+                    history_note = REVIEW_ONLY_STAGE_NOTE + history_note
+                self._log(conn, new_id, "staged", "review", history_note)
                 if auto_publish and checks_passed:
                     item = self._load(conn, new_id)
                     self._publish(conn, item, by="auto-publish (checks passed)")
@@ -601,6 +615,54 @@ class ReviewStore:
         return ContentUpdate(changed=True, previous_status=old.status, status="review")
 
     # ----- state changes --------------------------------------------------------------------
+
+    def recheck_staged(
+        self,
+        meeting_id: str,
+        *,
+        kind: str,
+        passed: bool,
+        report: str,
+        recap: str = "",
+        script: str = "",
+        article: Mapping[str, Any] | None = None,
+    ) -> DeskItem:
+        """Revalidate an unchanged failed draft and publish it atomically if it passes."""
+        with self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM items WHERE kind = ? AND meeting_id = ?",
+                (kind, " ".join(meeting_id.split())),
+            ).fetchone()
+            if row is None:
+                raise ReviewError(f"no staged {kind} for meeting {meeting_id!r}")
+            item = _row_to_item(row)
+            matches = (
+                item.article == normalize_article(article)
+                if kind == "article"
+                else (item.recap, item.script) == (_text(recap), _text(script))
+            )
+            if not matches:
+                raise ReviewError(f"{kind} {item.id} differs from this meeting run")
+            if item.status == "published" and item.published_hash == item.content_hash:
+                return item
+            if item.status != "review" or item.checks_passed is not False:
+                raise ReviewError(f"{kind} {item.id} is not a failed staged draft")
+            history = conn.execute(
+                "SELECT action, note FROM history WHERE item_id = ?", (item.id,)
+            ).fetchall()
+            if not is_untouched_automatic_stage([(row["action"], row["note"]) for row in history]):
+                raise ReviewError(
+                    f"{kind} {item.id} has editor desk changes, requested review, "
+                    "or no staging history"
+                )
+            conn.execute(
+                "UPDATE items SET checks_passed = ?, checks_note = ?, updated_at = ? WHERE id = ?",
+                (int(passed), report, _now(), item.id),
+            )
+            self._log(conn, item.id, "rechecked", "review", report)
+            if passed:
+                self._publish(conn, item, by="auto-publish (recheck passed)")
+            return self._load(conn, item.id)
 
     def _publish(self, conn: sqlite3.Connection, item: DeskItem, *, by: str) -> None:
         now = _now()
