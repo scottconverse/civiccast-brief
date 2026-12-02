@@ -64,6 +64,18 @@ class CaptionsNotYet(CaptureError):
     """A recently posted video has no captions yet; YouTube has not made them, so try later."""
 
 
+class NoCaptionTrack(CaptureError):
+    """yt-dlp reached the video but fetched no caption track."""
+
+
+class RecordedVideoWithoutCaptions(CaptureError):
+    """Both caption paths failed for a public recording confirmed by yt-dlp."""
+
+    def __init__(self, info: dict[str, Any]):
+        super().__init__("no captions or transcript panel for this public recording")
+        self.info = info
+
+
 @dataclass
 class Capture:
     video_id: str
@@ -153,6 +165,27 @@ def _posted_at(work: Path, video_id: str) -> datetime | None:
     return None
 
 
+def _public_recording(work: Path, video_id: str) -> dict[str, Any] | None:
+    try:
+        raw = json.loads((work / f"{video_id}.info.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    duration = raw.get("duration")
+    if (
+        raw.get("id") == video_id
+        and raw.get("availability") == "public"
+        and raw.get("live_status") in {"not_live", "was_live", "post_live"}
+        and sidecar.caption_track(raw) is None
+        and isinstance(duration, (int, float))
+        and not isinstance(duration, bool)
+        and 0 < duration < float("inf")
+    ):
+        return {"title": raw.get("title"), "duration": duration}
+    return None
+
+
 def _run(runner: Runner, argv: list[str], video_id: str) -> proc.ProcessResult:
     try:
         return command.run_capture(runner, argv, timeout_s=CAPTION_TIMEOUT_S)
@@ -168,6 +201,7 @@ def capture_captions(
     runner: Runner = proc.run,
     browser: panel.PanelBrowser | None = None,
     now: datetime | None = None,
+    allow_local_transcription: bool = False,
 ) -> Capture:
     """Fetch the auto-caption track for one YouTube video id into ``work_dir``.
 
@@ -197,6 +231,10 @@ def capture_captions(
             try:
                 caption = panel.read_panel(video_id, work_dir, browser)
             except panel.PanelError as panel_exc:
+                if allow_local_transcription and isinstance(exc, NoCaptionTrack):
+                    recording = _public_recording(work_dir, video_id)
+                    if recording is not None:
+                        raise RecordedVideoWithoutCaptions(recording) from panel_exc
                 posted = _posted_at(work_dir, video_id)
                 if posted is not None and (now or datetime.now(UTC)) - posted < timedelta(
                     days=CAPTIONS_NOT_YET_DAYS
@@ -258,7 +296,7 @@ def _ytdlp_captions(video_id: str, work_dir: Path, python: str | None, runner: R
         raise CaptureError(f"caption fetch failed for {video_id}: yt-dlp failed {detail}")
     caption = _caption_file(work_dir, video_id)
     if caption is None:
-        raise CaptureError(
+        raise NoCaptionTrack(
             f"caption fetch failed for {video_id}: yt-dlp finished but wrote no caption file "
             "(no English captions?)"
         )

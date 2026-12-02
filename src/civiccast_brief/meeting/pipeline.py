@@ -28,7 +28,11 @@ from civiccast_brief.meeting import direct as direct_mod
 from civiccast_brief.meeting import granicus as granicus_mod
 from civiccast_brief.meeting import transcript as transcript_mod
 from civiccast_brief.meeting.agenda import document_vocabulary, load_agenda
-from civiccast_brief.meeting.capture import caption_origin, capture_captions
+from civiccast_brief.meeting.capture import (
+    RecordedVideoWithoutCaptions,
+    caption_origin,
+    capture_captions,
+)
 from civiccast_brief.meeting.judge import judge as judge_claims
 from civiccast_brief.meeting.recap import (
     DEFAULT_WINDOW_S,
@@ -92,6 +96,7 @@ def run(
     model: str = llm.DEFAULT_MODEL,
     reuse_draft: bool = False,
     diarize: bool = False,
+    transcribe_youtube: bool = False,
     granicus_host: str | None = None,
     granicus_view_id: int | None = None,
     cablecast_host: str | None = None,
@@ -108,6 +113,8 @@ def run(
     ``media_url`` meeting reads the source's public caption file at ``captions_url``, or
     transcribes its audio on this machine when the source lists no captions; ``title`` is the
     listing's title, used when the command cannot read one.
+    ``transcribe_youtube`` opts one public recording into the same local speech program when
+    YouTube lists no English caption track and the transcript panel yields none.
 
     ``complete`` writes the recap drafts and ``judge_complete`` judges the claims; each falls
     back to the Ollama ``model``. ``models.complete_for`` makes them from the city's picks.
@@ -118,6 +125,8 @@ def run(
     """
     if roster_path is None:
         raise PipelineError("a run needs the city's roster file (--roster, or --city)")
+    if transcribe_youtube and (granicus_host or cablecast_host or media_url or captions_url):
+        raise PipelineError("--transcribe-youtube requires a YouTube video id")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     raw_dir = out / "raw"
@@ -218,30 +227,65 @@ def run(
 
     else:
         log(f"[{video_id}] capture: caption command")
-        capture = capture_captions(video_id, raw_dir, python=ytdlp_python)
-        title = title or str(capture.info.get("title") or "")
+        youtube_id = video_id
+        video_url = f"https://www.youtube.com/watch?v={youtube_id}"
+        expected_seconds: float | None = None
+
+        def fetch_audio(audio_dir: Path) -> Path:
+            if expected_seconds is None:
+                return diarize_mod.fetch_audio(youtube_id, audio_dir, python=ytdlp_python)
+            return diarize_mod.fetch_audio(
+                youtube_id, audio_dir, python=ytdlp_python, expected_seconds=expected_seconds
+            )
+
+        try:
+            capture = capture_captions(
+                youtube_id,
+                raw_dir,
+                python=ytdlp_python,
+                allow_local_transcription=transcribe_youtube,
+            )
+        except RecordedVideoWithoutCaptions as exc:
+            log(f"[{youtube_id}] capture: local speech transcription of the YouTube audio")
+            expected_seconds = float(exc.info["duration"])
+            try:
+                local = direct_mod.transcribe(
+                    video_url,
+                    raw_dir / "youtube-local" / youtube_id,
+                    youtube_id,
+                    audio=fetch_audio(out / "audio"),
+                )
+            except (diarize_mod.DiarizeError, direct_mod.DirectError) as error:
+                raise PipelineError(str(error)) from error
+            title = title or str(exc.info.get("title") or "")
+            items = local.items
+            caption_kind = "local_speech_to_text"
+            caption_file = local.caption_file.resolve().relative_to(raw_dir.resolve()).as_posix()
+            caption_reused = local.caption_reused
+            capture_method = TRANSCRIBED_CAPTURE
+        else:
+            title = title or str(capture.info.get("title") or "")
+            items = capture.segments
+            caption_kind = caption_origin(raw_dir, video_id)["kind"]
+            caption_file = capture.caption_file.name
+            caption_reused = capture.caption_reused
+            capture_method = (
+                "caption command (civiccast_brief.record.capture.command, copied from "
+                "TownRecord); srv3 parsed by civiccast_brief.record.captions.parse"
+            )
         found = meeting_date or transcript_mod.meeting_date_from_title(title)
         if found is None:
             raise PipelineError(f"no meeting date in the title {title!r}")
         meeting_date = found
-        items = capture.segments
-        caption_kind = caption_origin(raw_dir, video_id)["kind"]
         source = {
             "platform": "youtube",
             "video_id": video_id,
-            "video_url": f"https://www.youtube.com/watch?v={video_id}",
+            "video_url": video_url,
             "caption_kind": caption_kind,
-            "caption_file": capture.caption_file.name,
-            "caption_download_reused": capture.caption_reused,
-            "capture": (
-                "caption command (civiccast_brief.record.capture.command, copied from "
-                "TownRecord); srv3 parsed by civiccast_brief.record.captions.parse"
-            ),
+            "caption_file": caption_file,
+            "caption_download_reused": caption_reused,
+            "capture": capture_method,
         }
-        youtube_id = video_id
-
-        def fetch_audio(audio_dir: Path) -> Path:
-            return diarize_mod.fetch_audio(youtube_id, audio_dir, python=ytdlp_python)
 
     segments = transcript_mod.segments_from_capture(items)
 

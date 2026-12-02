@@ -298,3 +298,42 @@ def test_judge_sees_consultant_bidding_context_at_the_cited_occurrence():
     ]
     assert judgments[0].verdict == J.NOT_SUPPORTED
     assert not judgments[0].kept
+
+
+def test_code_veto_rejects_the_superior_false_completion_even_if_model_supports_it():
+    bid_quote = "the bid process, everything that is part of like our work has been completed."
+    question = "But the actual writing of the plans done by a consultant, right?"
+    fixed = (
+        "First quarter, one staff liaison to start bid process for preservation plan consultant."
+    )
+    unrelated = "The filing was completed before the deadline."
+    claims = [
+        claim(9, "A speaker said the bid process had been completed.", bid_quote),
+        claim(10, "The writing of the plans was done by a consultant.", question),
+        claim(12, "The filing was completed before the deadline.", unrelated),
+        claim(13, "The liaison planned to start consultant bidding.", fixed),
+        claim(14, "A speaker asked whether a consultant did the actual writing.", question),
+    ]
+    context = (
+        f"{bid_quote} Um {question} And that's not what we have to bid is to get the consultant."
+    )
+
+    def complete(prompt):
+        return answer(
+            [
+                {
+                    "index": i,
+                    "verdict": J.SUPPORTED,
+                    "evidence": row.quote,
+                    "reason": "model said so",
+                }
+                for i, row in enumerate(claims)
+            ]
+        )
+
+    judgments, _ = J.judge(
+        claims, complete, nearby_text=lambda row: context if row.id in {"c09", "c10"} else row.quote
+    )
+    assert [row.kept for row in judgments] == [False, False, True, True, True]
+    assert judgments[0].reason == "the nearby transcript says the bid process is still pending"
+    assert judgments[1].reason == "the quote asks whether the outcome happened"

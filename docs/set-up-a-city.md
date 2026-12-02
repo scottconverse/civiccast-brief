@@ -353,6 +353,22 @@ real meeting goes through captions, recap, story and script before you turn on t
 schedule. Everything it makes waits in Items for review, even if it passes its checks; nothing is
 published, and the website is not built or deployed.
 
+For one completed public YouTube meeting whose captions and transcript panel are unavailable,
+you can use the local Whistle speech engine to recover the meeting:
+
+```powershell
+$env:CIVICCAST_BROWSER_HEADLESS = '1'
+python -m civiccast_brief.weekly run --city cities/yourcity --work runs/weekly --db desk.db `
+  --first 2026-12-01 --last 2026-12-01 --transcribe-youtube ABCDEFGHIJK --review-only
+```
+
+Use that city's regular work folder and desk database to resume its existing meeting. `--review-only`
+stages the episode and story for the desk. Add the city's normal `--diarize` flag if its local voice
+model is set up. The command processes the named meeting alone and leaves the roundup alone. To
+run only the meeting pipeline, use `civiccast_brief.meeting run` with the same video ID and the flag
+`--transcribe-youtube`. It keeps the YouTube watch link and timed citations, and records that the
+transcript came from local speech recognition. Scheduled runs still wait for captions as usual.
+
 ## 4. Write and check the script
 
 ```

@@ -69,10 +69,10 @@ def read_stream(
         seconds=time.monotonic() - started,
         done_reason=str(final.get("done_reason", "none")),
     )
-    if not text.strip():
-        raise ModelError("model answer was empty")
     if receipt.done_reason == "length":
         raise ModelCutOff("model answer hit the output cap")
+    if not text.strip():
+        raise ModelError("model answer was empty")
     return text, receipt
 
 

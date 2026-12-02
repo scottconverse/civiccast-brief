@@ -156,6 +156,8 @@ class Settings:
     worker: Path | None = None
     #: Stage every item for review and publish nothing (the desk's Test one meeting).
     review_only: bool = False
+    #: Explicit caption recovery for one YouTube video in a local operator run.
+    transcribe_youtube: str | None = None
 
 
 def slug(text: str) -> str:
@@ -490,6 +492,8 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
             ]
             if meeting.official_record is not None:
                 argv += ["--title", meeting.title]
+            if settings.transcribe_youtube == meeting.video:
+                argv.append("--transcribe-youtube")
         if meeting.agenda is not None:
             agenda = folder / "agenda.txt"
             agenda.write_text(meeting.agenda.text(date.today()), encoding="utf-8", newline="\n")

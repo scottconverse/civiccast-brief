@@ -673,10 +673,14 @@ class ReviewStore:
         )
         self._log(conn, item.id, "published", "published", by)
 
-    def publish(self, item_id: int, *, by: str = "editor") -> bool:
-        """Publish the current content. False if this exact content is already published."""
+    def publish(
+        self, item_id: int, *, by: str = "editor", expected_hash: str | None = None
+    ) -> bool:
+        """Publish the content, optionally requiring a match with the reviewed hash."""
         with self._connect(write=True) as conn:
             item = self._load(conn, item_id)
+            if expected_hash is not None and item.content_hash != expected_hash:
+                raise ReviewError("the item changed before publication; review it again")
             if item.status == "killed":
                 raise ReviewError("a killed item cannot be published; edit or redraft it first")
             if item.status == "published" and item.published_hash == item.content_hash:

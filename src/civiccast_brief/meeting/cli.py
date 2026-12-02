@@ -110,6 +110,7 @@ def _run(args: argparse.Namespace) -> int:
             judge_complete=judge_writer,
             reuse_draft=args.reuse_draft,
             diarize=args.diarize,
+            transcribe_youtube=args.transcribe_youtube,
             granicus_host=args.granicus,
             granicus_view_id=args.view_id,
             cablecast_host=args.cablecast,
@@ -221,6 +222,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--diarize",
         action="store_true",
         help="label caption lines with voices (needs the audio and the diarize extra)",
+    )
+    run_cmd.add_argument(
+        "--transcribe-youtube",
+        action="store_true",
+        help="locally transcribe a confirmed public YouTube recording if both caption paths fail",
     )
     run_cmd.set_defaults(run=_run)
     return parser

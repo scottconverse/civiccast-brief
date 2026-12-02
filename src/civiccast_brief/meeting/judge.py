@@ -43,6 +43,19 @@ _CONDITIONAL_DECISION = re.compile(
     re.IGNORECASE,
 )
 
+_COMPLETION = re.compile(
+    r"(?<!not )(?<!never )\b(?:completed|finished|(?:was|were|is|are|been)\s+done)\b",
+    re.IGNORECASE,
+)
+_REPORTED_QUESTION = re.compile(r"\b(?:ask(?:ed|s)?|questioned)\s+(?:if|whether)\b", re.IGNORECASE)
+_BID_PROCESS = re.compile(r"\b(?:bid|bidding)\s+(?:process|round)\b", re.IGNORECASE)
+_BIDDING_PENDING = re.compile(
+    r"\b(?:we|they|the (?:board|commission|council|city|town))\s+(?:still\s+)?"
+    r"(?:have|has|need|needs)\s+to\s+(?:bid|(?:seek|solicit|request)\s+bids)\b",
+    re.IGNORECASE,
+)
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+
 PROMPT = """You check a city council meeting recap. Each claim below cites one quote from the meeting's auto-caption transcript. A listener is shown only that quote as proof. Decide, for each claim, whether the quote alone supports everything the claim says.
 
 RULES
@@ -54,7 +67,7 @@ RULES
 6. A quoted word that is a misheard form of an official term below ("surre" for SURA) is not garbling by itself: judge whether the claim's fact is stated, and let the record's spelling be repaired later. A second sentence that is garbled does not make a clear first sentence unclear, but it cannot be the only evidence for part of the claim.
 7. A claim may print a person's full name as the official names below print it when the quote gives that person's surname or calls them by title and surname ("Council Member Miller" -> "Stephanie Miller"). That is the record's name for the person the quote names, not a new fact; judge the rest of the claim as usual. A roll-call claim whose quote is the chair's call and the member's answer ("Council Member Miller? Yes.") is supported.
 
-8. Nearby transcript, when supplied, can reveal a qualification, a changed referent, or that something is only planned. Reject a claim if this context contradicts it or shows that its quote is misleading in isolation. Nearby transcript cannot supply missing support; the listener will see only the quote.
+8. Nearby transcript, when supplied, can reveal a qualification, a changed referent, or that something is only planned. Reject a claim if this context contradicts it or shows that its quote is misleading in isolation. Nearby transcript cannot supply missing support; the listener will see only the quote. A question ("was the work done?", "done by a consultant, right?") does not establish an outcome. When a discussion corrects or qualifies an apparent statement of completion, judge the corrected meaning.
 
 OFFICIAL TERMS AND NAMES (the records' spellings; the captions may mangle them):
 {terms}
@@ -75,6 +88,20 @@ def overstates(claim: str, quote: str) -> bool:
     if not _DECISION_IN_CLAIM.search(claim):
         return False
     return not _DECISION_IN_QUOTE.search(quote) or bool(_CONDITIONAL_DECISION.search(quote))
+
+
+def _completion_issue(text: str, quote: str, context: str) -> str:
+    if not _COMPLETION.search(text) or _REPORTED_QUESTION.search(text):
+        return ""
+    sentences = _SENTENCE_SPLIT.split(quote.strip())
+    if sentences[-1].endswith("?") and all(
+        sentence.endswith("?") or not _COMPLETION.search(sentence) for sentence in sentences
+    ):
+        return "the quote asks whether the outcome happened"
+    _, matched_quote, following = context.partition(quote)
+    if matched_quote and _BID_PROCESS.search(text) and _BIDDING_PENDING.search(following):
+        return "the nearby transcript says the bid process is still pending"
+    return ""
 
 
 def build_prompt(
@@ -123,7 +150,7 @@ class Judgment:
         }
 
 
-def _judge_row(claim: Claim, rows: list[dict[str, Any]], index: int) -> Judgment:
+def _judge_row(claim: Claim, rows: list[dict[str, Any]], index: int, context: str = "") -> Judgment:
     answers = [row for row in rows if row.get("index") == index]
     if len(answers) != 1:
         return Judgment(claim, NEEDS_A_HUMAN, "", "the judge gave no single answer", False)
@@ -139,14 +166,13 @@ def _judge_row(claim: Claim, rows: list[dict[str, Any]], index: int) -> Judgment
         return Judgment(
             claim, NEEDS_A_HUMAN, evidence, "the judge's evidence is not words of the quote", False
         )
+    if issue := _completion_issue(claim.text, claim.quote, context):
+        return Judgment(claim, NOT_SUPPORTED, evidence, issue, False)
     if overstates(claim.text, claim.quote):
         return Judgment(
             claim, NOT_SUPPORTED, evidence, "the claim states a decision the quote does not", False
         )
     return Judgment(claim, SUPPORTED, evidence, reason, True)
-
-
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 
 
 def trim_garbled_tail(quote: str) -> str:
@@ -222,7 +248,9 @@ def judge(
                 )
             else:
                 judged_ok.add(len(judgments))
-                judgments.append(_judge_row(claim, rows, index))
+                judgments.append(
+                    _judge_row(claim, rows, index, nearby_text(claim) if nearby_text else "")
+                )
 
     # One more ask for each claim whose only problem is a garbled end: cut the last sentence.
     retry = [
@@ -238,7 +266,7 @@ def judge(
         if rows is None:
             continue
         for index, (position, claim) in enumerate(part):
-            shortened = _judge_row(claim, rows, index)
+            shortened = _judge_row(claim, rows, index, nearby_text(claim) if nearby_text else "")
             if shortened.kept:
                 judgments[position] = shortened
                 log(

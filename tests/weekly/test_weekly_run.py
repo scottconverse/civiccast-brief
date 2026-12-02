@@ -315,6 +315,7 @@ def test_one_meeting_runs_every_step_in_order_with_its_roster_and_agenda(tmp_pat
         ("article", "stage"),
     ]
     run_argv = fake.calls[0][1]
+    assert "--transcribe-youtube" not in run_argv
     folder = settings.work / "2026-11-03-city-council-owzpzjzjwne"
     assert _positional(run_argv) == "oWZpzjzjwnE"
     assert _opt(run_argv, "--out") == str(folder)
@@ -486,6 +487,31 @@ def test_captions_not_posted_yet_leaves_the_meeting_waiting(tmp_path):
     assert state["meetings"][COUNCIL_MEETING.key]["error"] == CAPTIONS_NOT_YET_REASON
     # Nothing after the meeting ran.
     assert fake.names() == [("meeting", "run")]
+
+
+@pytest.mark.parametrize("prior_status", ["waiting", "failed"])
+def test_explicit_caption_recovery_resumes_the_existing_youtube_run(tmp_path, prior_status):
+    video = COUNCIL_MEETING.video
+    settings = _settings(tmp_path)
+    prior = CaptionsNotYetFake() if prior_status == "waiting" else Fake(fail={"meeting": 1})
+    run_week(settings, [COUNCIL_MEETING], LAST, prior.steps())
+    path = settings.work / STATE_NAME
+    original = json.loads(path.read_text(encoding="utf-8"))["meetings"][COUNCIL_MEETING.key]
+    assert original["status"] == prior_status and original["done"] == ["roster"]
+
+    recovery = replace(settings, transcribe_youtube=video)
+    fake = Fake()
+    assert run_week(recovery, [COUNCIL_MEETING], LAST, fake.steps(), limit=1).failed == 0
+    argv = fake.calls[0][1]
+    assert "--transcribe-youtube" in argv and _positional(argv) == video
+    meetings = json.loads(path.read_text(encoding="utf-8"))["meetings"]
+    assert list(meetings) == [COUNCIL_MEETING.key]
+    entry = meetings[COUNCIL_MEETING.key]
+    assert entry["folder"] == original["folder"] == _opt(argv, "--out")
+    assert entry["status"] == "done"
+    completed = Fake()
+    assert run_week(recovery, [COUNCIL_MEETING], LAST, completed.steps(), limit=1).failed == 0
+    assert not completed.calls
 
 
 def test_only_an_incomplete_recap_with_unchanged_inputs_resumes_its_draft(tmp_path):

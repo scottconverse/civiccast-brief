@@ -41,6 +41,20 @@ def test_new_items_wait_in_review_and_publish_locks_the_text(tmp_path):
         assert [h.action for h in store.history(item.id)] == ["edited", "published", "staged"]
 
 
+def test_publish_refuses_a_stale_reviewed_hash(tmp_path):
+    database = tmp_path / "d.db"
+    with ReviewStore(database) as store, ReviewStore(database) as editor:
+        staged = episode(store)
+        editor.update_content(staged.id, recap="A newer edit.")
+        with pytest.raises(ReviewError, match="changed before publication"):
+            store.publish(staged.id, expected_hash=staged.content_hash)
+        updated = store.get_item(staged.id)
+        assert updated.status == "review"
+        assert updated.published_hash is None
+        assert store.publish(staged.id, expected_hash=updated.content_hash)
+        assert not store.publish(staged.id, expected_hash=updated.content_hash)
+
+
 def test_hold_and_kill_unpublish_and_a_killed_item_needs_an_edit(tmp_path):
     with ReviewStore(tmp_path / "d.db") as store:
         item = episode(store)

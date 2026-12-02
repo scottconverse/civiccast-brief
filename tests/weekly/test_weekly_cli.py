@@ -105,6 +105,21 @@ def test_the_portal_client_stays_open_while_the_week_runs(tmp_path, monkeypatch,
     assert clients[0].is_closed
 
 
+def test_recovery_selects_only_the_exact_id_and_skips_the_roundup(tmp_path, monkeypatch):
+    video = "xOGKDVKfI1Q"
+    meetings = [NS(key="youtube:unrelated01", reason=""), NS(key=f"youtube:{video}", reason="")]
+    monkeypatch.setattr(cli, "find_meetings", lambda *args: (meetings, []))
+    seen = []
+
+    def run_week(settings, selected, last, *, limit, **kwargs):
+        seen.append((settings.transcribe_youtube, selected, limit))
+        return NS(lines=[], failed=0)
+
+    monkeypatch.setattr(cli, "run_week", run_week)
+    assert cli._run(_args(tmp_path, "--transcribe-youtube", video), Listers()) == 0
+    assert seen == [(video, meetings[1:], 1)]
+
+
 def test_corrected_meeting_reads_the_public_agenda_from_its_exact_docket():
     day = date(2026, 11, 18)
     name = "Downtown Development Authority - 18 Nov 2026"
