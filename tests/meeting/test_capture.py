@@ -216,7 +216,17 @@ def test_meeting_recovery_uses_local_speech_under_the_original_youtube_identity(
         out_dir = Path(argv[argv.index("--output-dir") + 1])
         transcript = out_dir / "meeting.json"
         transcript.write_text(
-            json.dumps({"segments": [{"start": 1.0, "end": 2.5, "text": "Call to order."}]}),
+            json.dumps(
+                {
+                    "engine": "openai-whisper",
+                    "metadata": {
+                        "model": "small",
+                        "model_sha256": "a" * 64,
+                        "audio_sha256": "b" * 64,
+                    },
+                    "segments": [{"start": 1.0, "end": 2.5, "text": "Call to order."}],
+                }
+            ),
             encoding="utf-8",
         )
         return subprocess.CompletedProcess(argv, 0, stdout=str(transcript).encode(), stderr=b"")
@@ -239,6 +249,8 @@ def test_meeting_recovery_uses_local_speech_under_the_original_youtube_identity(
         assert source["video_id"] == video_id and source["video_url"] == watch
         assert source["caption_file"] == f"youtube-local/{video_id}/transcript/meeting.json"
         assert source["caption_download_reused"] is reused
+        assert source["speech_engine"] == "openai-whisper" and source["model"] == "small"
+        assert source["model_sha256"] == "a" * 64 and source["audio_sha256"] == "b" * 64
         assert video_link(load_recap(tmp_path / "recap.json"), "0:00:22") == f"{watch}&t=22s"
         assert not list((tmp_path / "raw").glob(f"{video_id}*.vtt"))
     assert audio_calls == [(video_id, tmp_path / "audio", 30)] * 2

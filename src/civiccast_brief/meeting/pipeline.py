@@ -232,6 +232,7 @@ def run(
         youtube_id = video_id
         video_url = f"https://www.youtube.com/watch?v={youtube_id}"
         expected_seconds: float | None = None
+        speech_provenance: dict[str, str] = {}
 
         def fetch_audio(audio_dir: Path) -> Path:
             if expected_seconds is None:
@@ -264,7 +265,17 @@ def run(
             caption_kind = "local_speech_to_text"
             caption_file = local.caption_file.resolve().relative_to(raw_dir.resolve()).as_posix()
             caption_reused = local.caption_reused
-            capture_method = TRANSCRIBED_CAPTURE
+            # A recovered transcript can be produced on an operator's transcription host.
+            # The retained transcript identifies its engine and model when available.
+            capture_method = "local speech transcription of the source recording"
+            speech_record = json.loads(local.caption_file.read_bytes())
+            if isinstance(speech_record.get("engine"), str):
+                speech_provenance["speech_engine"] = speech_record["engine"]
+            model = speech_record.get("metadata")
+            if isinstance(model, dict):
+                for key in ("model", "model_sha256", "audio_sha256"):
+                    if isinstance(model.get(key), str):
+                        speech_provenance[key] = model[key]
         else:
             title = title or str(capture.info.get("title") or "")
             items = capture.segments
@@ -287,6 +298,7 @@ def run(
             "caption_file": caption_file,
             "caption_download_reused": caption_reused,
             "capture": capture_method,
+            **speech_provenance,
         }
 
     segments = transcript_mod.segments_from_capture(items)
