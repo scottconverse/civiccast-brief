@@ -664,6 +664,8 @@ def skill_desk_rules(recap: Any) -> str:
         ),
         "- Never write 'the same speaker'. Say who spoke only when the record names them.",
     ]
+    if recap.body_label:
+        rules.append(f"- Refer to the governing body as {named_bodies(recap)}.")
     news = top_news(recap)
     if news is not None:
         claim = recap.claim(news)

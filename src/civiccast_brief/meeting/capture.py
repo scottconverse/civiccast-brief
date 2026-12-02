@@ -135,7 +135,7 @@ def _info(work: Path, video_id: str) -> dict[str, Any]:
     if not info_file.exists():
         return {}
     raw = json.loads(info_file.read_text(encoding="utf-8"))
-    keys = ("id", "title", "duration", "upload_date", "webpage_url", "channel")
+    keys = ("id", "title", "duration", "upload_date", "webpage_url", "channel", "channel_id")
     return {key: raw.get(key) for key in keys}
 
 
@@ -182,7 +182,11 @@ def _public_recording(work: Path, video_id: str) -> dict[str, Any] | None:
         and not isinstance(duration, bool)
         and 0 < duration < float("inf")
     ):
-        return {"title": raw.get("title"), "duration": duration}
+        return {
+            "title": raw.get("title"),
+            "duration": duration,
+            "channel_id": raw.get("channel_id"),
+        }
     return None
 
 

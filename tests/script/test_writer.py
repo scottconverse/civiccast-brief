@@ -1,9 +1,18 @@
 import json
+from dataclasses import replace
 
 import pytest
 
+from civiccast_brief.article.__main__ import skill_desk_rules
 from civiccast_brief.script.checker import check_script
-from civiccast_brief.script.recap import Claim, Recap
+from civiccast_brief.script.recap import (
+    Claim,
+    Recap,
+    recap_from_dict,
+    recap_to_dict,
+    with_official_source,
+)
+from civiccast_brief.script.roundup import combine
 from civiccast_brief.script.writer import (
     ScriptFormatError,
     ScriptLine,
@@ -27,6 +36,65 @@ RECAP = Recap(
         Claim("c02", "Minutes", "The council approved the minutes unanimously.", "0:07:34", "y"),
     ),
 )
+
+
+def test_official_district_recording_labels_header_and_closing():
+    original = Recap(
+        "Longmont",
+        "Board of Education",
+        "November 18, 2026",
+        "vimeo-svvsd-1251412192",
+        (),
+        video_place="website",
+        video_url="https://vimeo.com/1251412192",
+    )
+    recap = recap_from_dict(recap_to_dict(with_official_source(original)))
+    assert recap.city == "Longmont"
+    assert recap.body == "Board of Education"
+    label = "St. Vrain Valley Schools Board of Education"
+    assert f"{label}, November 18, 2026" in build_prompt(recap)
+    assert "the school district's website" in build_prompt(recap)
+    assert label in skill_desk_rules(recap)
+    assert "the city's YouTube channel" in build_prompt(RECAP)
+    unrelated = replace(original, video_id="vimeo-other-1251412192")
+    assert with_official_source(unrelated) == unrelated
+
+    intro = ScriptLine(
+        "S1", f"CivicCast Brief covers the {label} on November eighteenth, twenty twenty-six."
+    )
+    closing = ScriptLine("S2", "The recording is on the school district's website.")
+    assert check_script(recap, [intro, closing]).passed
+    wrong_intro = replace(intro, text=intro.text.replace(label, "Longmont Board of Education"))
+    wrong_closing = replace(closing, text="The recording is on the city's website.")
+    errors = check_script(recap, [wrong_intro, wrong_closing]).errors
+    assert {"body_place", "outro"}.issubset({issue.code for issue in errors})
+
+
+def test_official_bvsd_channel_is_not_the_city_school_board():
+    original = Recap("Boulder", "Board of Education", "November 17, 2026", "xyzABC12345", ())
+    channel_id = "UCbIqNnmnUXr1bWfNvYRyaAQ"
+    recap = with_official_source(original, youtube_channel_id=channel_id)
+    label = "Boulder Valley School District Board of Education"
+    assert f"{label}, November 17, 2026" in build_prompt(recap)
+    assert "the school district's YouTube channel" in build_prompt(recap)
+    assert label in skill_desk_rules(recap)
+    assert with_official_source(original, youtube_channel_id=channel_id.lower()) == original
+    assert with_official_source(RECAP, youtube_channel_id=channel_id) == RECAP
+    assert recap_from_dict(recap_to_dict(original)) == original
+    roundup = combine([replace(RECAP, city="Boulder"), recap])
+    assert label in build_prompt(roundup)
+    assert "the meeting sources' websites" in build_prompt(roundup)
+
+    intro = ScriptLine(
+        "S1", f"CivicCast Brief covers the {label} on November seventeenth, twenty twenty-six."
+    )
+    closing = ScriptLine("S2", "The recording is on the school district's YouTube channel.")
+    assert check_script(recap, [intro, closing]).passed
+    wrong_intro = replace(intro, text=intro.text.replace(label, "Board of Education of Boulder"))
+    wrong_closing = replace(closing, text="The recording is on the city's YouTube channel.")
+    errors = check_script(recap, [wrong_intro, wrong_closing]).errors
+    assert {"body_place", "outro"}.issubset({issue.code for issue in errors})
+
 
 ANSWER = """```json
 {"speaker": "S1", "text": "CivicCast Brief, Longmont, October twentieth, twenty twenty-six.", "claim_ids": ["c01"]},

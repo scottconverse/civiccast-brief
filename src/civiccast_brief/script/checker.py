@@ -25,7 +25,15 @@ from dataclasses import dataclass, field
 from civiccast_brief.article.names import People, Person, is_plural_civic_title, spans
 from civiccast_brief.meeting.roster import Roster
 from civiccast_brief.script.numbers import NUMBER_WORDS, number_atoms
-from civiccast_brief.script.recap import DEFAULT_VIDEO_PLACE, Recap, named_place
+from civiccast_brief.script.recap import (
+    DEFAULT_VIDEO_PLACE,
+    DISTRICT_VIDEO_PLACE,
+    DISTRICT_YOUTUBE_PLACE,
+    MIXED_VIDEO_PLACE,
+    Recap,
+    named_place,
+    video_destination,
+)
 from civiccast_brief.script.writer import SPEAKERS, ScriptLine, strip_old_disclaimer
 
 MAX_LINE_WORDS = 45
@@ -505,9 +513,9 @@ def misnamed_bodies(recap: Recap) -> list[str]:
     label = recap.body_label.casefold()
     out = []
     for body in recap.body.split(" and "):
-        wrong = f"{recap.city} {body}"
-        if wrong.casefold() not in label:
-            out.append(wrong)
+        for wrong in (f"{recap.city} {body}", f"{body} of {recap.city}"):
+            if wrong.casefold() not in label:
+                out.append(wrong)
     return out
 
 
@@ -903,14 +911,18 @@ def _check_structure(
             )
         last_number = len(lines)
         last = lines[-1]
-        place_word = video_place.split()[0].lower()
-        if last.speaker != "S2" or place_word not in last.text.lower():
+        place_words = {
+            DISTRICT_VIDEO_PLACE: ("district", "website"),
+            DISTRICT_YOUTUBE_PLACE: ("district", "youtube"),
+            MIXED_VIDEO_PLACE: ("source", "website"),
+        }.get(video_place, (video_place.split()[0].lower(),))
+        if last.speaker != "S2" or any(word not in last.text.lower() for word in place_words):
             issues.append(
                 Issue(
                     last_number,
                     "error",
                     "outro",
-                    f"the last line must be Alex's closing line pointing to the city's {video_place}",
+                    f"the last line must be Alex's closing line pointing to {video_destination(video_place)}",
                 )
             )
     for number, line in enumerate(lines, 1):

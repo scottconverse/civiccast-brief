@@ -61,6 +61,7 @@ from civiccast_brief.script.recap import (
     Claim,
     Recap,
     save_recap,
+    with_official_source,
 )
 
 Complete = Callable[[str], tuple[str, Any]]
@@ -133,6 +134,7 @@ def run(
     raw_dir = out / "raw"
 
     fetch_audio: Callable[[Path], Path]
+    youtube_channel_id = ""
     if granicus_host:
         if granicus_view_id is None:
             raise PipelineError("a Granicus run needs the publisher view id")
@@ -250,6 +252,7 @@ def run(
             )
         except RecordedVideoWithoutCaptions as exc:
             log(f"[{youtube_id}] capture: local speech transcription of the YouTube audio")
+            youtube_channel_id = str(exc.info.get("channel_id") or "")
             expected_seconds = float(exc.info["duration"])
             try:
                 local = direct_mod.transcribe(
@@ -277,6 +280,7 @@ def run(
                     if isinstance(model.get(key), str):
                         speech_provenance[key] = model[key]
         else:
+            youtube_channel_id = str(capture.info.get("channel_id") or "")
             title = title or str(capture.info.get("title") or "")
             items = capture.segments
             caption_kind = caption_origin(raw_dir, video_id)["kind"]
@@ -397,17 +401,20 @@ def run(
         terms=[*sorted(vocabulary), *(m.name for m in roster.members)][:200],
         nearby_text=index.nearby_text,
     )
-    recap = Recap(
-        city=roster.city,
-        body=roster.body,
-        meeting_date=meeting_date,
-        video_id=video_id,
-        claims=tuple(claims),
-        video_place=GRANICUS_VIDEO_PLACE
-        if granicus_host or cablecast_host or direct_video_url
-        else DEFAULT_VIDEO_PLACE,
-        media_url=media_url,
-        video_url=direct_video_url,
+    recap = with_official_source(
+        Recap(
+            city=roster.city,
+            body=roster.body,
+            meeting_date=meeting_date,
+            video_id=video_id,
+            claims=tuple(claims),
+            video_place=GRANICUS_VIDEO_PLACE
+            if granicus_host or cablecast_host or direct_video_url
+            else DEFAULT_VIDEO_PLACE,
+            media_url=media_url,
+            video_url=direct_video_url,
+        ),
+        youtube_channel_id=youtube_channel_id,
     )
     save_recap(recap, out / "recap.json")
     verify_report["agenda_source"] = agenda.source if agenda else None

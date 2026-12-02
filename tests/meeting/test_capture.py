@@ -35,7 +35,11 @@ class FakeRunner:
         self.calls.append(list(argv))
         if self.write:
             (self.work / "abc123XYZ_-.en.srv3").write_bytes(SRV3)
-            info = {"id": "abc123XYZ_-", "title": "City Council Regular Session - 20 October 2026"}
+            info = {
+                "id": "abc123XYZ_-",
+                "title": "City Council Regular Session - 20 October 2026",
+                "channel_id": "UCbIqNnmnUXr1bWfNvYRyaAQ",
+            }
             (self.work / "abc123XYZ_-.info.json").write_text(json.dumps(info), encoding="utf-8")
         return proc.ProcessResult(
             argv=tuple(argv), returncode=self.returncode, stdout=b"", stderr=self.stderr
@@ -54,6 +58,7 @@ def test_captions_are_fetched_in_process_with_the_named_python(tmp_path):
     assert result.caption_reused is False
     assert result.caption_file.name == "abc123XYZ_-.en.srv3"
     assert result.info["title"].startswith("City Council")
+    assert result.info["channel_id"] == "UCbIqNnmnUXr1bWfNvYRyaAQ"
     assert result.segments == [{"start_ms": 0, "end_ms": 1000, "text": ">> hello"}]
 
 

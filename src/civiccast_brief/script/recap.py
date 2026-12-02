@@ -11,7 +11,7 @@ from __future__ import annotations
 import bisect
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,24 @@ from civiccast_brief.script.numbers import number_atoms
 HEADER_TIMESTAMP = "0:00:00"
 DEFAULT_VIDEO_PLACE = "YouTube channel"
 GRANICUS_VIDEO_PLACE = "website"
+DISTRICT_VIDEO_PLACE = "school district website"
+DISTRICT_YOUTUBE_PLACE = "school district YouTube channel"
+MIXED_VIDEO_PLACE = "meeting source websites"
+_DISTRICT_SOURCES = {
+    "youtube:UCbIqNnmnUXr1bWfNvYRyaAQ": (
+        "Boulder Valley School District Board of Education",
+        DISTRICT_YOUTUBE_PLACE,
+    ),
+    "vimeo:svvsd": (
+        "St. Vrain Valley Schools Board of Education",
+        DISTRICT_VIDEO_PLACE,
+    ),
+}
+_DISTRICT_DESTINATIONS = {
+    DISTRICT_VIDEO_PLACE: "the school district's website",
+    DISTRICT_YOUTUBE_PLACE: "the school district's YouTube channel",
+    MIXED_VIDEO_PLACE: "the meeting sources' websites",
+}
 _CAPTION_RE = re.compile(r"^(\d{1,2}:\d{2}:\d{2})\s+(.*)$")
 _TIMESTAMP_RE = re.compile(r"^\d{1,2}:\d{2}:\d{2}$")
 _NAME_RE = re.compile(r"\b[A-Z][A-Za-z]+(?:'[A-Za-z]+)?\b")
@@ -48,8 +66,7 @@ class Recap:
     media_url: str | None = None
     #: A weekly roundup's bodies each named with the place it serves, when they are not all the
     #: site's city's boards: "Boulder Valley Board of Education and Louisville City Council".
-    #: Empty for one meeting and for a roundup of one city's own bodies, whose labels are
-    #: ``body`` with the city, exactly as before.
+    #: Also used for a meeting whose published source identifies a different jurisdiction.
     body_label: str = ""
     #: The source's stable watch page when the playable address can expire.
     video_url: str | None = None
@@ -63,6 +80,29 @@ class Recap:
 
 class RecapFormatError(ValueError):
     """The recap file is not a valid recap."""
+
+
+def with_official_source(recap: Recap, *, youtube_channel_id: str = "") -> Recap:
+    """Keep the site's location while naming the government that hosted its recording."""
+    if recap.body.casefold() != "board of education":
+        return recap
+    source = f"youtube:{youtube_channel_id}" if youtube_channel_id else ""
+    if recap.video_url:
+        vimeo = re.fullmatch(r"vimeo-([a-z0-9]+)-([0-9]+)", recap.video_id)
+        source = (
+            f"vimeo:{vimeo[1]}"
+            if vimeo and recap.video_url == f"https://vimeo.com/{vimeo[2]}"
+            else ""
+        )
+    district = _DISTRICT_SOURCES.get(source)
+    if district is None:
+        return recap
+    body_label, video_place = district
+    return replace(recap, body_label=body_label, video_place=video_place)
+
+
+def video_destination(video_place: str) -> str:
+    return _DISTRICT_DESTINATIONS.get(video_place, f"the city's {video_place}")
 
 
 def recap_to_dict(recap: Recap) -> dict[str, Any]:
