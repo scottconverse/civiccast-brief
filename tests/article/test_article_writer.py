@@ -81,6 +81,25 @@ def test_a_name_the_claims_lack_fails() -> None:
     }
 
 
+def test_ordinary_sentence_openers_do_not_mask_attributed_names_or_numbers() -> None:
+    report = check_article(
+        RECAP,
+        article(
+            Paragraph("The council approved the annexation 6-1.", ("c01",)),
+            Paragraph(
+                "Board members discussed it. Working from a draft, they agreed. "
+                "By the end, the draft was ready. Prices for repairs fell. "
+                "Hikers and bikers use the street. Board said it cost $785.",
+                ("c01",),
+            ),
+        ),
+    )
+    assert sorted(issue.message for issue in report.issues) == [
+        "name 'Board' is not in the cited claims",
+        "number 785 is not in the cited claims",
+    ]
+
+
 def test_a_paragraph_without_a_claim_or_with_an_unknown_one_fails() -> None:
     report = check_article(
         RECAP,

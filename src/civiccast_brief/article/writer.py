@@ -120,6 +120,11 @@ ARTICLE_OPENERS = frozenset(
     ]
 )
 _SENTENCE_START_RE = re.compile(r"(^|[.!?:][\"'”’)]?\s+)([A-Z][a-z]+)")
+# These words can also be names. Lower them only in an ordinary grammatical phrase.
+_COMMON_OPENING_PHRASE = re.compile(
+    r"(?:Board (?:members?|meetings?)|Working (?:from|with|on)|By (?:the|then)|"
+    r"Prices (?:for|of)|Hikers and (?:bikers|cyclists|walkers))\b"
+)
 #: Caption window around a claim's time, in seconds: a little before the quote, more after it.
 WINDOW_BEFORE = 20
 WINDOW_AFTER = 60
@@ -169,7 +174,10 @@ def _names(text: str) -> list[str]:
 
     def lower(match: re.Match[str]) -> str:
         word = match.group(2)
-        return match.group(1) + (word.lower() if word.lower() in ARTICLE_OPENERS else word)
+        ordinary = word.lower() in ARTICLE_OPENERS or _COMMON_OPENING_PHRASE.match(
+            text, match.start(2)
+        )
+        return match.group(1) + (word.lower() if ordinary else word)
 
     return [
         name
