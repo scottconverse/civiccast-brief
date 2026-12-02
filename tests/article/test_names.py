@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from civiccast_brief.article.names import (
+    People,
+    Person,
     fill_roll_call_names,
     fixes,
     load_people,
+    name_issues,
     repair_article,
     repair_text,
 )
@@ -1639,3 +1642,339 @@ def test_city_name_of_reads_city_json_or_gives_empty(tmp_path) -> None:
     assert city_name_of(tmp_path) == ""
     (tmp_path / "city.json").write_text('{"name": "Golden"}', encoding="utf-8")
     assert city_name_of(tmp_path) == "Golden"
+
+
+# A story named the school "Apex" and the check printed "Alex", the first name of a Board of
+# Education member on the roster. A lone capitalised word with no title must not become a
+# person because it sounds a little like a first name.
+BOARD_OF_EDUCATION = load_people(
+    [
+        (
+            roster_from_dict(
+                {
+                    "city": "Superior",
+                    "body": "Board of Education",
+                    "state": "CO",
+                    "members": [
+                        {
+                            "name": "Alex Barlow",
+                            "first": "Alex",
+                            "last": "Barlow",
+                            "role": "Director",
+                        }
+                    ],
+                }
+            ),
+            "cities/superior/rosters/board-of-education.json",
+        )
+    ],
+    {},
+    "",
+)
+
+
+def test_a_lone_word_is_not_a_person_by_a_first_name_sound() -> None:
+    text = "The school Apex serves 500 students."
+    out, changes = repair_text(text, BOARD_OF_EDUCATION)
+    # The word is never changed to the record's "Alex", but it is reported for a person to
+    # check: a lone word that only sounds like a first name may be a place or a misheard name.
+    assert out == text
+    assert any("may be a place or a misheard name" in change for change in changes)
+    assert name_issues(text, BOARD_OF_EDUCATION) == []
+
+
+def test_a_lone_word_after_the_is_not_a_person_by_a_first_name_sound() -> None:
+    text = "The Apex serves 500 students."
+    out, changes = repair_text(text, BOARD_OF_EDUCATION)
+    assert out == text
+    assert any("may be a place or a misheard name" in change for change in changes)
+    assert name_issues(text, BOARD_OF_EDUCATION) == []
+
+
+def test_a_possessive_lone_word_is_not_a_person_by_a_first_name_sound() -> None:
+    text = "Families praised Apex's new gym."
+    out, changes = repair_text(text, BOARD_OF_EDUCATION)
+    assert out == text
+    assert any("may be a place or a misheard name" in change for change in changes)
+
+
+# A lone word that only sounds like a surname is still a place when the words around it say
+# so: "at Brownton", "in Brownton", or a place word right after it.
+BROWNING = load_people(
+    [
+        (
+            roster_from_dict(
+                {
+                    "city": "Lyons",
+                    "body": "Board of Trustees",
+                    "state": "CO",
+                    "members": [
+                        {
+                            "name": "Sam Browning",
+                            "first": "Sam",
+                            "last": "Browning",
+                            "role": "Trustee",
+                        }
+                    ],
+                }
+            ),
+            "cities/lyons/roster.json",
+        )
+    ],
+    {},
+    "",
+)
+
+
+def test_a_lone_word_after_at_or_in_is_a_place_not_a_surname() -> None:
+    for text in (
+        "The bus stopped at Brownton.",
+        "The bus stopped in Brownton.",
+        "We walked Brownton trail yesterday.",
+    ):
+        out, changes = repair_text(text, BROWNING)
+        # The place keeps its spelling; the near record surname is named in a report instead.
+        assert out == text
+        assert any("may be a place or a misheard name" in change for change in changes)
+        assert fixes(text, BROWNING) == []
+
+
+# An exact run of words the meeting's documents print is printed as written, before any fuzzy
+# match turns it into a record person.
+APEX_RECORD = load_people(
+    [
+        (
+            roster_from_dict(
+                {
+                    "city": "Superior",
+                    "body": "Board of Education",
+                    "state": "CO",
+                    "members": [
+                        {
+                            "name": "Alex Barlow",
+                            "first": "Alex",
+                            "last": "Barlow",
+                            "role": "Director",
+                        }
+                    ],
+                }
+            ),
+            "cities/superior/rosters/board-of-education.json",
+        )
+    ],
+    {
+        "p1": DocPage(
+            "p1", "packet", "https://example.test/packet", 1, "Apex Elementary School report."
+        )
+    },
+    "documents.json",
+)
+
+
+def test_a_verbatim_word_beats_a_fuzzy_match_in_every_replacing_function() -> None:
+    text = "Apex Elementary drew 200 families."
+    assert APEX_RECORD.verbatim("Apex")
+    assert repair_text(text, APEX_RECORD) == (text, [])
+    assert name_issues(text, APEX_RECORD) == []
+    assert fixes(text, APEX_RECORD) == []
+
+
+def test_a_verbatim_run_is_never_taken_for_a_person_to_label() -> None:
+    # A run the record prints keeps its words even when a speech verb follows it, so the label
+    # pass must not swap it for "a speaker".
+    person = Person(
+        name="Alex Barlow",
+        first="Alex",
+        last="Barlow",
+        role="Director",
+        source="documents.json packet p. 1",
+        evidence="Apex Elementary School report.",
+    )
+    people = People(persons=(person,), text="apex elementary school report")
+    text = "Apex Elementary spoke about the new policy."
+    assert repair_text(text, people) == (text, [])
+
+
+# Round 2: a misheard name must not become invisible. A near-exact surname after the/at/in/near
+# is still fixed (f997edb did); every other lone word f997edb matched is reported, never
+# rewritten, so a person checks whether it is a place or a misheard name. Apex is never Alex.
+NAMED = load_people(
+    [
+        (
+            roster_from_dict(
+                {
+                    "city": "Superior",
+                    "body": "Town Council",
+                    "state": "CO",
+                    "members": [
+                        {
+                            "name": "Jenn Kaaoush",
+                            "first": "Jenn",
+                            "last": "Kaaoush",
+                            "role": "Mayor Pro Tem",
+                        },
+                        {
+                            "name": "Alex Martinez",
+                            "first": "Alex",
+                            "last": "Martinez",
+                            "role": "Council Member",
+                        },
+                        {
+                            "name": "Laura Larsen",
+                            "first": "Laura",
+                            "last": "Larsen",
+                            "role": "Council Member",
+                        },
+                        {
+                            "name": "Sam Silverman",
+                            "first": "Sam",
+                            "last": "Silverman",
+                            "role": "Council Member",
+                        },
+                    ],
+                }
+            ),
+            "roster.json",
+        )
+    ],
+    {},
+    "",
+)
+
+_REPORT = "may be a place or a misheard name"
+
+
+def test_a_lone_near_surname_is_fixed_and_every_other_lone_word_is_only_reported() -> None:
+    cases = [
+        # (text, repaired text, fixed from the record?, reported?)
+        (
+            "The motion came from the Kaoush side.",
+            "The motion came from the Kaaoush side.",
+            True,
+            True,
+        ),
+        (
+            "A resident asked about the Larson plan.",
+            "A resident asked about the Larsen plan.",
+            True,
+            True,
+        ),
+        ("It passed in Larson's view.", "It passed in Larsen's view.", True, True),
+        ("They thanked Alec for the work.", "They thanked Alec for the work.", False, True),
+        ("Students toured Apex on Monday.", "Students toured Apex on Monday.", False, True),
+        ("Students toured the Apex school.", "Students toured the Apex school.", False, True),
+        ("a show at Silverton", "a show at Silverton", False, True),
+        # A place word right after a near surname still makes it a thing: not fixed, reported.
+        ("The Kaoush school is new.", "The Kaoush school is new.", False, True),
+    ]
+    for text, expected, fixed, reported in cases:
+        out, changes = repair_text(text, NAMED)
+        assert out == expected, (text, out)
+        assert bool(changes) is reported, (text, changes)
+        if fixed:
+            assert any("->" in change for change in changes), (text, changes)
+            assert not any(_REPORT in change for change in changes), (text, changes)
+        else:
+            assert any(_REPORT in change for change in changes), (text, changes)
+            # A reported word is never rewritten, and it never blocks the check.
+            assert name_issues(text, NAMED) == [], (text, name_issues(text, NAMED))
+    # The school stays a school: Apex is never printed as the member's first name.
+    for text in ("Students toured Apex on Monday.", "Students toured the Apex school."):
+        out, _ = repair_text(text, NAMED)
+        assert "Alex" not in out, (text, out)
+
+
+# Round 3: a lone word in a person context is a person's name, and it must lose the name too.
+# The earlier span ("Dana Alix"), "named X", a person noun in apposition ("Alec, a resident,"),
+# or a verb only a person does ("Alec asked") says a person is meant, so the word takes the
+# story's label. A word with no person context keeps round 2: reported, never rewritten.
+_LONE_PERSON = [
+    # (text, repaired text)
+    ("A resident named Alec spoke against it.", "A resident spoke against it."),
+    ("Speaking first, Alec, a resident, opposed it.", "Speaking first, a resident opposed it."),
+    (
+        "Resident Dana Alix said no. The vote pleased Alix.",
+        "A resident said no. The vote pleased the resident.",
+    ),
+    (
+        "Dana Alix said no. Later, Alix of Main Street left.",
+        "A speaker said no. Later, the speaker left.",
+    ),
+    ("Alec asked about parking.", "A speaker asked about parking."),
+]
+
+
+def test_a_lone_word_in_a_person_context_takes_a_label_and_never_prints_the_name() -> None:
+    for text, expected in _LONE_PERSON:
+        out, _ = repair_text(text, NAMED)
+        assert out == expected, (text, out)
+        assert "Alec" not in out and "Alix" not in out, (text, out)
+        assert "Alex" not in out, (text, out)
+
+
+def test_a_lone_word_in_a_person_context_is_reported_or_blocked_by_the_check() -> None:
+    for text, _ in _LONE_PERSON:
+        issues = name_issues(text, NAMED)
+        # The word is not in the record, so the check still reports it; the repair removes it.
+        assert issues and all(code == "name_unknown" for code, _message in issues), (text, issues)
+
+
+def test_a_lone_name_whose_verb_an_institution_uses_is_blocked_not_printed() -> None:
+    # "Apex said it will open in May.": a school speaks, so the word is not rewritten (never
+    # "Alex") and it does not publish unchecked either: the check blocks it.
+    text = "Apex said it will open in May."
+    out, _ = repair_text(text, NAMED)
+    assert out == text, out
+    assert "Alex" not in out, out
+    issues = name_issues(text, NAMED)
+    assert issues and issues[0][0] == "name_unknown", issues
+
+
+def test_a_two_sentence_lone_name_is_labelled_in_another_block() -> None:
+    # The first mention loses its name in one block; the second, a lone "Alix" in another
+    # block, must take the same label, never print the name.
+    cases = [
+        (
+            "Resident Dana Alix said no.",
+            "The vote pleased Alix.",
+            ("A resident said no.", "The vote pleased the resident."),
+        ),
+        (
+            "Dana Alix said no.",
+            "Later, Alix of Main Street left.",
+            ("A speaker said no.", "Later, the speaker left."),
+        ),
+    ]
+    for first, second, expected in cases:
+        article = Article(
+            headline="Council hears a complaint",
+            sections=(Section(None, (Paragraph(first, ("c01",)), Paragraph(second, ("c02",)))),),
+        )
+        fixed, _ = repair_article(article, NAMED)
+        texts = [paragraph.text for paragraph in fixed.sections[0].paragraphs]
+        assert tuple(texts) == expected, (first, second, texts)
+        assert all("Alix" not in text and "Alex" not in text for text in texts), texts
+
+
+def test_a_quoted_lone_name_keeps_its_round_two_behaviour() -> None:
+    # A quotation's words are the speaker's: reported, never rewritten, never blocked.
+    for text in (
+        'A resident said, "Alec spoke about parking."',
+        '"Alec asked about parking," she said.',
+    ):
+        out, changes = repair_text(text, NAMED)
+        assert out == text, (text, out)
+        assert changes, (text, changes)
+        assert name_issues(text, NAMED) == [], (text, name_issues(text, NAMED))
+
+
+def test_a_labelled_name_stays_hidden_whatever_words_stand_around_it() -> None:
+    for tail in (
+        "It passed in Alix's view.",
+        "Staff met at Alix's home.",
+        "Interest in Alix grew.",
+        "The vote was near Alix.",
+    ):
+        out, _ = repair_text(f"Resident Dana Alix said no. {tail}", NAMED)
+        assert "Alix" not in out
+        assert "Alex" not in out

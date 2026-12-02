@@ -4,6 +4,28 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+### Writing
+
+- The name check no longer turns a place, program or company into a person. A single capitalised
+  word with no title in front now matches a record name only by exact spelling, or by a fuzzy
+  surname: a school named "Apex" is no longer printed as the Board of Education member "Alex". A
+  lone surname that only sounds like a record name also stays as written when the words around it
+  make it a place ("at Brownton", "in Brownton", "Brownton trail"), and an exact run the meeting's
+  documents print is always kept before any fuzzy match.
+- A misheard name is no longer silent. A lone word that only sounds like a record name is still
+  printed as written, but it now gets a `name check:` report naming the near record person ("may
+  be a place or a misheard name"), so a person can check it. A near-exact surname in a place's
+  surroundings ("the Larson plan", "in Larson's view") is still corrected to the record spelling,
+  as before, unless a place, body or company word follows it.
+- A lone misheard name in a person context now loses the name like any other: an earlier mention
+  that became a label ("Dana Alix" ... "Alix"), "a resident named Alec", a person noun in
+  apposition ("Alec, a resident,") or a verb only a person does ("Alec asked") makes the word a
+  person, so it takes the story's role label ("A resident spoke", "The vote pleased the
+  resident"). The rewrite is grammatical, or the check blocks it. A lone word followed by a verb
+  an institution may also do ("Apex said it will open in May") is left as printed and blocked for
+  a person to check, never turned into a record name. A word with no person context keeps the
+  behaviour above, and a name inside a quotation is still reported and never rewritten.
+
 ### Home page
 
 - `site home --count-live` counts each live city's meetings from its public feed and writes the
