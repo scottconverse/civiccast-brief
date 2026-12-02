@@ -555,12 +555,20 @@ Add the city to `src/civiccast_brief/site/home_cities.json` with `"live": true` 
 then build and deploy the home page (Pages project `civiccast-brief-home`):
 
 ```
-python -m civiccast_brief.site home --out home
+python -m civiccast_brief.site home --count-live --out home
 cd worker/signup && npx wrangler pages deploy ../../home --project-name civiccast-brief-home
 ```
 
 Only cities with `"live": true` are listed. Use `wrangler pages deploy`: other upload tools skip
 the `_headers` file that keeps Cloudflare from changing the pages.
+
+`--count-live` reads each live city's public feed (`https://<city>.civiccastbrief.org/feed.xml`)
+and writes its note ("11 meetings since Sept. 22"). A meeting is counted once, a story and its
+audio are one meeting, and weekly roundups are not counted. A feed that cannot be read or lists
+no meetings keeps that city's typed note in `home_cities.json`, with a line on stderr saying so.
+Without the flag the page is built exactly as before. `ops/live-check.ps1` runs the check that
+each city's newest run reached its site, then builds and deploys this page only when it changed;
+see [../ops/README.md](../ops/README.md).
 
 ## 9. Run every week
 
