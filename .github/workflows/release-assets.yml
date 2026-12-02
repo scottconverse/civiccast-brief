@@ -27,11 +27,57 @@ on:
       - uv.lock
 
 permissions:
-  # GitHub exposes draft release assets only to clients with push access.
-  contents: write
+  contents: read
 
 jobs:
+  signed_asset:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_sha256 != '' }}
+    runs-on: windows-latest
+    permissions:
+      # GitHub exposes draft release assets only to clients with push access.
+      contents: write
+    steps:
+      # This job never checks out or executes code from the release tag or a pull request.
+      - name: Download and verify the exact signed Setup.exe from the draft
+        shell: powershell
+        env:
+          TAG: ${{ inputs.tag }}
+          SIGNED_SHA256: ${{ inputs.signed_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'expected a version tag such as v1.0.0' }
+          if ($env:SIGNED_SHA256 -notmatch '^[a-f0-9]{64}$') { throw 'expected a SHA-256 digest' }
+          $draft = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json isDraft,tagName
+          if ($LASTEXITCODE -ne 0) { throw "could not read draft release $env:TAG" }
+          $release = $draft | ConvertFrom-Json
+          if (-not $release.isDraft -or $release.tagName -cne $env:TAG) { throw "expected draft release $env:TAG" }
+          $version = $env:TAG -replace '^v', ''
+          $name = "CivicCastBrief-Setup-$version.exe"
+          $out = Join-Path $env:RUNNER_TEMP 'signed-setup'
+          New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern $name --dir $out
+          if ($LASTEXITCODE -ne 0) { throw "could not download $name from draft release $env:TAG" }
+          $exe = Join-Path $out $name
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          if ($hash -ne $env:SIGNED_SHA256) { throw "signed Setup.exe hash mismatch: $hash" }
+          $signature = Get-AuthenticodeSignature -LiteralPath $exe
+          if ($signature.Status -ne 'Valid' -or
+              $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Scott Converse' -or
+              -not $signature.TimeStamperCertificate) {
+            throw "expected a valid, timestamped Scott Converse signature on $name"
+          }
+          "signed Setup.exe verified: $hash"
+      - name: Hand the verified Setup.exe to the read-only test job
+        uses: actions/upload-artifact@v4
+        with:
+          name: civiccast-brief-verified-signed-setup
+          path: ${{ runner.temp }}\signed-setup\CivicCastBrief-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 1
+
   assets:
+    needs: signed_asset
+    if: ${{ !cancelled() && (needs.signed_asset.result == 'success' || (needs.signed_asset.result == 'skipped' && !inputs.signed_sha256)) }}
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -73,6 +119,12 @@ jobs:
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'assets'
           .\.github\scripts\release-assets.ps1 -Tag $env:TAG -OutDir $out
+      - name: Get the verified signed Setup.exe
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_sha256 != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: civiccast-brief-verified-signed-setup
+          path: ${{ runner.temp }}\setup
       - name: Prepare Setup.exe
         id: setup
         shell: powershell
@@ -80,7 +132,6 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           TAG: ${{ steps.tag.outputs.tag }}
           SIGNED_SHA256: ${{ inputs.signed_sha256 }}
-          GH_TOKEN: ${{ inputs.signed_sha256 && github.token || '' }}
         run: |
           $version = if ($env:EVENT_NAME -eq 'pull_request') {
             $line = Select-String -Path 'pyproject.toml' -Pattern '^version = "([^"]+)"' | Select-Object -First 1
@@ -124,22 +175,9 @@ jobs:
           $name = "CivicCastBrief-Setup-$version.exe"
           $exe = Join-Path $out $name
           if ($env:SIGNED_SHA256) {
-            if ($env:SIGNED_SHA256 -notmatch '^[a-f0-9]{64}$') { throw 'expected a SHA-256 digest' }
-            $draft = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json isDraft,tagName
-            if ($LASTEXITCODE -ne 0) { throw "could not read draft release $env:TAG" }
-            $release = $draft | ConvertFrom-Json
-            if (-not $release.isDraft -or $release.tagName -cne $env:TAG) { throw "expected draft release $env:TAG" }
-            New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
-            gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern $name --dir $out
-            if ($LASTEXITCODE -ne 0) { throw "could not download $name from draft release $env:TAG" }
+            if (-not (Test-Path -LiteralPath $exe)) { throw "signed artifact did not contain $name" }
             $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
             if ($hash -ne $env:SIGNED_SHA256) { throw "signed Setup.exe hash mismatch: $hash" }
-            $signature = Get-AuthenticodeSignature -LiteralPath $exe
-            if ($signature.Status -ne 'Valid' -or
-                $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Scott Converse' -or
-                -not $signature.TimeStamperCertificate) {
-              throw "expected a valid, timestamped Scott Converse signature on $name"
-            }
             "signed Setup.exe verified: $hash"
           } else {
             & $iscc "/DSourceDir=$stage" "/DAppVersion=$version" "/O$out" (Join-Path $installer 'civiccast-brief.iss')
