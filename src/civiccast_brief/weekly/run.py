@@ -525,6 +525,8 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
             ]
             if meeting.captions_url:
                 argv += ["--captions-url", meeting.captions_url]
+            if meeting.video_url:
+                argv += ["--video-url", meeting.video_url]
         if settings.diarize:
             argv.append("--diarize")
         # argparse would read a leading-dash id as an option; -- keeps it positional.

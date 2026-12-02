@@ -92,6 +92,8 @@ class Found:
     reason: str = ""
     #: Explicit, reviewed link from an upload to the official record for this sitting.
     official_record: MeetingCorrection | None = None
+    #: Stable public watch page when the playable media address can expire.
+    video_url: str = ""
 
     @property
     def key(self) -> str:
@@ -725,6 +727,7 @@ def _video_source(source: Source, first: date, last: date, listers: Listers) -> 
                 media_url=str(video.media_url or ""),
                 captions_url=str(video.captions_url or ""),
                 reason=reason,
+                video_url=str(getattr(video, "video_url", None) or ""),
             )
         )
     return found

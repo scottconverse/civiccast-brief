@@ -469,7 +469,7 @@ def _skill(args: argparse.Namespace) -> int:
         skill.TranscriptLine(float(getattr(s, "start", 0)), str(getattr(s, "text", "")))
         for s in segments
     ]
-    media = recap.media_url or ""
+    media = getattr(recap, "video_url", None) or recap.media_url or ""
     roster = _roster(args, recap)
     people = _people(args, recap, pages)
     record = load_record(_record_pages(args, recap))

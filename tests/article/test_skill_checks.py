@@ -625,8 +625,9 @@ def test_stage_review_only_keeps_a_passing_story_in_review(
     assert item.status == "review"
 
 
+@pytest.mark.parametrize("watch_url", [None, "https://vimeo.com/1251412192"])
 def test_skill_writes_the_evidence_beside_the_story_not_beside_the_recap(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch_url: str | None
 ) -> None:
     """`article skill --recap A --out B` must not overwrite A/story-recap.json.
 
@@ -641,19 +642,21 @@ def test_skill_writes_the_evidence_beside_the_story_not_beside_the_recap(
             city="Boulder",
             body="City Council",
             meeting_date="November 12, 2026",
-            video_id="v",
+            video_id="vimeo-svvsd-1251412192" if watch_url else "v",
             media_url="https://example.test/meeting.mp4",
+            video_url=watch_url,
             claims=(),
         ),
         recap_path,
     )
-    monkeypatch.setattr(
-        skill,
-        "run_skill",
-        lambda **_kwargs: skill.SkillRun(
+
+    def run_skill(**kwargs):
+        assert kwargs["media"] == (watch_url or "https://example.test/meeting.mp4")
+        return skill.SkillRun(
             True, tmp_path / "skill", story=skill.parse_skill_story(RUN_ONE_STORY)
-        ),
-    )
+        )
+
+    monkeypatch.setattr(skill, "run_skill", run_skill)
     out = tmp_path / "out" / "article"
     out.parent.mkdir()
     assert main(["skill", "--recap", str(recap_path), "--out", str(out)]) == 0

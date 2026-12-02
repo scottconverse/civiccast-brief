@@ -333,6 +333,41 @@ def test_the_meeting_command_still_exits_1_for_a_caption_failure(tmp_path, monke
     assert code == 1
 
 
+def test_direct_meeting_cli_keeps_watch_page_separate_from_media(tmp_path, monkeypatch):
+    from civiccast_brief.meeting import cli
+
+    observed = {}
+
+    def run(*args, **kwargs):
+        observed.update(kwargs)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(cli, "run", run)
+    media = "https://cdn.example.test/exp=123/playlist.m3u8"
+    watch = "https://vimeo.com/1251412192"
+    caps = "https://cdn.example.test/1251412192.vtt"
+    assert (
+        cli.main(
+            [
+                "run",
+                "vimeo-svvsd-1251412192",
+                "--out",
+                str(tmp_path),
+                "--media-url",
+                media,
+                "--captions-url",
+                caps,
+                "--video-url",
+                watch,
+            ]
+        )
+        == 0
+    )
+    assert observed["media_url"] == media
+    assert observed["direct_video_url"] == watch
+    assert observed["captions_url"] == caps
+
+
 def test_ytdlp_that_writes_no_caption_file_is_a_plain_error(tmp_path):
     runner = FakeRunner(tmp_path, write=False)
     with pytest.raises(C.CaptureError, match="wrote no caption file"):

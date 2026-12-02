@@ -116,6 +116,7 @@ def _run(args: argparse.Namespace) -> int:
             cablecast_host=args.cablecast,
             media_url=args.media_url,
             captions_url=args.captions_url,
+            direct_video_url=args.video_url,
             title=args.title,
             meeting_date=args.meeting_date,
         )
@@ -174,6 +175,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="a source's own MP4 or HLS address (CivicClerk, eScribe, Vimeo); the video id is "
         "the source's meeting id",
     )
+    run_cmd.add_argument("--video-url", help="stable public watch page for direct media")
     run_cmd.add_argument(
         "--captions-url",
         help="the source's public caption file (WebVTT) for --media-url",

@@ -43,6 +43,7 @@ from civiccast_brief.article.names import (
     spans,
 )
 from civiccast_brief.article.terms import Record, split_sentences, term_issues
+from civiccast_brief.record.video.vimeo import watch_url_from_meeting_id
 from civiccast_brief.script.checker import (
     _POSSESSIVE_RE,
     _claim_words,
@@ -51,6 +52,7 @@ from civiccast_brief.script.checker import (
 )
 from civiccast_brief.script.numbers import number_atoms
 from civiccast_brief.script.recap import Recap, named_bodies, named_meeting, seconds_of
+from civiccast_brief.site.urls import timestamp_link
 
 #: Fixed words the story prints itself. The model never writes these.
 NOTE = "Each paragraph links to the moment in the video it comes from."
@@ -1793,6 +1795,9 @@ def video_link(recap: Recap, timestamp: str) -> str:
     if recap.video_id == "roundup":
         return ""
     seconds = seconds_of(timestamp)
+    video_url = getattr(recap, "video_url", None) or watch_url_from_meeting_id(recap.video_id)
+    if video_url:
+        return timestamp_link(video_url, seconds) or ""
     if recap.media_url:
         return f"{recap.media_url}#t={seconds}"
     if re.match(r"^civicclerk-|^[a-z]+-[a-z]+-\d+$", recap.video_id):

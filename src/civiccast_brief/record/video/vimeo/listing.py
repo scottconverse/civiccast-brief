@@ -291,12 +291,13 @@ class VimeoLister:
                     source_method=SOURCE_VIMEO_RSS,
                     duration_s=duration,
                     media_url=player_url or None,
+                    video_url=link,
                 )
             )
         return videos
 
     def _ytdlp_media(self, video: VideoListing) -> tuple[str, str | None, int | None]:
-        watch_url = f"https://vimeo.com/{video.video_id}"
+        watch_url = video.video_url or f"https://vimeo.com/{video.video_id}"
         argv = vimeo_ytdlp_argv(self.interpreter, watch_url)
         try:
             result = self.runner(argv, timeout_s=self.timeout_s, env=proc.allowed_environment())
@@ -399,6 +400,7 @@ class VimeoLister:
                     live_status="finished",
                     media_url=media_url,
                     captions_url=captions_url,
+                    video_url=video.video_url,
                 )
             )
         if videos and not resolved:

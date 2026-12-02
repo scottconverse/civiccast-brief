@@ -51,6 +51,8 @@ class Recap:
     #: Empty for one meeting and for a roundup of one city's own bodies, whose labels are
     #: ``body`` with the city, exactly as before.
     body_label: str = ""
+    #: The source's stable watch page when the playable address can expire.
+    video_url: str | None = None
 
     def claim(self, claim_id: str) -> Claim | None:
         for claim in self.claims:
@@ -72,6 +74,7 @@ def recap_to_dict(recap: Recap) -> dict[str, Any]:
         "video_id": recap.video_id,
         "video_place": recap.video_place,
         **({"media_url": recap.media_url} if recap.media_url else {}),
+        **({"video_url": recap.video_url} if recap.video_url else {}),
         "claims": [
             {
                 "id": c.id,
@@ -106,6 +109,7 @@ def recap_from_dict(data: dict[str, Any]) -> Recap:
             video_place=str(data.get("video_place") or DEFAULT_VIDEO_PLACE),
             media_url=str(data["media_url"]) if data.get("media_url") else None,
             body_label=str(data.get("body_label") or ""),
+            video_url=str(data["video_url"]) if data.get("video_url") else None,
         )
     except (KeyError, TypeError) as exc:
         raise RecapFormatError(f"recap is missing a field: {exc}") from exc

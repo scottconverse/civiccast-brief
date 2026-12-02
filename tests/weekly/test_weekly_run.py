@@ -2337,3 +2337,27 @@ def test_parent_alive_sees_a_finished_child_as_gone():
     child = subprocess.Popen([sys.executable, "-c", "pass"])
     child.wait()
     assert parent_alive(child.pid) is False
+
+
+def test_weekly_vimeo_capture_receives_media_and_stable_watch_page(tmp_path):
+    body = "Board of Education"
+    settings = _settings(tmp_path, rosters=(COUNCIL, body))
+    media = "https://vod-adaptive-ak.vimeocdn.com/exp=123/playlist.m3u8"
+    watch = "https://vimeo.com/1251412192"
+    meeting = Found(
+        body,
+        LAST,
+        "Board of Education Study Session",
+        "vimeo:svvsd",
+        "vimeo-svvsd-1251412192",
+        media_url=media,
+        captions_url="https://captions.example.test/1251412192.vtt",
+        video_url=watch,
+    )
+    fake = Fake()
+    report = run_week(settings, [meeting], LAST, steps=fake.steps(), limit=1)
+    assert report.failed == 0
+    (argv,) = (argv for step, argv in fake.calls if step == "meeting")
+    assert _opt(argv, "--media-url") == media
+    assert _opt(argv, "--captions-url") == meeting.captions_url
+    assert _opt(argv, "--video-url") == watch

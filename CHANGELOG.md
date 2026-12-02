@@ -13,6 +13,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Writing
 
+- Vimeo meeting citations use the permanent watch page with a playback timestamp.
+
 - The recap claim judge checks nearby transcript for qualifications that change the
   meaning of a clipped quote. The listener's cited quote must still support the claim.
 - The recap checks caption-only given names at the start of personal actions against

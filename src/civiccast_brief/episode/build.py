@@ -31,6 +31,7 @@ from civiccast_brief.article.writer import (
 from civiccast_brief.audio.ffmpeg import probe_duration
 from civiccast_brief.meeting import transcript as transcript_mod
 from civiccast_brief.meeting.roster import load_roster
+from civiccast_brief.record.video.vimeo import watch_url_from_meeting_id
 from civiccast_brief.review.desk import stage_item
 from civiccast_brief.review.store import ReviewStore, compute_content_hash
 from civiccast_brief.script.checker import check_script
@@ -689,10 +690,12 @@ def _video_url(data: dict[str, Any]) -> str | None:
     source = data.get("source") or {}
     if source.get("video_url"):
         return str(source["video_url"])
+    video_id = str(data.get("video_id") or "")
+    if watch_url := watch_url_from_meeting_id(video_id):
+        return watch_url
     media = _media_url(data)
     if media:
         return media
-    video_id = str(data.get("video_id") or "")
     if source.get("platform") == "youtube" or _YOUTUBE_ID.match(video_id):
         return f"https://www.youtube.com/watch?v={video_id}"
     return None

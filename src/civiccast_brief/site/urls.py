@@ -58,7 +58,7 @@ class Urls:
 
 
 def timestamp_link(video_url: str | None, seconds: float) -> str | None:
-    """Link to a meeting video at a time. YouTube takes ?t=; other hosts get a #t= fragment."""
+    """Link to a point in the recording with the provider's timestamp syntax."""
     if not video_url:
         return None
     whole = int(seconds)
@@ -66,4 +66,7 @@ def timestamp_link(video_url: str | None, seconds: float) -> str | None:
     if host.endswith(("youtube.com", "youtu.be")):
         separator = "&" if urlparse(video_url).query else "?"
         return f"{video_url}{separator}t={whole}s"
+    if host in ("vimeo.com", "www.vimeo.com", "player.vimeo.com"):
+        minutes, remainder = divmod(whole, 60)
+        return f"{video_url}#t={minutes}m{remainder}s"
     return f"{video_url}#t={whole}"

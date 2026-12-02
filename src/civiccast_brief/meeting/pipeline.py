@@ -101,6 +101,7 @@ def run(
     granicus_view_id: int | None = None,
     cablecast_host: str | None = None,
     media_url: str | None = None,
+    direct_video_url: str | None = None,
     captions_url: str | None = None,
     title: str | None = None,
     meeting_date: str | None = None,
@@ -211,6 +212,7 @@ def run(
         source = {
             "platform": "direct",
             "media_url": media_url,
+            **({"video_url": direct_video_url} if direct_video_url else {}),
             "captions_url": captions_url or "",
             "caption_kind": caption_kind,
             "caption_file": dcap.caption_file.name,
@@ -390,9 +392,10 @@ def run(
         video_id=video_id,
         claims=tuple(claims),
         video_place=GRANICUS_VIDEO_PLACE
-        if granicus_host or cablecast_host
+        if granicus_host or cablecast_host or direct_video_url
         else DEFAULT_VIDEO_PLACE,
         media_url=media_url,
+        video_url=direct_video_url,
     )
     save_recap(recap, out / "recap.json")
     verify_report["agenda_source"] = agenda.source if agenda else None
