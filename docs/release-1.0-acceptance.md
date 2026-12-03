@@ -22,7 +22,7 @@ This record tracks the 22 agreed outcomes in [GOAL.md](../GOAL.md). Dated result
 | 16 | YouTube key restriction and GPU voice | Retain the recorded YouTube Data API restriction and the Nov 12 Windows GPU Dia2 run. There was no machine-specific restriction. The current live voice setting is Gemini with LFM3 fallback. The newly recovered city episodes used Gemini voice masters. Local diarization requires its own model cache and runtime check. |
 | 17 | Apple Podcasts and Spotify | The accepted outcome was feed format, documented settings and test stand-ins. Public RSS is live. No submission or active directory listing is part of this evidence. |
 | 18 | Brevo sign-up | The accepted outcome was a stand-in and setup documentation. The eight city homepages sampled on Dec 2 did not advertise an active sign-up. A live Brevo sender or signup delivery was not exercised. |
-| 19 | Installation on another machine | The earlier signed draft passed hosted clean install, desk startup, seeded 0.6.1 upgrade and uninstall with data preserved. A separate operator check used that draft's pinned install script. The final tagged build passed the pinned script and unsigned Setup checks. The exact final signed Setup passed signature and digest verification. Hosted acceptance of that signed file and verification of the public downloads remain pending. |
+| 19 | Installation on another machine | The exact final signed Setup passed hosted signature and digest verification, clean installation, desk startup, a seeded in-place 0.6.1 upgrade, and uninstall with the desk closed and running. Both desk databases and all four city configuration files survived the upgrade and uninstall. Verification of the public downloads follows delivery. |
 | 20 | Another operator sets up a city | Retain the Nov 12 fresh-operator Loveland walkthrough. The earlier signed 1.0.0 Setup on the operator PC completed Erie's **Test one meeting** in Station test #2 for `civicclerk-erieco-1303`. The test exited 0. The episode and article passed their checks and stayed in review. |
 | 21 | YouTube transcript fallback, channel tab and player status | Retain the Nov 11 historical checks. Caption verification on a hosted setup run depends on the source. CivicClerk can be used for the candidate's real meeting without relying on hosted YouTube access. |
 | 22 | Update the GOAL evidence rows | The earlier rows retain their dated evidence. This table records the 1.0 applicability and the candidate checks still needed. |
@@ -30,6 +30,8 @@ This record tracks the 22 agreed outcomes in [GOAL.md](../GOAL.md). Dated result
 ## Windows installer evidence
 
 The annotated tag `v1.0.0` (object `d1cdbcbd10ec72b7461b4f6becf057d6e5192f8e`) resolves to commit `9447328f4e2d94787fd5c8a5ba797a067125cdd9`. The hosted Windows build passed the pinned installer and the unsigned Setup install, desk startup and uninstall checks. The final signed Setup downloaded from the draft independently verified as **Scott Converse** with a **Microsoft Public RSA Time Stamping Authority** timestamp. Its SHA-256 is `ee178f12877925f32b10d1461c413ede397707eb996b87ab98a1229c5f272dac`. The release checksums were generated after signing. [Tagged Windows build](https://github.com/scottconverse/civiccast-brief/actions/runs/47007329498) · [Azure signing](https://github.com/scottconverse/civiccast/actions/runs/47007961667)
+
+A clean hosted Windows runner downloaded the exact final signed Setup from the draft and verified its signature and SHA-256 before testing it. The desk opened after a clean installation. The seeded in-place 0.6.1 upgrade and subsequent uninstall both preserved both desk databases and all four city configuration files. The clean installation also passed uninstall with the desk closed and with it running. [Final signed hosted acceptance](https://github.com/scottconverse/civiccast-brief/actions/runs/47008329400)
 
 For the earlier signed draft at commit `e382e8beacebc25ae08facd6143f003b3ff658de`, a clean hosted Windows runner downloaded the signed installer, verified its signature and digest, and exercised both installation paths. The upgrade from 0.6.1 opened the saved account and review item and preserved both desk databases and all four city configuration files. The clean installation opened a working desk. Uninstall passed with the desk closed and running, stopped the running desk, and kept user data and unrelated files. [Earlier draft signed acceptance](https://github.com/scottconverse/civiccast-brief/actions/runs/46993656056)
 
@@ -62,7 +64,7 @@ At 5:02:32 p.m. Mountain on Dec 2, all eight public RSS feeds returned HTTP 200.
 
 ## Open at the December 2 checkpoint
 
-The final signed Setup's hosted clean installation, seeded 0.6.1 upgrade and uninstall checks are pending. Lyons playback verification requires the public enclosure URL to serve the corrected audio. Verification of publicly downloadable release assets follows authorized publication. [Final signed hosted acceptance run](https://github.com/scottconverse/civiccast-brief/actions/runs/47008329400)
+Lyons playback verification requires the public enclosure URL to serve the corrected audio. Verification of publicly downloadable release assets follows authorized publication.
 
 ## Exact signed Windows candidate
 
