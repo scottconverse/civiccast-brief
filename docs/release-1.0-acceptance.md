@@ -5,7 +5,7 @@ This record tracks the 22 agreed outcomes in [GOAL.md](../GOAL.md). Dated result
 | # | Outcome | Retained evidence and 1.0 acceptance |
 |---|---|---|
 | 1 | Weekly source readers | The Nov 12 live probe covered Laserfiche, CivicPlus, CivicClerk, eScribe, plain pages and Google Drive. The weekly finder still calls the corresponding readers. The current city settings exercise several of those readers, with Erie using CivicClerk for its Dec 1 episode. A failure reported by a configured reader still affects the weekly result. |
-| 2 | One complete live-source weekly run | The Nov 12 Longmont run exercised documents, a story, automatic local publication, Dia2 voice and a feed. Erie's earlier Dec 1 Council episode and story and Superior's corrected Nov 20 Historical Commission brief are public. In the separate corrected installed Erie automatic run, Whistle resumed from a verified 279-of-315 checkpoint and completed the 315-chunk, 760-segment transcript at 4:57:08 p.m. Mountain on Dec 2. By 5:03 p.m. the checked episode #1 was marked published in the isolated loopback desk. The article and end-to-end installed result were pending. [Superior city site](https://superior.civiccastbrief.org/) |
+| 2 | One complete live-source weekly run | The Nov 12 Longmont run exercised documents, a story, automatic local publication, Dia2 voice and a feed. On Dec 2 the corrected pinned Windows installation completed the automatic weekly run for Erie's public CivicClerk meeting `civicclerk-erieco-1303`. The checked episode and article were published in an isolated loopback desk with one RSS entry. Erie's earlier Dec 1 Council episode and story and Superior's corrected Nov 20 Historical Commission brief are public. [Superior city site](https://superior.civiccastbrief.org/) |
 | 3 | Weekly schedule | All eight city tasks were Ready on Dec 2 after migration to the headless launcher. The original schedules were preserved. The latest executions for Lafayette, Louisville, Lyons and Nederland reported a weekly failure and a successful Pages deploy. Boulder had a weekly failure and no deploy exit line. Check the actual weekly and deployment outcomes for the candidate because Scheduler can report a successful wrapper exit after a weekly failure. |
 | 4 | Newsletter replies | Nov 12 Cloudflare routing evidence records delivery to the configured inbox with no bounce. The release retains the historical delivery check. This installer does not configure the routing service. |
 | 5 | Desktop, phone and missing pages | Dec 2 headless Chrome at 1920 and 390 pixels covered the home hub, Longmont landing and podcast pages, Superior's Nov 20 story and Erie's Dec 1 episode. Checked pages fit the viewport and loaded images had no broken references. All eight city sites returned a branded 404 for an unknown path. The November Boulder recovery passed on its home, episode and missing page at both widths. The newly deployed Longmont Arts and Lafayette council episode pages, Nederland home and Lafayette/Nederland missing pages also passed at both widths. |
@@ -39,6 +39,10 @@ The installed wizard from that earlier signed draft used a cached transcript of 
 
 A separate operator check ran the pinned `install.ps1` with `-AppDir` pointing to a fresh application directory and `-Ref e382e8beacebc25ae08facd6143f003b3ff658de`. The test used short Windows temporary paths and isolated the application, profile and runtime. The installed recap module matched tagged Git blob `88f5143bf8e7c72db95d6d95fd143671f0e69fa0`. The desk answered HTTP 200 on `127.0.0.1:8874` before it was stopped. The operator verified yt-dlp against an official public recording and confirmed that the existing application and user PATH remained unchanged.
 
+The corrected pinned installation then ran the automatic Erie check with review-only mode disabled and output confined to loopback. The run verified its partial Whistle checkpoint against the original CivicClerk audio and resumed from 279 of 315 chunks, completing the 760-segment transcript. Runtime logs confirmed DeepSeek V4.1 Flash 1017 through Ollama for recap and judging, the native Claude article skill, and Gemini 3.8 Flash TTS for voice.
+
+The native run and its guard exited 0 at 5:29:51 p.m. Mountain on Dec 2, followed by the independent verifier at 5:29:53 p.m. Both native outputs passed their checks and were published in the isolated desk. The loopback home page, one-item RSS feed and MP3 returned HTTP 200. The 2,390,561-byte MP3 fully decoded to 298.740 seconds and matched SHA-256 `629137bb9daa1b5b489944a34c2601659bab173d258c2d85f19b994d958e2e65`.
+
 ## Live city publication checks
 
 The scheduled configuration and the publication results are recorded independently. The acceptance check compares each touched city's public RSS GUIDs with its prior feed, fetches the story and episode, matches the MP3 and caption bytes to the approved files, and verifies that the audio decodes and the chapter times fit.
@@ -57,7 +61,7 @@ At 5:02:32 p.m. Mountain on Dec 2, all eight public RSS feeds returned HTTP 200.
 
 ## Open at the December 2 checkpoint
 
-The corrected installed Erie automatic run still needs a checked article and a terminal receipt for the isolated run. Lyons playback verification requires the public enclosure URL to serve the corrected audio. Verification of publicly downloadable release assets follows authorized publication.
+The Lafayette motion-result check still needs the default route with full production context. Lyons playback verification requires the public enclosure URL to serve the corrected audio. Verification of publicly downloadable release assets follows authorized publication.
 
 ## Exact signed Windows candidate
 
