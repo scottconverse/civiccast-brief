@@ -103,11 +103,14 @@ Hugging Face settings, the hub cache is under `%USERPROFILE%\.cache\huggingface\
 when copying a working cache. The dependency's token file can live beside the cache, so back
 up the model files without copying account credentials.
 
-If the cache is missing, first look for a known working copy. For a new download, accept the
-terms for [speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1)
-and [segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0). Use an authorized
-Hugging Face read token provisioned privately for the download process. In that process,
-turn off offline mode so pyannote can cache the model and its dependencies.
+If the cache is missing, first look for a verified copy of the exact working cache. For a new
+download, accept the terms for [speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1)
+and [segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0). The pinned
+`pyannote.audio` 4.0.7 loader also resolves PLDA files from
+[speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1).
+Accept that repository's access terms as well. Use an authorized Hugging Face read token
+provisioned privately for the download process.
+In that process, turn off offline mode so pyannote can cache the model and its dependencies.
 
 ```powershell
 $env:HF_HUB_OFFLINE = '0'
@@ -121,10 +124,22 @@ WAV with two speakers and an output path in a working folder.
 .\.venv\Scripts\python.exe -m civiccast_brief.speech diarize sample.wav diarization-check.json
 ```
 
-The proof is an exit code of 0 and speaker turns in the JSON, using the job's cache. A missing
+Check for exit code 0 and distinct labels at the known speaker times in the JSON. A missing
 model or a failed inference is reported in the meeting log. The run can continue with
 caption and record-based speaker naming. Check the cache after migrating the run account,
 recreating the environment, or cleaning disks.
+
+### December 2 production cache recovery
+
+The recovered cache passed the native offline command under the production Windows account.
+The ordinary meeting reader accepted three spans with distinct labels for the two known speakers
+on the 18.514-second test clip. This check exercised the restored dependency on the same
+default model used by the scheduled jobs.
+
+- The 3.1 pipeline configuration came from the Pyannote authors' MIT-licensed official mirror and matched the upstream Git blob. [Pyannote pipeline mirror](https://github.com/pyannote/hf-speaker-diarization-3.1)
+- The MIT-licensed segmentation checkpoint by Hervé Bredin and the pyannote.audio authors came from the pinned Mila distribution and matched the official upstream SHA-256. [Official segmentation record](https://huggingface.co/pyannote/segmentation-3.0), [Mila third-party notices](https://github.com/island-io/mila/blob/b6e4548a69b6e32b0bd2fbc02f3723eb05d37d9d/THIRD_PARTY_NOTICES.md)
+- The WeSpeaker embedding came from the official Pyannote repository under CC BY 4.0. Credit goes to the Pyannote and WeSpeaker authors and the VoxCeleb dataset creators. [Official WeSpeaker record](https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM)
+- BUT Speech@FIT's two CC BY 4.0 PLDA files matched the official Community-1 checksums. The PLDA source record credits Jiangyu Han and Petr Pálka for the Pyannote integration. [Producer's pinned PLDA license](https://huggingface.co/BUT-FIT/diarizen-wavlm-large-s80-md/blob/6285693ddd5b38e8229acb93f864f3d04a82bee1/plda/LICENSE), [PLDA source and credits](https://github.com/findit-studio/diaric/blob/main/models/plda/SOURCE.md)
 
 ## Nightly backup
 

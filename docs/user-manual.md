@@ -8,8 +8,9 @@ This manual covers **CivicCast Brief 1.0.0**. It has five parts:
 4. [Technical users](#4-technical-users): install, commands, settings files, hosting and the PC worker.
 5. [Architecture](#5-architecture): how the parts fit, with diagrams.
 
-The step-by-step setup guide is [set-up-a-city.md](set-up-a-city.md). This manual explains the
-whole program and points to that guide for exact command options.
+Start with [your first meeting](#your-first-meeting). The [City Setup guide](set-up-a-city.md)
+has detailed settings. See [Technical operations](../ops/README.md) for schedules, hosting,
+backups and recovery, and the [Technical guide](technical-guide.md) for how the parts fit together.
 
 ---
 
@@ -31,14 +32,12 @@ It then builds a **city website** with the stories, an audio player, transcript 
 topic and monthly archive pages, search, a sitemap and a podcast feed. An example is live at
 [longmont.civiccastbrief.org](https://longmont.civiccastbrief.org).
 
-### What it will not do
+### How to check a brief
 
-- It does not make things up. A checker drops any claim, number or name that is not in the
-  meeting's own words or documents.
-- It does not guess who is speaking. A speaker is named only when a city record prints the name
-  (the roll call, the member list, the agenda, the packet or the minutes). Everyone else stays
-  "unknown".
-- It is not a full newsroom. There are no beats, opinion pieces, records requests or ads.
+Open an article citation to the meeting timestamp or document page. Speaker names come from
+official records such as a roll call, agenda or minutes. Unverified speakers stay anonymous.
+Automated checks catch unsupported details. Read the cited passage and check the **Problems**
+list before publishing a test item.
 
 ### What you need
 
@@ -59,26 +58,20 @@ The desk's **This computer** page checks all of this on your PC: ffmpeg, yt-dlp,
 with the writer model, Claude Code and its sign-in, and a voice engine. Each row says what it
 found and what to do about anything missing.
 
-### Your first hour
+### Your first meeting
 
-1. **Set up the program.** Follow [How to set up](#2-how-to-set-up): install it, open the desk,
-   and let the setup wizard make a first city. That part has the install steps; this manual
-   repeats none of them here.
-2. **Finish on Everything works.** The wizard's last page reads this computer and every city's
-   files and shows one line for each thing: **This computer**, the **Windows task**, then per
-   city **Sources** (how many, each READ), **Rosters** (files and members), **Test brief** (the
-   test meeting waiting in Items), **Every week** (the schedule and its next run), and
-   **Website** (none, or built and when). Each line is OK or Needs work with one sentence and a
-   link to the page that fixes it. A website chosen before any brief is published shows
-   "The website is built after you publish a brief on the desk." — that is not a problem; the
-   site appears after the first brief is published.
-3. **Find your city's sources.** On the desk, go to **Sources > Find a city's sources**. Type the
-   city's name and state (and its website if you know it), press **Search**, tick what it found,
-   and press **Add**.
-4. **Check them.** Press **Check all sources**. Each body (council, board, commission) shows
-   READ with its newest meeting, or NOT READ with the reason.
-5. **Run the week.** Run the weekly command (see [The weekly run](#the-weekly-run)), or ask your
-   technical person to schedule it. New meetings appear on the desk.
+1. **Install and sign in.** Run the [signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe) for your user. Open
+   **CivicCast Brief desk** from the Start menu and create your first local account.
+2. **Check your computer.** Open **This computer**. Resolve any missing tools, then confirm
+   your writing and voice selections. The article skill uses Claude Code.
+3. **Add a city and check its sources.** Go to **Sources > Find a city's sources**. Search by
+   city and state, select the matches, press **Add**, then choose **Check all sources**.
+   **READ** shows the latest discovered meeting. **NOT READ** gives the reason to investigate.
+4. **Test one meeting.** Run **Test one meeting** in setup. Open the episode and article
+   under **Items**, and follow a citation from each. Use **Problems** to see failed checks.
+   Test items stay in review, and the test does not build or update a public site.
+5. **Confirm and schedule.** Review **Everything works**, then choose your website and
+   schedule when you are ready. In the automatic weekly run, items that pass can publish.
 
 ---
 
@@ -104,18 +97,13 @@ found and what to do about anything missing.
 
 The installers run for your user and require no administrator rights.
 
-**From a release (the easy way).**
-
-1. Download `CivicCastBrief-Setup-1.0.0.exe` from
-   [the release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0).
-2. Run Setup. Its digital signature names Scott Converse. The release includes
-   `SHA256SUMS.txt` if you want to verify your download.
+1. Download the [signed CivicCastBrief-Setup-1.0.0.exe](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe).
+2. Run Setup. Its digital signature names Scott Converse. You can compare the file's SHA-256 with the [release checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/SHA256SUMS.txt).
 3. Open **CivicCast Brief desk** from the Start menu.
 
-For the script installer, unpack `civiccast-brief-install-v1.0.0.zip` from the same release and
-double-click `install.cmd`. Both installers fetch the version named in the release. The Setup
-uninstaller removes the program and shortcut. It keeps `Documents\CivicCast Brief`, including
-your desk database and city files.
+The [pinned 1.0.0 script ZIP](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/civiccast-brief-install-v1.0.0.zip) includes `install.cmd`. Unpack it and double-click the command.
+Both installers fetch the version in the [v1.0.0 release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0). The Setup uninstaller removes the program and shortcut.
+It keeps `Documents\CivicCast Brief`, including your desk database and city files.
 
 Setup checks Windows Smart App Control before it installs. If enforcement is on, Setup stops
 and explains that Windows would block the Python runtime it needs.
@@ -177,7 +165,7 @@ available for recovery. See [backup and recovery](../ops/README.md#nightly-backu
 
 ```mermaid
 flowchart TD
-    A["Install<br/>release zip, or one command"] --> B["Open the desk<br/>desk.cmd"]
+    A["Install<br/>signed Windows Setup"] --> B["Open the desk<br/>Start menu or desk.cmd"]
     B --> C["Setup wizard<br/>this computer, models and voices"]
     C --> D["Add a city<br/>find and check its sources"]
     D --> E["Test<br/>newest meeting, held for review"]
@@ -220,9 +208,9 @@ story). Each item is in one state:
 | killed | will not run until it is edited or redrafted | no |
 | published | out on the site | yes |
 
-**Auto-publish is always on.** An item that passes every check is published as soon as the
-weekly run makes it. An item that fails a check is held in review and never goes out by itself.
-Your job is mostly the Problems list.
+During an automatic weekly run, an item that passes its checks can publish. A failed check
+leaves the item in review and visible on **Problems**. Use **Test one meeting** or run the
+weekly command with `--review-only` to keep checked results in review for an editor.
 
 ### The buttons
 
@@ -343,6 +331,9 @@ are shown too.
 ---
 
 ## 4. Technical users
+
+Use the [Technical guide](technical-guide.md) for the pipeline architecture and the
+[operations manual](../ops/README.md) for running and maintaining a deployment.
 
 ### Install
 

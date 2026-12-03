@@ -7,7 +7,7 @@
 <meta name="description" content="CivicCast Brief turns a city's public meeting videos and documents into cited news stories, a two-host podcast and a static city website. Self-hosted, Windows-first, Apache-2.0.">
 <meta name="theme-color" content="#2340c4">
 <meta property="og:title" content="CivicCast Brief">
-<meta property="og:description" content="Public meeting video in, cited news story and podcast out. Every paragraph links to the second it was said.">
+<meta property="og:description" content="Read or hear what your local government decided, with citations to meeting video and official documents.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://scottconverse.github.io/civiccast-brief/">
 <meta property="og:image" content="https://scottconverse.github.io/civiccast-brief/assets/shots/site-home.webp">
@@ -43,11 +43,10 @@
 <main id="main">
   <section class="hero" id="top">
     <div class="wrap">
-      <p class="eyebrow"><span class="dot" aria-hidden="true"></span>Version 0.6.1 · open source · Windows 11</p>
+      <p class="eyebrow"><span class="dot" aria-hidden="true"></span>Version 1.0.0 · open source · Windows 11</p>
       <h1>What did your city government <em>just do?</em></h1>
-      <p class="lede">CivicCast Brief reads a city's public meeting videos, agendas, packets and minutes, then writes a
-        <strong>news story</strong>, a <strong>recap</strong> and a <strong>two-host podcast episode</strong> for each
-        meeting. Every paragraph, vote and quote links to the second in the video where it was said.</p>
+      <p class="lede">Read what your city decided, hear the meeting in a two-host podcast, and follow the evidence.
+        CivicCast Brief turns public recordings and city documents into cited reporting, with links to the video timestamp or document page.</p>
       <div class="ctas">
         <a class="btn btn-primary" href="https://longmont.civiccastbrief.org">See the live Longmont site <span class="arrow" aria-hidden="true">→</span></a>
         <a class="btn btn-ghost" href="#start">Install on Windows</a>
@@ -104,8 +103,8 @@
   <section class="band" id="towns">
     <div class="wrap">
       <p class="kicker">Live towns</p>
-      <h2>Eight Colorado towns, published every week.</h2>
-      <p class="intro">Each card opens that town's site: its stories, audio and podcast feed, built by the weekly run.</p>
+      <h2>Reporting from eight Colorado communities.</h2>
+      <p class="intro">Open a city site for its stories, meeting audio and podcast feed.</p>
       <div class="deploy">
         <div class="card">
           <span class="tag tag-ok">Live</span>
@@ -168,7 +167,7 @@
       <ol class="steps steps-2" start="5" style="counter-reset: s 4">
         <li><h3>Write</h3><p>A news story and a two-host podcast script, both written from the recap.</p></li>
         <li><h3>Check</h3><p>A checker compares every sentence to the record and drops what it cannot find.</p></li>
-        <li><h3>Desk</h3><p>Items that pass go out. Items that fail wait on the editor's Problems list.</p></li>
+        <li><h3>Desk</h3><p>In automatic mode, passing items can publish. Failed checks appear in the editor's Problems list.</p></li>
         <li><h3>Publish</h3><p>Audio with chapters, the static site and the feed, deployed to your host.</p></li>
       </ol>
     </div>
@@ -177,7 +176,7 @@
   <section class="band" id="features">
     <div class="wrap">
       <p class="kicker">Features</p>
-      <h2>Built to be checked, not just read.</h2>
+      <h2>Follow the evidence behind the story.</h2>
       <div class="caps">
         <article class="cap">
           <div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg></div>
@@ -187,7 +186,7 @@
         <article class="cap">
           <div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg></div>
           <h3>A checker for every draft</h3>
-          <p>The recap, story and podcast script are each checked against the record. A claim that is not there does not reach the page.</p>
+          <p>Checks compare the recap, story and podcast script with the source record. Editors can open the citations and inspect flagged drafts in the desk.</p>
         </article>
         <article class="cap">
           <div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 14h5"/></svg></div>
@@ -335,7 +334,7 @@
       <div class="arch-notes">
         <p><b>Python 3.12 with uv.</b> One package with a command per step: city, meeting, script, article, review, audio, site, weekly and station.</p>
         <p><b>No API key.</b> Claude is called through <code>claude -p</code> on a subscription; other bodies can use any model in Ollama.</p>
-        <p><b>Diagrams in the manual.</b> The <a href="https://github.com/scottconverse/civiccast-brief/blob/main/docs/user-manual.md#5-architecture">architecture section</a> has the pipeline, the parts, an item's life on the desk and the station with a PC worker.</p>
+        <p>Read the <a href="https://github.com/scottconverse/civiccast-brief/blob/main/docs/technical-guide.md">technical guide</a> for the pipeline, the editor desk and the station with a PC worker.</p>
       </div>
     </div>
   </section>
@@ -346,12 +345,15 @@
         <p class="kicker">Quick start</p>
         <h2>Install it on a Windows PC.</h2>
         <ol>
-          <li><p><b>Install.</b> Download <code>civiccast-brief-install-v0.6.1.zip</code> from the
-            <a href="https://github.com/scottconverse/civiccast-brief/releases/latest">latest release</a>,
-            unpack it and double-click <code>install.cmd</code>. It installs uv, Python packages, ffmpeg
-            and yt-dlp for your user, with no administrator rights, and writes <code>desk.cmd</code>.
+          <li><p><b>Install.</b> Download and run the signed <code>CivicCastBrief-Setup-1.0.0.exe</code>
+            from the <a href="https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe">signed Setup download</a>.
+            It installs uv, Python packages, ffmpeg and yt-dlp for your user, with no administrator rights.
+            For the script installer, download and unpack
+            <a href="https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/civiccast-brief-install-v1.0.0.zip"><code>civiccast-brief-install-v1.0.0.zip</code></a>
+            and run <code>install.cmd</code>.
             The one-line command below does the same from the newest code on <code>main</code>.</p></li>
-          <li><p><b>Open the desk.</b> Double-click <code>desk.cmd</code>. Your browser opens the desk; make the first account.</p></li>
+          <li><p><b>Open the desk.</b> Choose <b>CivicCast Brief desk</b> from the Start menu or run
+            <code>desk.cmd</code>. Create your first account in the desk.</p></li>
           <li><p><b>Find your city.</b> On <b>Sources</b>, search for the city, tick what it found, then <b>Check all sources</b>.</p></li>
           <li><p><b>Run the week.</b> Run the weekly command, or schedule it. New meetings appear on the desk.</p></li>
         </ol>
@@ -420,23 +422,24 @@
   <section class="band alt" id="status">
     <div class="wrap">
       <p class="kicker">Status</p>
-      <h2>Early, working, and honest about the gaps.</h2>
-      <p class="intro"><a href="https://github.com/scottconverse/civiccast-brief/releases/tag/v0.6.1">Version 0.6.1</a>. The whole pipeline runs every week for eight real Colorado towns. Some outside services are not connected yet.</p>
+      <h2>What's available in version 1.0.</h2>
+      <p class="intro"><a href="https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0">Version 1.0.0 release notes and downloads</a>.</p>
+      <p>The November 16 Lyons story and feed are available. The last public audio download check still returned the previous episode audio after the correction.</p>
       <div class="status">
         <div class="col yes">
           <h3>Works today</h3>
           <ul>
-            <li>Eight Colorado town sites, built and deployed by the weekly run.</li>
+            <li>Live reporting sites and podcast feeds for eight Colorado communities.</li>
             <li>The editor desk with sign-in, auto-publish that holds failed items, Unpublish, Kill and Redraft.</li>
-            <li>A weekly run that resumes after a stop and retries only what failed.</li>
-            <li>The Windows installer, tested on a fresh Windows runner on GitHub.</li>
+            <li>A weekly run that can resume completed work and report failures for follow-up.</li>
+            <li>Signed Windows Setup tested for clean installation, a seeded upgrade and uninstall.</li>
             <li>Tests on Windows and Ubuntu for every code change.</li>
           </ul>
         </div>
         <div class="col not">
           <h3>Not yet</h3>
           <ul>
-            <li>No Apple Podcasts or Spotify listing. The feed is ready for both.</li>
+            <li>No Apple Podcasts or Spotify listing. You can subscribe using the RSS address.</li>
             <li>Email sign-up code exists but is not connected to a sending account, and is not on the Longmont site.</li>
             <li>The Hostinger guide has not been run on a Linux server.</li>
             <li>Built and tested for Windows. The Dia2 voice engine needs an NVIDIA GPU; the weekly voice runs on Gemini or LFM3 on the CPU.</li>
@@ -458,7 +461,10 @@
       <div class="contrib" id="contribute">
         <a href="https://github.com/scottconverse/civiccast-brief/issues"><b>Report a problem</b><span>Open an issue on GitHub.</span></a>
         <a href="https://github.com/scottconverse/civiccast-brief/releases"><b>Releases</b><span>Notes for each version.</span></a>
-        <a href="https://github.com/scottconverse/civiccast-brief/blob/main/docs/set-up-a-city.md"><b>Set up a city</b><span>The step-by-step guide.</span></a>
+        <a href="https://github.com/scottconverse/civiccast-brief/blob/main/docs/set-up-a-city.md"><b>Set up a city</b><span>Connect sources and test a meeting.</span></a>
+        <a href="https://github.com/scottconverse/civiccast-brief/blob/main/ops/README.md"><b>Technical operations</b><span>Schedules, hosting, backups and recovery.</span></a>
+        <a href="https://github.com/scottconverse/civiccast-brief/blob/main/docs/technical-guide.md"><b>Technical guide</b><span>Architecture and how evidence becomes a brief.</span></a>
+        <a href="https://github.com/scottconverse/civiccast-brief/blob/main/docs/release-1.0-acceptance.md"><b>Release acceptance</b><span>Installer and live-city verification.</span></a>
       </div>
     </div>
   </section>

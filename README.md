@@ -1,9 +1,9 @@
 # CivicCast Brief
 
-CivicCast Brief answers one question for a town: *what did my local government just do?* It reads a city's public meeting videos, agendas, packets and minutes, and makes a cited recap, a news story and a two-host podcast episode for each meeting.
-Every paragraph, vote and quote links to the second in the video where it was said. It then builds a static city website with a podcast feed. Version 1.0.0.
+CivicCast Brief turns public meetings into reporting residents can check. It reads registered recordings, agendas, packets and minutes when available.
+Readers get a source-linked recap, a cited article and a two-host episode with chapters, a transcript and an RSS feed. Follow a citation to the video timestamp or document page.
 
-[Website](https://scottconverse.github.io/civiccast-brief/) · [Live sites](https://civiccastbrief.org): Longmont, Boulder, Louisville, Lafayette, Lyons, Nederland, Superior and Erie, Colo. · [User manual](docs/user-manual.md) · [Set up a city](docs/set-up-a-city.md) · [Releases](https://github.com/scottconverse/civiccast-brief/releases)
+[Product website](https://scottconverse.github.io/civiccast-brief/) · [Live Colorado sites](https://civiccastbrief.org/) · [Download signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe) · [User manual](docs/user-manual.md) · [Technical operations](ops/README.md)
 
 ## Published Townlight shared importer
 
@@ -31,7 +31,7 @@ captions through its existing paths.
    captions, by transcribing the audio on your own machine. A speaker is named only when a city
    record prints the name.
 3. Fills each body's roster from the meeting's own records, then writes a recap and a news story.
-   A checker drops any claim, number or name that is not in the meeting's own words or documents.
+   Automated checks flag unsupported claims, numbers and names against the meeting record.
 4. Writes a two-host podcast script for Pat and Alex and renders it with Gemini TTS, with LFM3 on
    the PC as the fallback; Dia2 and Chatterbox are also available.
 5. Builds a static city site: stories with a picture on each card, an audio player with volume and
@@ -39,8 +39,9 @@ captions through its existing paths.
    podcast feed.
 6. Deploys the site to Cloudflare Pages and the audio to R2, or copies both to any web server.
 
-Editors work in the desk, a local web app (double-click `desk.cmd`). An item that passes every check
-is published on its own; editors can edit, unpublish, hold or kill anything from the desk.
+Editors work in the desk, a local web app. In automatic weekly runs, items that pass the checks can
+publish. Failed items remain visible for review. The setup wizard's **Test one meeting** keeps both
+items in review. Editors can read the source, edit a draft, unpublish an item or hold it for follow-up.
 
 The weekly run keeps to a time budget: `--time-budget-hours` (6 by default, `0` for none) stops it
 starting new meetings once that time has passed, and the meetings it does not reach wait for the
@@ -48,11 +49,9 @@ next run. On one PC, weekly runs take turns for Claude, so there is one Claude r
 
 ## Quick start
 
-On Windows 11, download and run the signed `CivicCastBrief-Setup-1.0.0.exe` from
-[the release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0).
-Setup installs for your user and adds **CivicCast Brief desk** to the Start menu. The release
-also includes `civiccast-brief-install-v1.0.0.zip` for users who prefer `install.cmd`.
-Both installers download the version named in the release.
+On Windows 11, run the [signed Setup executable](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe). It installs for your user and adds **CivicCast Brief desk** to the Start menu.
+To use the script installer, download the [pinned 1.0.0 ZIP](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/civiccast-brief-install-v1.0.0.zip), unpack it and run `install.cmd`.
+The [v1.0.0 release notes](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0) and [SHA-256 checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/SHA256SUMS.txt) cover the tagged downloads.
 
 Or, with one command (which installs the newest code on `main`):
 
@@ -68,8 +67,11 @@ the PC; an NVIDIA GPU is needed only for the optional Dia2 and Chatterbox engine
 
 ## Documentation
 
-- [User manual](docs/user-manual.md): new users, how to set up, editors, technical users and the architecture.
-- [Set up a city](docs/set-up-a-city.md): install, city folder, weekly run, hosting, station.
+- [User manual](docs/user-manual.md) for your first meeting, the desk and editorial review.
+- [Set up a city](docs/set-up-a-city.md) for sources, city settings, the weekly job and hosting.
+- [Technical operations](ops/README.md) for scheduling, backups, recovery and deployment.
+- [Technical guide](docs/technical-guide.md) for the architecture, source capture, evidence and publication.
+- [Release acceptance](docs/release-1.0-acceptance.md) for the installer and live-city checks.
 - [Voice bake-off](docs/voice-bakeoff.md): how the engines were compared, and what runs today.
 - [Staging](docs/staging.md): run a change on a copy (Dev, then Test) before the live sites.
 - [Email sign-up](docs/email-signup.md) and [podcast directories](docs/podcast-directories.md).
@@ -77,9 +79,14 @@ the PC; an NVIDIA GPU is needed only for the optional Dia2 and Chatterbox engine
 
 ## Project status
 
-Version 1.0.0. Actively developed. The weekly run publishes eight live Colorado town sites
-(Longmont, Boulder, Louisville, Lafayette, Lyons, Nederland, Superior and Erie). Built and tested
-on Windows 11.
+Version 1.0.0 has eight public Colorado sites. Each has its own publication history and feed.
+
+[Longmont](https://longmont.civiccastbrief.org/) · [Boulder](https://boulder.civiccastbrief.org/) · [Louisville](https://louisville.civiccastbrief.org/) · [Lafayette](https://lafayette.civiccastbrief.org/) · [Lyons](https://lyons.civiccastbrief.org/) · [Nederland](https://nederland.civiccastbrief.org/) · [Superior](https://superior.civiccastbrief.org/) · [Erie](https://erie.civiccastbrief.org/)
+
+The final signed Setup passed clean installation, desk startup, a seeded upgrade from 0.6.1
+and uninstall on hosted Windows. The [release acceptance record](docs/release-1.0-acceptance.md)
+records the remaining public verification. The corrected November 16 Lyons audio is at
+the media origin. The last check of the public download still returned the older file.
 
 Not yet:
 
