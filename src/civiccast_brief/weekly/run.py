@@ -65,6 +65,7 @@ from civiccast_brief.script.writer import (
     render_txt,
     save_script,
 )
+from civiccast_brief.site.build import is_site_output
 from civiccast_brief.site.model import CITY_FILE, ROSTER_FILE, STORIES_DIR
 from civiccast_brief.weekly import rosterfill
 from civiccast_brief.weekly.documents import DOCUMENTS_NAME, write_documents
@@ -1280,17 +1281,22 @@ def publish(
         state.save()
         log.append((f"{meeting_id}: built episode {name}", False))
     log.extend(_publish_stories(steps, site, state, items, runs, published, ids))
-    has_stories = any((site.episodes / STORIES_DIR).glob("*.json"))
-    if not has_stories and not any(
-        p.name not in (CITY_FILE, ROSTER_FILE) for p in site.episodes.glob("*.json")
+    if (
+        not is_site_output(site.out)
+        and not any((site.episodes / STORIES_DIR).glob("*.json"))
+        and not any(p.name not in (CITY_FILE, ROSTER_FILE) for p in site.episodes.glob("*.json"))
     ):
-        # Nothing approved yet is the desk doing its job, not a failed build.
+        # Skip an initial empty site. An existing site needs a fresh build to withdraw old URLs.
         log.append(
             ("site: not built: no episode is published yet; approve items on the desk", False)
         )
         return log
     argv = ["build", "--episodes", str(site.episodes), "--out", str(site.out), "--stills"]
-    _call(steps.site, [*argv, "--base-url", site.base_url], "site build")
+    _call(
+        steps.site,
+        [*argv, "--base-url", site.base_url, "--publisher-db", str(settings.db)],
+        "site build",
+    )
     log.append((f"site: built into {site.out}", False))
     return log
 

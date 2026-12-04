@@ -5,6 +5,7 @@
 <h2>Weekly job</h2>
 {% if notice %}<p class="notice{% if notice_bad %} error{% endif %}" role="{{ 'alert' if notice_bad else 'status' }}">{{ notice }}</p>{% endif %}
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+{% if weekly_summary %}{% include "weekly_summary.html" %}{% endif %}
 {% if editable %}
 <h3>Test one meeting</h3>
 <p>Runs the newest meeting from the last {{ days }} days, the same way the weekly job does: captions,

@@ -441,7 +441,8 @@ NEWS_WEIGHTS: tuple[tuple[int, re.Pattern[str], bool], ...] = (
         100,
         re.compile(
             r"\b(resign|resignation|resigned|step(?:s|ped)? down|"
-            r"removed from|expelled|recall)\b",
+            # Removing an item from consent is procedure, not removing an official.
+            r"removed from(?!\s+(?:the\s+)?(?:consent\s+)?agenda\b)|expelled|recall)\b",
             re.IGNORECASE,
         ),
         False,

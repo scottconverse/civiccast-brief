@@ -44,10 +44,11 @@ function wrap(city: CityConfig, inner: string): string {
   );
 }
 
-export function confirmMail(city: CityConfig, confirmUrl: string): MailBody {
-  const subject = `Confirm your ${city.title} emails`;
+export function confirmMail(city: CityConfig, confirmUrl: string, purpose: "episodes" | "newsletter" = "episodes"): MailBody {
+  const what = purpose === "newsletter" ? "with the editor-curated weekly newsletter" : "each time a new episode is posted";
+  const subject = `Confirm your ${city.title}${purpose === "newsletter" ? " weekly newsletter" : " emails"}`;
   const text = [
-    `Someone asked to get an email from ${city.title} each time a new episode is posted.`,
+    `Someone asked to get an email from ${city.title} ${what}.`,
     "",
     "If that was you, confirm here:",
     confirmUrl,
@@ -59,7 +60,7 @@ export function confirmMail(city: CityConfig, confirmUrl: string): MailBody {
   ].join("\n");
   const html = wrap(
     city,
-    `<p>Someone asked to get an email from ${escapeHtml(city.title)} each time a new episode is posted.</p>` +
+    `<p>Someone asked to get an email from ${escapeHtml(city.title)} ${what}.</p>` +
       `<p>If that was you, confirm here:</p>` +
       `<p><a href="${escapeHtml(confirmUrl)}" style="${BUTTON}">Confirm my sign-up</a></p>` +
       `<p style="${SMALL}">Or copy this link into your browser:<br>${escapeHtml(confirmUrl)}</p>` +

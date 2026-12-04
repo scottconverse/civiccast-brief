@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Weekly newsletter</h2>
+<p>Your masthead, list and revenue belong to your local publication. Build an edition from published local reporting, check the preview, then test it before scheduling.</p>
+{% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+{% if issue.attention %}<p class="notice error" role="alert">{{ issue.attention }}</p>{% endif %}
+{% if issue.sponsor and issue.sponsor.invoice_url %}<p><a href="{{ issue.sponsor.invoice_url }}">Open publisher invoice/payment link</a> (private editor reference)</p>{% endif %}
+<nav aria-label="Editions"><a href="{{ root }}/newsletter">New edition</a>{% for saved in editions %} · <a href="{{ root }}/newsletter/issues/{{ saved.id }}">{{ saved.title }}</a>{% endfor %}</nav>
+<form action="{{ root }}/newsletter/save" method="post">
+  <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="issue_id" value="{{ issue.id or issue.issue_id or '' }}">
+  <label for="masthead">Local publication masthead</label><input class="wide" id="masthead" name="masthead" required value="{{ issue.masthead or '' }}">
+  <label for="title">Edition subject / title</label><input class="wide" id="title" name="title" required value="{{ issue.title or '' }}">
+  <label for="intro">Editor's introduction</label><textarea id="intro" name="intro">{{ issue.intro or '' }}</textarea>
+  <h3>Choose published local items</h3>
+  <p>Select the local reporting to include, then set its order. Position 1 leads. Evidence links stay with each item.</p>
+  {% if not catalog %}<p>No published inputs available at {{ source_dir }}. Publish and export local items first; configure the city's Website base URL for working reader links.</p>{% endif %}
+  {% for item in catalog %}<fieldset><legend>{{ item.title }}</legend>
+  <label><input type="checkbox" name="choose_{{ item.id }}" {% if item.id in selected %}checked{% endif %}> Include {{ item.title }}</label>
+  <label for="order_{{ item.id }}">Reading order (1 = lead)</label><input id="order_{{ item.id }}" type="number" name="order_{{ item.id }}" min="1" value="{{ selected.get(item.id, loop.index) }}">
+  <p>{{ item.dek }} <a href="{{ item.url }}">Read published item</a></p>
+  <p>Evidence: {% for cite in item.evidence %}<a href="{{ cite.url }}">{{ cite.label or 'Evidence' }}</a> {% endfor %}</p></fieldset>{% endfor %}  {% if funding.enabled %}
+  <fieldset><legend>Optional labeled newsletter sponsor</legend><p>Approval and dates are required for sponsor placement. Leave the name blank for an editorial-only edition.</p>
+    {% set sponsor = issue.sponsor or {} %}
+    {% for key,label in [('name','Sponsor name'),('text','Sponsor message'),('url','Sponsor website URL'),('starts_at','Start (ISO date/time with timezone)'),('ends_at','Expiry (ISO date/time with timezone)'),('invoice_url',"Publisher's invoice or payment link (optional)")] %}
+    <label for="sponsor_{{ key }}">{{ label }}</label><input class="wide" id="sponsor_{{ key }}" name="sponsor_{{ key }}" value="{{ sponsor[key] or '' }}">{% endfor %}
+    <label><input type="checkbox" name="sponsor_approved" {% if sponsor.approved %}checked{% endif %}> I approve this labeled placement</label>
+  </fieldset>
+  {% else %}<p>Funding is disabled. This edition contains your editorial content with no commercial elements.</p>{% endif %}
+  <p><button type="submit" class="primary">Save edition</button></p>
+</form>
+{% if issue.id %}
+<h3>Check exactly what readers receive</h3>
+<p><a href="{{ root }}/newsletter/issues/{{ issue.id }}/preview">Open mobile-friendly email preview</a>. The same renderer supplies the test message and scheduled issue. Delivery adds each reader's unsubscribe link.</p>
+<form method="post" action="{{ root }}/newsletter/issues/{{ issue.id }}/test"><input type="hidden" name="token" value="{{ token }}">
+  <label for="email">Controlled test inbox</label><input id="email" type="email" name="email" required><button>Send test to self</button>
+  <p class="muted">Isolated testing uses a local SMTP mail sink. Set NEWSLETTER_TEST_TO to your controlled inbox; NEWSLETTER_SMTP_HOST defaults to 127.0.0.1 and NEWSLETTER_SMTP_PORT to 1025.</p>
+</form>
+<form method="post" action="{{ root }}/newsletter/issues/{{ issue.id }}/schedule"><input type="hidden" name="token" value="{{ token }}">
+  <label for="due_at">Delivery date and time (this computer's timezone)</label><input id="due_at" type="datetime-local" name="due_at" required><button>Schedule confirmed newsletter subscribers</button>
+  <p>Readers must separately request and confirm this weekly editorial newsletter. Episode-alert readers are never silently added. Export makes this edition's public page available immediately; delivery and the archive listing wait for the scheduled time. The delivery worker and site publishing must be configured before hosted delivery.</p>
+</form>
+<form method="post" action="{{ root }}/newsletter/issues/{{ issue.id }}/export"><input type="hidden" name="token" value="{{ token }}"><button>Export due editions and funding pages locally</button></form>
+<p>The isolated export goes to the desk's <code>newsletter-export</code> folder. Normal site publishing reads editions directly from the desk database.</p>
+<p>Public issue archive: <code>/newsletter/</code>. Each edition is proof of its labeled placement; the local publisher supplies invoices and receives payments directly.</p>
+{% endif %}
+<details><summary>Publisher funding settings (optional)</summary>
+<form method="post" action="{{ root }}/newsletter/funding"><input type="hidden" name="token" value="{{ token }}">
+<label><input type="checkbox" name="enabled" {% if funding.enabled %}checked{% endif %}> Enable sponsorship and public rate card</label>
+<label for="contact">Booking/request contact (email or contact instructions)</label><input class="wide" id="contact" name="contact" value="{{ funding.contact }}">
+{% set placement = funding.placements[0] if funding.placements else {} %}
+{% for key,label in [('name','Placement name'),('description','Public placement description'),('price','Locally set price (include currency and period)'),('sponsor','Site sponsor name'),('text','Site sponsor message'),('url','Site sponsor URL'),('starts_at','Start (ISO date/time with timezone)'),('ends_at','Expiry (ISO date/time with timezone)'),('invoice_url',"Publisher's invoice/payment link (optional)")] %}
+<label for="funding_{{ key }}">{{ label }}</label><input class="wide" id="funding_{{ key }}" name="{{ key }}" value="{{ placement[key] or '' }}">{% endfor %}
+<label><input type="checkbox" name="site" {% if placement.site %}checked{% endif %}> Also show this site placement during its dates</label>
+<label><input type="checkbox" name="approved" {% if placement.approved %}checked{% endif %}> I approve this site placement</label>
+<button>Save funding settings</button><p>The public rate card is exported at /sponsorship/; approved, active site placement at /sponsorship/placements.html. With funding disabled these commercial pages are removed at export.</p>
+</form></details>
+{% endblock %}
+
+

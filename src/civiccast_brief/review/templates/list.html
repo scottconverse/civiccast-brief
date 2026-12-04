@@ -27,6 +27,7 @@
   &middot; {% if job.scheduled %}next run {{ job.next_at|when }}{% else %}schedule off{% endif %}{% if job.publish_at %} &middot; <strong>publish queued</strong> for {{ job.publish_at|when }}{% endif %}
   &middot; <a href="{{ root }}/runs">Weekly job and Run now</a></p>
 {% endif %}
+{% if weekly_summary %}{% include "weekly_summary.html" %}{% endif %}
 <h3>Problems ({{ problems|length }})</h3>
 {% if problems %}
 <ul class="problems">

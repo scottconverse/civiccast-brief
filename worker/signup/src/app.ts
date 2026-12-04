@@ -26,6 +26,7 @@ type Status = "pending_confirmation" | "confirmed" | "unsubscribed";
 interface Row {
   id: string;
   city: string;
+  purpose: "episodes" | "newsletter";
   email_sealed: string;
   status: Status;
   unsubscribed_at: string | null;
@@ -104,6 +105,9 @@ async function subscribe(request: Request, env: AppEnv, nowMs: number): Promise<
   const slug = field(form, "city");
   const city = Object.hasOwn(env.CITIES, slug) ? env.CITIES[slug] : undefined;
   if (!city) return page("Unknown city", "<p>This sign-up form is not set up for that city.</p>", 400);
+  const purpose = field(form, "purpose") || "episodes";
+  if (purpose !== "episodes" && purpose !== "newsletter") return badLink("Unknown email purpose.");
+  if (purpose === "newsletter" && !city.newsletterFeed) return badLink("Newsletter sign-up is not enabled for this city.");
   // A bot that fills the hidden field gets the normal answer and nothing else happens.
   if (field(form, "website") !== "") return checkEmailPage(city);
 
@@ -123,7 +127,7 @@ async function subscribe(request: Request, env: AppEnv, nowMs: number): Promise<
     return page("Too many tries", `<p>Please wait an hour and try again.</p>${backLink(city)}`, 429, city.title);
   }
 
-  const id = await subscriptionId(env.TOKEN_KEY, email, slug);
+  const id = await subscriptionId(env.TOKEN_KEY, email, purpose === "newsletter" ? `${slug}:newsletter` : slug);
   const row = await env.DB.prepare("SELECT status FROM subscriptions WHERE id = ?")
     .bind(id)
     .first<{ status: Status }>();
@@ -143,9 +147,9 @@ async function subscribe(request: Request, env: AppEnv, nowMs: number): Promise<
       .run();
   } else {
     await env.DB.prepare(
-      "INSERT INTO subscriptions (id, city, email_sealed, status, created_at, confirm_sent_at) VALUES (?, ?, ?, 'pending_confirmation', ?, ?)",
+      "INSERT INTO subscriptions (id, city, email_sealed, status, created_at, confirm_sent_at, purpose) VALUES (?, ?, ?, 'pending_confirmation', ?, ?, ?)",
     )
-      .bind(id, slug, sealed, now, now)
+      .bind(id, slug, sealed, now, now, purpose)
       .run();
   }
 
@@ -154,7 +158,7 @@ async function subscribe(request: Request, env: AppEnv, nowMs: number): Promise<
     action: "confirm",
     issued_at: Math.floor(nowMs / 1000),
   });
-  const mail = confirmMail(city, `${env.PUBLIC_URL}/confirm?t=${encodeURIComponent(token)}`);
+  const mail = confirmMail(city, `${env.PUBLIC_URL}/confirm?t=${encodeURIComponent(token)}`, purpose);
   try {
     await env.EMAIL.send({
       to: email,
@@ -176,7 +180,7 @@ async function subscribe(request: Request, env: AppEnv, nowMs: number): Promise<
 }
 
 async function loadRow(env: AppEnv, id: string): Promise<Row | null> {
-  return env.DB.prepare("SELECT id, city, email_sealed, status, unsubscribed_at FROM subscriptions WHERE id = ?")
+  return env.DB.prepare("SELECT id, city, purpose, email_sealed, status, unsubscribed_at FROM subscriptions WHERE id = ?")
     .bind(id)
     .first<Row>();
 }
@@ -210,7 +214,7 @@ async function confirm(request: Request, env: AppEnv, nowMs: number, url: URL): 
     // Mail scanners open links. Only a button press confirms.
     return page(
       "Confirm your sign-up",
-      `<p>Press the button to get an email from ${escapeHtml(city.title)} each time a new episode is posted.</p>` +
+      `<p>Press the button to get an email from ${escapeHtml(city.title)} ${row.purpose === "newsletter" ? "with the editor-curated weekly newsletter" : "each time a new episode is posted"}.</p>` +
         `<form method="post" action="/confirm"><input type="hidden" name="t" value="${escapeHtml(token)}">` +
         `<button type="submit">Confirm my sign-up</button></form>`,
       200,
@@ -224,7 +228,7 @@ async function confirm(request: Request, env: AppEnv, nowMs: number, url: URL): 
     .run();
   return page(
     "You are signed up",
-    `<p>You will get an email each time a new episode is posted. Every email has an unsubscribe link.</p>${backLink(city)}`,
+    `<p>You will get ${row.purpose === "newsletter" ? "the editor-curated weekly newsletter" : "an email each time a new episode is posted"}. Every email has an unsubscribe link.</p>${backLink(city)}`,
     200,
     city.title,
   );
@@ -244,7 +248,7 @@ async function unsubscribe(request: Request, env: AppEnv, nowMs: number, url: UR
   if (request.method !== "POST") {
     return page(
       "Unsubscribe",
-      `<p>Press the button to stop getting emails from ${escapeHtml(city.title)}.</p>` +
+      `<p>Press the button to stop getting ${row.purpose === "newsletter" ? "weekly newsletter" : "episode alert"} emails from ${escapeHtml(city.title)}.</p>` +
         `<form method="post" action="/unsubscribe"><input type="hidden" name="t" value="${escapeHtml(token)}">` +
         `<button type="submit">Unsubscribe</button></form>`,
       200,
@@ -339,7 +343,7 @@ export async function runSender(
       `SELECT f.city, f.guid, f.title, f.link, f.description, s.id AS sid, s.email_sealed
        FROM feed_items f
        JOIN feed_state st ON st.city = f.city AND f.seen_at > st.baseline_at
-       JOIN subscriptions s ON s.city = f.city AND s.status = 'confirmed' AND s.confirmed_at < f.seen_at
+       JOIN subscriptions s ON s.city = f.city AND s.purpose = 'episodes' AND s.status = 'confirmed' AND s.confirmed_at < f.seen_at
        LEFT JOIN deliveries d ON d.city = f.city AND d.guid = f.guid AND d.subscription_id = s.id
        WHERE f.seen_at > ? AND (d.status IS NULL OR (d.status = 'failed' AND d.attempts < ?))
        ORDER BY f.seen_at, s.id

@@ -85,6 +85,9 @@ staff contact details; the city setup writes it again.
 4. After the intended deploy, compare the local and public feed by episode link and inspect
    the new episode page and audio enclosure. If a public result differs immediately after a
    deploy, compare the deployment-specific Pages URL with the custom domain and check again.
+5. When the last published item is withdrawn, the publisher rebuilds an existing site.
+   Check that the home page loads, the old item URL is gone, and search and the feed are empty.
+   A city that has never built a site still waits for its first published item.
 
 ## Speaker model cache
 
