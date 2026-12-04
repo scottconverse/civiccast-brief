@@ -1,0 +1,96 @@
+{
+  "result": "PASS",
+  "candidate_head": "489b06361a1751a4ec5662f1b6efeea6a2674fd8",
+  "candidate_source_sha256": {
+    "review/newsletter.py": "9d5f1af72ad7066d9ca8e106a476915a54d294c01689ab1a26d742edbdaf8eaf",
+    "review/newsletter_routes.py": "1af572e229c8287e1f62be0989851afee6c1302dba2ac7a35bd04d1c1ec70b0f",
+    "review/sponsorship.py": "5a2fcbc1e08d4770d885f36541a95aeb1293fd60524db5973a45c0b0c2ee4f70",
+    "review/web.py": "1e699aa070d079460bf2e801b4baee82e67bd0eb847923b47aff66fa0b19bba5",
+    "site/build.py": "ad5a431796d97f6dd691b5dfec5b0b3d49ff4953d71d89a1c1ab583337e6add3",
+    "site/publisher.py": "18166834c9ca70f54deb0a2589afdd2f21a821a32df2a9ea529bf122a20bc29b"
+  },
+  "started_at": "2026-12-04T00:55:47.984262+00:00",
+  "finished_at": "2026-12-04T00:55:59.484794+00:00",
+  "source": "C:\\dev\\civiccast-brief-scratch\\weekly-real\\live\\episodes",
+  "source_json_sha256": {
+    "2026-11-16-longmont-library-advisory-board.json": "b086b8fabe7da103db8e4de1c3c9c3006c9598ab09946047f2cbaaf62ae837e2",
+    "2026-11-16-longmont-museum-advisory-board-november-2026.json": "17366bbcba49b756579df9a6763c1bfe3fab6f46f9b37437f5e370d1ef94693d",
+    "2026-11-16-longmont-museum-advisory-board.json": "ca881d56f86d1b9890d5a238abf528c2e361728e8c7b8cba2a7a787dc2fd3c0e",
+    "2026-11-17-longmont-city-council.json": "5ad900ec4b61da72a5e503fb5a4fa873baf10963dafb063933fa87b09ed0f290",
+    "2026-11-17-longmont-weekly-roundup.json": "32a0c3914976a4ca9dff3e4ce03928e4f47a0920b72eca00e6c97785907bf519",
+    "2026-11-18-longmont-board-of-education.json": "6acd7ca369437f335e055fb532f05615175948a1b66d2180fbdfd004b77df108",
+    "2026-11-18-longmont-planning-and-zoning-commission.json": "9cc1bd8405b7693e4554e9e663e7f280974516e4b3d33f639406c1f1adc56763",
+    "2026-11-19-longmont-art-in-public-places-commission.json": "c65bb748dd27e12414dc73810e457c0440041305f4c7ff6ffebb37ebde69277c",
+    "2026-12-01-longmont-city-council.json": "c6a07fbf7a291662a918ca7f99186781c563d22415531d5a24a120ef37a9f651",
+    "city.json": "af9778558bcf4e1c0bc000eaf5cf2c29c78746359b02f4c919a1b9903f867884",
+    "stories\\30wbdpug544.json": "e91028b8c0ce68d602b3a548941cb5ff19b72a3e7747fbdb13a99d9b9faea73d",
+    "stories\\5ckzcsfavv4.json": "7c7e92031cfd278d0f734642d81d50e159dab74496f4f31fc59299a1315749bc",
+    "stories\\g4k0dhs02mc.json": "f55d5b17d41fc9fdad91aaf7faa8abb9a456292982a9be4ad599abeed6e763c3",
+    "stories\\ibi2r3a18se.json": "ec4d8a15a68a5b1df9a5dd9e66dad732ba44b013341fce03bca3232294d23f0f",
+    "stories\\okynvn0hyfg.json": "94d3e9496154cbab509067ed3a61fed793b43c3adf159ab31526cdfb0898456c",
+    "stories\\vimeo-svvsd-1251412192.json": "7ffb5fb414d9565aa9497b63b0cfc9bbfd52c1e3c294d536163dbee6114ece58",
+    "stories\\yuacmyf7lcu.json": "2d6f7582563a15845dd04f04111bbab1b3f476e755b2fc406a958bf9e671a365",
+    "stories\\zvyteck1uey.json": "8f6279dbf515a661ab6c4199f759682249f1c725cc6f41d4d8abf0c8e5f591b0"
+  },
+  "ownership": {
+    "pid": 78612,
+    "started_at": "2026-12-04T00:55:47.984262+00:00",
+    "smtp_port": 51669,
+    "ownership": "all SMTP/HTTP listeners owned by acceptance script process; loopback only",
+    "expected_terminal": "two captured MIME messages and JSON report; listeners closed",
+    "cancellation": "terminate this identified script process; listeners close with process",
+    "disk_free_bytes": 38519042048
+  },
+  "operators": [
+    {
+      "operator": "publisher",
+      "account": "publisher@operator.example.test",
+      "db": "C:\\dev\\civiccast-brief-scratch\\newsletter-acceptance-20261203-d\\publisher\\desk.db",
+      "smtp_recipient": "publisher@controlled.example.test",
+      "issue_id": "f56bc2a3ab774e518453086ba193c0a2",
+      "ordered_items": [
+        "2026-12-01-longmont-city-council",
+        "2026-11-17-longmont-city-council"
+      ],
+      "evidence_links": 118,
+      "funding_enabled": true,
+      "archive_url": "http://127.0.0.1:51671/newsletter/f56bc2a3ab774e518453086ba193c0a2/",
+      "scheduled_at": "2026-12-04T01:00:47.984262+00:00",
+      "test_mail_sha256": "51a08b9c496d9eb819a19b417107b00c67b2d742e9230b27382c8979adc7590c",
+      "preview_sha256": "02f7fa59064f1909bae2e62d010b168f1ca69bcf277f25ba08244c316246d507",
+      "intro": "Hello, neighbors. Here are two council decisions to follow, with the official evidence beside each story.",
+      "http_port": 51671,
+      "public_pages": 48,
+      "checks": "authenticated assembly, SMTP MIME, exact editorial sections, controlled recipient, intro/masthead/evidence, explicit lead order, schedule/feed, normal build, archive HTTP, separate consent, funding parity"
+    },
+    {
+      "operator": "library",
+      "account": "library@operator.example.test",
+      "db": "C:\\dev\\civiccast-brief-scratch\\newsletter-acceptance-20261203-d\\library\\desk.db",
+      "smtp_recipient": "library@controlled.example.test",
+      "issue_id": "10d2d2ba440e4201a70a1ee00d73ed91",
+      "ordered_items": [
+        "2026-12-01-longmont-city-council",
+        "2026-11-17-longmont-city-council"
+      ],
+      "evidence_links": 118,
+      "funding_enabled": false,
+      "archive_url": "http://127.0.0.1:51709/newsletter/10d2d2ba440e4201a70a1ee00d73ed91/",
+      "scheduled_at": "2026-12-04T01:00:47.984262+00:00",
+      "test_mail_sha256": "49be0f44653764c1821a3bda54ec240370519ee0de2f996fda3ac62dd7a0f64f",
+      "preview_sha256": "d476ab8b2288f5d3b715e37180d37f443debbcdcae514a3daac9ac21f49db156",
+      "intro": "Hello, neighbors. Here are two council decisions to follow, with the official evidence beside each story.",
+      "http_port": 51709,
+      "public_pages": 48,
+      "checks": "authenticated assembly, SMTP MIME, exact editorial sections, controlled recipient, intro/masthead/evidence, explicit lead order, schedule/feed, normal build, archive HTTP, separate consent, funding parity"
+    }
+  ],
+  "limits": [
+    "Authenticated UI requests exercised through in-process ASGI TestClient; no visible browser usability study.",
+    "Real SMTP test-to-self delivered only to an owned loopback sink; no external provider or real inbox.",
+    "Scheduled confirmed-subscriber transport and consent separately covered by worker tests; this script verifies UI scheduling and normal publisher feed handoff.",
+    "Static site build clock advanced five minutes for due edition archive verification.",
+    "Official evidence URLs retained and compared; external recording/document availability not fetched.",
+    "No production publish, sponsor contact, payment, deployment or real subscriber email."
+  ]
+}
