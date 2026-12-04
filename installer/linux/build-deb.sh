@@ -49,5 +49,5 @@ Description: Local meeting journalism and publisher editor desk
 EOF
 # No postinstall scripts run a desk, open browsers, change user timers or touch credentials.
 dpkg-deb --root-owner-group --build "$package" "$out/civiccast-brief_${version}+native1_amd64.deb"
-sha256sum "$out"/*.deb > "$out/SHA256SUMS"
+(cd "$out" && sha256sum ./*.deb > SHA256SUMS)
 printf 'Built candidate %s\n' "$commit"
