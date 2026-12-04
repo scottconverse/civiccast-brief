@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from desk_signin import signed_in
+
+from civiccast_brief.review import store as review_store
+from civiccast_brief.review.store import ReviewStore
+from civiccast_brief.review.web import make_desk_app
+from civiccast_brief.station.runner import Schedule, Station
+
+
+def test_control_room_summarizes_the_latest_city_log(tmp_path, monkeypatch, article):
+    def time(at: str) -> str:
+        return datetime.fromisoformat(at).astimezone().isoformat()
+
+    city = tmp_path / "city"
+    city.mkdir()
+    logs = tmp_path / "live" / "logs"
+    logs.mkdir(parents=True)
+    with ReviewStore(tmp_path / "desk.db") as store:
+        monkeypatch.setattr(review_store, "_now", lambda: time("2026-12-02T16:15:02"))
+        previous = store.add_item(
+            meeting_id="earlier",
+            title="Council",
+            meeting_date="2026-12-01",
+            checks_passed=True,
+            auto_publish=True,
+        )
+        old_held = store.add_item(
+            meeting_id="old", title="Historical held item", meeting_date="2026-11-15"
+        )
+        store.hold(old_held.id)
+        monkeypatch.setattr(review_store, "_now", lambda: time("2026-12-03T06:47:32"))
+        published = store.add_item(
+            meeting_id="new",
+            title="Museum",
+            meeting_date="2026-11-16",
+            checks_passed=True,
+            auto_publish=True,
+        )
+        held = store.add_item(
+            meeting_id="roundup",
+            title="Weekly roundup",
+            meeting_date="2026-12-03",
+            kind="article",
+            article=article,
+            checks_passed=False,
+            auto_publish=True,
+        )
+        (logs / "2026-12-03_0600.log").write_text(
+            f"""2026-12-03T06:00:01 weekly run started
+staged item {published.id}
+staged article item {held.id} (review)
+skipped item {old_held.id} (old): status is held; only published items are exported
+unchanged live/episodes/old-council.json
+2026-12-01 City Council: done in an earlier run
+2026-12-02 Council: special session: not run: the portal lists no video for this meeting
+2026-12-02 Cancelled meeting: not run: the meeting was cancelled
+2026-12-03 Duplicate meeting: not run: another video of this meeting runs (unique)
+roundup: failed: roundup article stage failed
+2026-12-03T07:24:51 weekly run exit code 1
+2026-12-03T07:25:22 deploy exit code 0
+""",
+            encoding="utf-8",
+        )
+        (logs / "2026-12-04_0600.log").write_text(
+            "2026-12-04T06:00:01 weekly run started\n",
+            encoding="utf-8",
+        )
+        app = make_desk_app(store, city_dir=city)
+        client = signed_in(app)
+        page = client.get("/")
+        assert page.status_code == 200
+        block = page.text.split('aria-labelledby="weekly-summary-title">', 1)[1]
+        block = block.split("</section>", 1)[0]
+        assert "Newly published on the desk (1)" in block
+        assert f'href="/items/{published.id}"' in block
+        assert f'href="/items/{previous.id}"' not in block
+        assert "Held for review (1)" in block and f'href="/items/{held.id}"' in block
+        assert "Historical held item" not in block
+        assert "Waiting for evidence or audio (1)" in block
+        assert "Council: special session" in block
+        assert "Needs attention (1)" in block and "roundup article stage failed" in block
+        assert "Processed in earlier runs (1)" in block and "2026-12-01 City Council" in block
+        assert "Website deployment reported successful." in block
+
+
+def test_weekly_job_keeps_its_summary_after_test_and_publish_runs(tmp_path):
+    city = tmp_path / "city"
+    city.mkdir()
+    with ReviewStore(tmp_path / "desk.db") as store:
+
+        def fake_run(argv, cwd, output):
+            if argv == ["weekly"]:
+                output("roundup: failed: script repair failed")
+                return 1
+            output("roundup: failed: output unrelated to the weekly run")
+            return 0
+
+        station = Station(
+            store.path,
+            [["weekly"]],
+            Schedule.parse("thursday", "06:00", "America/Denver"),
+            runner=fake_run,
+            scheduled=False,
+        )
+        weekly_id = station.run_once("schedule")
+        for _ in range(20):
+            station.run_once("test")
+        station.run_once("publish")
+        app = make_desk_app(store, city_dir=city, station=station)
+        page = signed_in(app).get("/runs")
+        assert page.status_code == 200
+        assert f'href="/runs/{weekly_id}">Run output' in page.text
+        assert "script repair failed" in page.text
+        assert "output unrelated" not in page.text
