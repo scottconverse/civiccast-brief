@@ -9,6 +9,16 @@ on:
         type: string
         required: false
         default: '47283663393'
+      resume_script_run:
+        description: Same-platform actual third script interrupted by relay configuration; no new script write
+        type: string
+        required: false
+        default: '47287486773'
+      platforms_json:
+        description: Native unresolved platforms only; default Mac reuses completed Linux evidence
+        type: string
+        required: false
+        default: '[{"os":"macos-15","platform":"macos","package":"macOS-arm64"}]'
 permissions:
   contents: read
   actions: read
@@ -22,13 +32,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        include:
-          - os: macos-15
-            platform: macos
-            package: macOS-arm64
-          - os: ubuntu-24.04
-            platform: ubuntu24
-            package: Ubuntu-24.04-amd64
+        include: ${{ fromJSON(inputs.platforms_json || (contains(github.event.head_commit.message, '[native-resume]') && '[{"os":"macos-15","platform":"macos","package":"macOS-arm64"}]') || '[{"os":"macos-15","platform":"macos","package":"macOS-arm64"},{"os":"ubuntu-24.04","platform":"ubuntu24","package":"Ubuntu-24.04-amd64"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 65
     steps:
@@ -53,6 +57,14 @@ jobs:
           run-id: ${{ inputs.resume_run || '47283663393' }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prior
+      - name: Download this platform's actual third script evidence
+        if: inputs.resume_script_run != '' || contains(github.event.head_commit.message, '[native-resume]')
+        uses: actions/download-artifact@v4
+        with:
+          name: relay-${{ matrix.platform }}-evidence
+          run-id: ${{ inputs.resume_script_run || '47287486773' }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prior-script
       - name: Install unchanged verified application package
         shell: bash
         run: |
@@ -82,6 +94,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           RELAY_PLATFORM: ${{ matrix.platform }}
           RESUME_RUN: ${{ inputs.resume_run || (contains(github.event.head_commit.message, '[native-resume]') && '47283663393') || '' }}
+          RESUME_SCRIPT_RUN: ${{ inputs.resume_script_run || (contains(github.event.head_commit.message, '[native-resume]') && '47287486773') || '' }}
         run: |
           export PYTHONDONTWRITEBYTECODE=1
           export PATH="$(cat "$RUNNER_TEMP/installed-tools.txt"):$PATH"
@@ -130,8 +143,18 @@ jobs:
           if [ -n "$RESUME_RUN" ]; then
             resume_args=(--resume-from "$RUNNER_TEMP/prior/full-meeting")
           fi
+          if [ -n "$RESUME_SCRIPT_RUN" ]; then
+            resume_args+=(--resume-script-from "$RUNNER_TEMP/prior-script/full-meeting")
+          fi
           "$py" ops/native/full-meeting-acceptance.py --model deepseek-v4.1-flash:1017-cloud --out "$RUNNER_TEMP/evidence/full-meeting" "${resume_args[@]}" > "$RUNNER_TEMP/evidence/full-meeting.log" 2>&1 || status=1
-          if [ -d "$RUNNER_TEMP/evidence/full-meeting/published-source" ]; then
+          if [ -n "$RESUME_SCRIPT_RUN" ]; then
+            "$py" - "$RUNNER_TEMP/evidence/full-meeting/reused-newsletter-evidence.json" <<'PY'
+          import json, pathlib, sys
+          record=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          assert record['status']=='verified_unchanged_prior_evidence'
+          assert record['new_emails_sent']==0 and record['new_clock_jobs_started']==0
+          PY
+          elif [ -d "$RUNNER_TEMP/evidence/full-meeting/published-source" ]; then
             "$py" ops/native/scheduled-newsletter.py --source "$RUNNER_TEMP/evidence/full-meeting/published-source" --out "$RUNNER_TEMP/evidence/scheduled-fresh-story" --city denver > "$RUNNER_TEMP/evidence/scheduled-fresh-story.log" 2>&1 || status=1
           else
             status=1

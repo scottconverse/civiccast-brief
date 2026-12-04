@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {open,seal,sha256} from './relay-crypto.mjs';
 import {summarizeProviderStream} from './relay-model.mjs';
+import {scriptCheckScope,promptScope,assertLineCheckBudget} from './relay-script-scope.mjs';
 
 const configPath = process.argv[2];
 const cfg = JSON.parse(fs.readFileSync(configPath,'utf8'));
@@ -17,7 +18,9 @@ if (cfg.repo !== repo || !/^native-relay\/[a-zA-Z0-9_-]{6,80}$/.test(cfg.branch)
   throw new Error('Workstation relay scope rejected');
 const state = {owner_pid:process.pid,started_at:new Date().toISOString(),repo,branch:cfg.branch,
   run_id:String(cfg.run_id),model:cfg.model,effort:'low',status:'running',requests:[],errors:[]};
-const seen = new Set(), counts = {macos:0,ubuntu24:0};
+const seen = new Set(), counts = {macos:{general:0,checks:0},ubuntu24:{general:0,checks:0}};
+const scriptPrompts = {macos:new Set(),ubuntu24:new Set()};
+const scriptSources = new Map();
 let stopping = false, controller;
 process.on('SIGTERM',()=>{stopping=true;controller?.abort();});
 process.on('SIGINT',()=>{stopping=true;controller?.abort();});
@@ -37,7 +40,57 @@ function rawBlob(sha){
   if(blob.encoding!=='base64'||blob.size>4*1024*1024)throw new Error('Relay blob encoding/size rejected');
   return Buffer.from(blob.content.replace(/\s/g,''),'base64');
 }
-function validate(envelope,filename){
+function rememberScript(envelope,plain,raw,record){
+  const aad=envelope.aad;
+  const lines=scriptCheckScope(plain,raw,cfg.model);
+  if(!lines.length)return;
+  for(const line of lines)scriptPrompts[aad.platform].add(line.prompt);
+  scriptSources.set(`${aad.run_id}/${aad.platform}/${aad.request_id}`,{
+    run_id:aad.run_id,platform:aad.platform,request_id:aad.request_id,
+    response_sha256:sha256(raw),response_commit:record.response_commit,
+    line_count:lines.length,branch:aad.branch,
+  });
+  fs.writeFileSync(path.join(root,'script-scope-provenance.json'),JSON.stringify([...scriptSources.values()],null,2));
+}
+function loadDeliveredScripts(){
+  const previousState=path.join(root,'state.json');
+  const previous=fs.existsSync(previousState)?JSON.parse(fs.readFileSync(previousState,'utf8')):null;
+  const receipts=[];
+  if(previous?.run_id===String(cfg.run_id))for(const record of previous.requests||[]){
+    state.requests.push(record);
+    if(record.inference_performed!==false&&['macos','ubuntu24'].includes(record.platform)){
+      const requestFile=path.join(root,record.platform,record.request_id,'request.json');
+      if(fs.existsSync(requestFile)){
+        const prompt=JSON.parse(fs.readFileSync(requestFile,'utf8')).messages?.[0]?.content||'';
+        const kind=prompt.startsWith('You check one line of a podcast script against the source claims.')?'checks':'general';
+        counts[record.platform][kind]++;
+      }
+    }
+    if(record.status==='delivered'&&record.response_commit)receipts.push({...record,run_id:previous.run_id,branch:previous.branch});
+  }
+  const saved=path.join(root,'script-scope-provenance.json');
+  if(fs.existsSync(saved))receipts.push(...JSON.parse(fs.readFileSync(saved,'utf8')));
+  for(const receipt of receipts){
+    const explicitlyApproved=(cfg.approved_prior_script_sources||[]).some(source=>
+      String(source.run_id)===receipt.run_id&&source.platform===receipt.platform&&
+      source.request_id===receipt.request_id&&source.response_sha256===receipt.response_sha256);
+    if((receipt.run_id!==String(cfg.run_id)&&!explicitlyApproved)||!receipt.response_commit||
+       !['macos','ubuntu24'].includes(receipt.platform)||!/^\w[\w-]{35}$/.test(receipt.request_id))continue;
+    const folder=path.join(root,receipt.platform,receipt.request_id);
+    const file=path.join(folder,'request-envelope.json');
+    if(!fs.existsSync(file)||!fs.existsSync(path.join(folder,'response.ndjson.gz')))continue;
+    const envelope=JSON.parse(fs.readFileSync(file,'utf8')),aad=envelope.aad;
+    if(aad.run_id!==receipt.run_id||aad.platform!==receipt.platform||aad.request_id!==receipt.request_id||
+       aad.repo!==repo||aad.branch!==receipt.branch||aad.model!==cfg.model||aad.kind!=='request')throw new Error('Saved script routing rejected');
+    const plain=open({privateKey:cfg.private_key,expectedSenderPublicKey:envelope.sender_public,aad,envelope});
+    if(sha256(plain)!==aad.request_sha256)throw new Error('Saved script request authentication/hash failed');
+    const raw=gunzipSync(fs.readFileSync(path.join(folder,'response.ndjson.gz')),{maxOutputLength:64*1024*1024});
+    if(sha256(raw)!==receipt.response_sha256)throw new Error('Saved script response hash differs from delivered receipt');
+    rememberScript(envelope,plain,raw,receipt);
+  }
+  state.script_scopes=[...scriptSources.values()];
+}
+function authenticate(envelope,filename){
   const aad=envelope.aad;
   if(aad.repo!==repo||aad.branch!==cfg.branch||aad.run_id!==String(cfg.run_id)||
      !['macos','ubuntu24'].includes(aad.platform)||aad.kind!=='request'||aad.model!==cfg.model||
@@ -47,6 +100,10 @@ function validate(envelope,filename){
     throw new Error('Request routing/age rejected');
   const plain=open({privateKey:cfg.private_key,expectedSenderPublicKey:envelope.sender_public,aad,envelope});
   if(plain.length>2*1024*1024||sha256(plain)!==aad.request_sha256)throw new Error('Request size/hash rejected');
+  return {aad,plain};
+}
+function validate(envelope,filename){
+  const {aad,plain}=authenticate(envelope,filename);
   const body=JSON.parse(plain);
   if(body.model!==cfg.model||body.think!=='low'||body.stream!==true||!Array.isArray(body.messages)||
      body.messages.length!==1||body.messages[0].role!=='user'||typeof body.messages[0].content!=='string'||
@@ -54,17 +111,24 @@ function validate(envelope,filename){
   const prompt=body.messages[0].content;
   if(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{25,}/.test(prompt))
     throw new Error('Potential secret material rejected before inference');
-  if(!/(Denver|Finance|Governance)/i.test(prompt))throw new Error('Prompt lacks approved public-case context');
-  if(++counts[aad.platform]>32)throw new Error('Per-platform request budget reached');
-  return {aad,plain};
+  const scope=promptScope(prompt,scriptPrompts[aad.platform]);
+  if(scope==='authenticated_script_line_check'){
+    const required=Math.max(0,...[...scriptSources.values()].filter(s=>s.platform===aad.platform).map(s=>s.line_count));
+    const clientLimit=Number(cfg.client_request_limit||32);
+    assertLineCheckBudget(required,clientLimit);
+    if(++counts[aad.platform].checks>128)throw new Error('Authenticated per-line model-check budget reached');
+  }else if(++counts[aad.platform].general>32)throw new Error('Per-platform generation request budget reached');
+  return {aad,plain,scope};
 }
 async function infer(envelope,filename){
-  const {aad,plain}=validate(envelope,filename);
+  let approved;
+  try{approved=validate(envelope,filename);}catch(error){error.relayGuard=true;throw error;}
+  const {aad,plain,scope}=approved;
   const folder=path.join(root,aad.platform,aad.request_id);fs.mkdirSync(folder,{recursive:true});
   fs.writeFileSync(path.join(folder,'request.json'),plain);
   fs.writeFileSync(path.join(folder,'request-envelope.json'),JSON.stringify(envelope));
   const record={platform:aad.platform,request_id:aad.request_id,request_sha256:aad.request_sha256,
-    queued_at:aad.created_at,started_at:new Date().toISOString(),status:'inferencing',model:cfg.model,effort:'low'};
+    queued_at:aad.created_at,started_at:new Date().toISOString(),status:'inferencing',model:cfg.model,effort:'low',scope,inference_performed:true};
   state.requests.push(record);save();
   controller=new AbortController();const deadline=setTimeout(()=>controller.abort(),1800000);
   let status,raw;
@@ -104,6 +168,32 @@ async function publishResponse(envelope,folder,record,raw,status,completed,compl
     message:`Authentic encrypted native inference ${aad.platform} ${aad.request_id}`,
     content:Buffer.from(JSON.stringify(reply)).toString('base64')});
   record.response_commit=responseCommit.commit.sha;record.status='delivered';save();
+  const requestPlain=fs.readFileSync(path.join(folder,'request.json'));
+  rememberScript(envelope,requestPlain,raw,record);
+  state.script_scopes=[...scriptSources.values()];save();
+}
+async function relayGuardError(envelope,filename,error){
+  // Authenticate the exact caller before publishing any error. This branch never
+  // calls Ollama, invents a verdict or treats a relay configuration error as HTTP from the provider.
+  const {aad,plain}=authenticate(envelope,filename);
+  const at=new Date().toISOString(),message=`Relay rejected before inference: ${error.message}`;
+  const raw=Buffer.from(JSON.stringify({error:message,relay_error:true,inference_performed:false})+'\n');
+  const payload={status:502,body_encoding:'gzip+base64',body_base64:gzipSync(raw).toString('base64'),
+    response_sha256:sha256(raw),request_sha256:aad.request_sha256,model:cfg.model,actual_model:null,
+    started_at:at,completed_at:at,relay_error:true,inference_performed:false,upstream_http_status:null,error:message};
+  const responseAAD={...aad,kind:'response',created_at:at};
+  const reply=seal({privateKey:cfg.private_key,recipientPublicKey:envelope.sender_public,aad:responseAAD,
+    plaintext:Buffer.from(JSON.stringify(payload))});
+  const folder=path.join(root,aad.platform,aad.request_id);fs.mkdirSync(folder,{recursive:true});
+  fs.writeFileSync(path.join(folder,'request.json'),plain);
+  fs.writeFileSync(path.join(folder,'request-envelope.json'),JSON.stringify(envelope));
+  fs.writeFileSync(path.join(folder,'response-envelope.json'),JSON.stringify(reply));
+  const result=api(`repos/${repo}/contents/responses/${aad.platform}/${aad.request_id}.json`,{
+    branch:cfg.branch,message:`Authenticated relay configuration error ${aad.platform} ${aad.request_id}`,
+    content:Buffer.from(JSON.stringify(reply)).toString('base64')});
+  state.requests.push({platform:aad.platform,request_id:aad.request_id,request_sha256:aad.request_sha256,
+    status:'relay_error_delivered',inference_performed:false,upstream_http_status:null,
+    relay_response_status:502,error:message,at,response_commit:result.commit.sha});save();
 }
 async function recoverSavedResponse(){
   if(!/^(macos|ubuntu24)\/[a-f0-9-]{36}$/.test(recovery))throw new Error('Recovery request identity rejected');
@@ -134,6 +224,9 @@ async function recoverSavedResponse(){
     'original_http_status_not_persisted_successful_completed_ollama_stream_relayed_as_200');
   state.status='recovered_same_call';
 }
+// Reconstruct scope from authenticated, delivered current-run responses before
+// replacing the process state file on a normal restart.
+loadDeliveredScripts();
 save();
 try{
   const run=api(`repos/${repo}/actions/runs/${cfg.run_id}`);
@@ -153,11 +246,13 @@ try{
       for(const file of files){
         if(seen.has(file.path)||replies.has(file.path))continue;
         seen.add(file.path);
-        await infer(JSON.parse(rawBlob(file.sha)),file.path);
+        const envelope=JSON.parse(rawBlob(file.sha));
+        try{await infer(envelope,file.path);}
+        catch(error){if(!error.relayGuard)throw error;await relayGuardError(envelope,file.path,error);}
         if(stopping)break;
       }
     }
-    if(!stopping)await sleep(15000);
+    if(!stopping)await sleep(5000);
   }
   if(!recovery)state.status=stopping?'stopped':'deadline_reached';
 }catch(error){state.status='failed';state.errors.push({at:new Date().toISOString(),type:error.name,message:error.message});}

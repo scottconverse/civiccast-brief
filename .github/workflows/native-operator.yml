@@ -21,7 +21,6 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/final" "$RUNNER_TEMP/evidence"
           uname -a > "$RUNNER_TEMP/evidence/platform.txt"
-          security find-identity -v -p codesigning > "$RUNNER_TEMP/evidence/signing-identities.txt"
           bash ops/macos/build.sh "$RUNNER_TEMP/final" > "$RUNNER_TEMP/evidence/build.log" 2>&1
       - name: Clean install native Mac package
         id: install

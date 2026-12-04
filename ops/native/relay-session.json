@@ -5,6 +5,6 @@
   "public_key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEACKVRlAklCzEPfIVa7beXTXmGnwcJT7g3FKkXn0HGijQ=\n-----END PUBLIC KEY-----\n",
   "model": "deepseek-v4.1-flash:1017-cloud",
   "created_at": "2026-12-04T06:41:46.631Z",
-  "max_requests_per_platform": 32,
+  "max_requests_per_platform": 128,
   "allowed_source": "DenverFinanceGovernance2025-03-25clip16783"
 }

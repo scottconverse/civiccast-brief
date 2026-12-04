@@ -22,6 +22,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -137,17 +138,47 @@ def downstream(
     source = out / "published-source"
     db = out / "desk.sqlite3"
     common = ["--recap", recap, "--roster", roster, "--documents", documents]
+    preserved_publication = (script_resume or {}).get("preserve_publication")
     article_ok = reuse_checked_article or run(
         "article-write",
         "article",
         ["write", *common, "--model", f"ollama:{model}", "--out", work / "article"],
     )
-    if article_ok:
+    if article_ok and not preserved_publication:
         article_ok = run("article-check", "article", ["check", *common, "--article", article])
     script_history = list((script_resume or {}).get("history", []))
     attempts_before = int((script_resume or {}).get("attempts_before", 0))
     script_ok = bool((script_resume or {}).get("checked", False))
     attempts = []
+    if (script_resume or {}).get("deterministic_script_reuse"):
+        check_args = [
+            "check",
+            "--recap",
+            recap,
+            "--roster",
+            roster,
+            "--script",
+            work / "script.json",
+        ]
+        script_ok = run(
+            "script-deterministic-recheck",
+            "script",
+            [*check_args, "--report", out / "script-deterministic-recheck-report.txt"],
+        )
+        if script_ok:
+            script_ok = run(
+                "script-resumed-model-check",
+                "script",
+                [
+                    *check_args,
+                    "--model-check",
+                    "--model",
+                    model,
+                    "--report",
+                    out / "script-resumed-model-check-report.txt",
+                ],
+            )
+        snapshot_script_attempt(out, work, "unchanged-actual-third-script")
     for index in range(attempts_before, 3):
         if script_ok:
             break
@@ -226,6 +257,9 @@ def downstream(
                 "new_attempts": attempts,
                 "maximum_total_writes": 3,
                 "checked_prior_script_reused": bool((script_resume or {}).get("checked")),
+                "actual_third_deterministic_script_reused": bool(
+                    (script_resume or {}).get("deterministic_script_reuse")
+                ),
             },
             indent=2,
         )
@@ -242,14 +276,16 @@ def downstream(
             (work / "audio" / name).is_file() and (work / "audio" / name).stat().st_size > 0
             for name in ("episode.mp3", "chapters.json", "transcript.vtt")
         )
-    publication = {"published_locally_only": False}
-    if article_ok:
+    publication = (
+        dict(preserved_publication) if preserved_publication else {"published_locally_only": False}
+    )
+    if article_ok and not preserved_publication:
         article_ok = run(
             "article-stage",
             "article",
             ["stage", *common, "--article", article, "--db", db, "--review-only"],
         )
-    if article_ok:
+    if article_ok and not preserved_publication:
         with ReviewStore(db) as store:
             items = store.list_items()
             assert len(items) == 1 and items[0].checks_passed
@@ -348,11 +384,199 @@ def downstream(
     }
 
 
-def resume_same_os(out: Path, prior: Path, model: str) -> int:
+def copy_actual_third_script(out: Path, prior: Path, manifest: dict, model: str) -> dict:
+    """Preserve the real deterministic-pass script interrupted by relay configuration."""
+    summary = json.loads((prior / "full-meeting-summary.json").read_text(encoding="utf-8"))
+    expected = "macos-" if platform.system() == "Darwin" else "linux-"
+    if (
+        not summary["platform"].lower().startswith(expected)
+        or summary["architecture"] != platform.machine()
+        or summary["explicit_test_model"] != model
+    ):
+        raise ValueError("Script resume requires this platform's actual authorized artifact")
+    for name in ("meeting/recap.json", "meeting/article.json", "official-documents.json"):
+        if hashlib.sha256((prior / name).read_bytes()).hexdigest() != manifest[name]:
+            raise ValueError("Actual script comes from different verified source evidence")
+    attempts = json.loads((prior / "script-attempt-manifest.json").read_text(encoding="utf-8"))
+    if (
+        attempts["prior_actual_writes"] != 2
+        or len(attempts["new_attempts"]) != 1
+        or attempts["new_attempts"][0]["attempt"] != 3
+    ):
+        raise ValueError(
+            "Script resume requires the third actual write; no fourth write is allowed"
+        )
+    stages = json.loads((prior / "downstream-stages.json").read_text(encoding="utf-8"))
+    writes = [
+        s
+        for s in stages
+        if s.get("command", [None] * 4)[2:4] == ["civiccast_brief.script", "write"]
+    ]
+    checks = [
+        s
+        for s in stages
+        if s.get("command", [None] * 4)[2:4] == ["civiccast_brief.script", "check"]
+    ]
+    if len(writes) != 1 or writes[0]["returncode"] != 0:
+        raise ValueError("Actual third script failed its deterministic gate; held, no fourth write")
+    if not checks or checks[-1]["returncode"] == 0:
+        raise ValueError("Expected the actual interrupted model check")
+    failure = checks[-1].get("failure_tail", "")
+    if not any(
+        marker in failure
+        for marker in (
+            "Authorized workstation inference HTTP 502",
+            "Relay client budget",
+            "Relay rejected before inference",
+        )
+    ):
+        raise ValueError("Model check did not fail at the documented relay transport boundary")
+    saved = out / "prior-script-evidence"
+    saved.mkdir()
+    for source in [
+        *prior.glob("*.log"),
+        *prior.glob("*.txt"),
+        prior / "full-meeting-summary.json",
+        prior / "downstream-stages.json",
+        prior / "script-attempt-manifest.json",
+    ]:
+        if source.is_file():
+            shutil.copyfile(source, saved / source.name)
+    for filename in ("script.txt", "script.json"):
+        shutil.copyfile(prior / "meeting" / filename, out / "meeting" / filename)
+        manifest[f"meeting/{filename}"] = hashlib.sha256(
+            (out / "meeting" / filename).read_bytes()
+        ).hexdigest()
+    prior_publication = summary["downstream"]["publication"]
+    if (
+        not summary["downstream"]["checked_article"]
+        or not prior_publication["published_locally_only"]
+    ):
+        raise ValueError(
+            "Original article/source publication did not pass; cannot reuse newsletter evidence"
+        )
+    shutil.copytree(prior / "published-source", out / "published-source")
+    shutil.copytree(prior / "desk-export", out / "prior-approved-desk-export")
+    for source in (prior / "published-source").rglob("*"):
+        if source.is_file():
+            relative = source.relative_to(prior)
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            if hashlib.sha256((out / relative).read_bytes()).hexdigest() != digest:
+                raise ValueError("Published-source bytes changed during evidence reuse")
+            manifest[str(relative)] = digest
+    publication = {
+        **prior_publication,
+        "source_dir": str(out / "published-source"),
+        "reused_from_actual_prior_run": str(prior),
+    }
+    return {
+        "attempts_before": 3,
+        "checked": False,
+        "history": [],
+        "deterministic_script_reuse": True,
+        "preserve_publication": publication,
+    }
+
+
+def reuse_scheduled_evidence(out: Path, prior: Path) -> dict:
+    """Bind the prior actual clock/mail evidence to the byte-identical published story."""
+    from civiccast_brief.review.newsletter import catalog
+
+    scheduled = prior.parent / "scheduled-fresh-story"
+    summary = json.loads((scheduled / "scheduled-summary.json").read_text(encoding="utf-8"))
+    if (
+        summary["status"] != "passed"
+        or summary["duplicate_sends"] != 0
+        or not all(
+            summary.get(key)
+            for key in (
+                "real_sqlite",
+                "candidate_worker",
+                "https_verification",
+                "clock_terminal_verified",
+                "servers_stopped",
+            )
+        )
+        or len(summary["events"]) != 2
+        or len(summary["mailbox_receipts"]) != 2
+    ):
+        raise ValueError("Prior scheduled delivery evidence is not complete")
+    ledgers = [event["ledger"] for event in summary["events"]]
+    if (
+        ledgers[0] != ledgers[1]
+        or len(ledgers[0]) != 2
+        or any(row["status"] != "sent" or row["attempts"] != 1 for row in ledgers[0])
+    ):
+        raise ValueError("Prior actual clock ledger does not prove single delivery")
+    source_hashes = {}
+    for source in (prior / "published-source").rglob("*"):
+        if source.is_file():
+            relative = source.relative_to(prior / "published-source")
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            if (
+                hashlib.sha256((out / "published-source" / relative).read_bytes()).hexdigest()
+                != digest
+            ):
+                raise ValueError(
+                    "Published source changed; prior newsletter proof cannot be reused"
+                )
+            source_hashes[str(relative)] = digest
+    feed = json.loads((scheduled / "archive/newsletter/issues.json").read_text(encoding="utf-8"))
+    origin = urllib.parse.urlsplit(feed["issues"][0]["url"])
+    base = f"{origin.scheme}://{origin.netloc}"
+    items = {item["id"]: item for item in catalog(out / "published-source", base)}
+    database = scheduled / "operator-newsletter.sqlite3"
+    with sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        issues = [json.loads(row[0]) for row in db.execute("SELECT payload FROM newsletter_issues")]
+    if len(issues) != 2 or {issue["funding_enabled"] for issue in issues} != {True, False}:
+        raise ValueError("Prior funded/library editions are missing")
+    for issue in issues:
+        if not issue["items"] or any(item != items.get(item["id"]) for item in issue["items"]):
+            raise ValueError("Prior newsletter selected different story/evidence content")
+    captures = {
+        entry["messageId"]: entry
+        for entry in (
+            json.loads(filename.read_text(encoding="utf-8"))
+            for filename in scheduled.glob("received-*.json")
+        )
+    }
+    receipts = {row["message_id"]: row for row in summary["mailbox_receipts"]}
+    if set(receipts) != {row["message_id"] for row in ledgers[0]}:
+        raise ValueError("Actual receipt message ids do not match the clock's delivery ledger")
+    for delivery in ledgers[0]:
+        receipt = captures[delivery["message_id"]]
+        if (
+            hashlib.sha256(receipt["mail"]["html"].encode()).hexdigest()
+            != receipts[delivery["message_id"]]["html_sha256"]
+        ):
+            raise ValueError("Prior independently received HTML hash differs")
+        entry = next(i for i in feed["issues"] if i["id"] == delivery["issue_id"])
+        unsubscribe = receipt["mail"]["headers"]["List-Unsubscribe"][1:-1]
+        if receipt["mail"]["html"] != entry["html"].replace(
+            "{{unsubscribe_url}}", unsubscribe.replace("&", "&amp;")
+        ):
+            raise ValueError("Received newsletter content differs from the actual issue feed")
+    target = out / "reused-scheduled-newsletter-evidence"
+    shutil.copytree(scheduled, target)
+    result = {
+        "status": "verified_unchanged_prior_evidence",
+        "prior_source": str(scheduled),
+        "new_emails_sent": 0,
+        "new_clock_jobs_started": 0,
+        "published_source_sha256": source_hashes,
+        "prior_due_at": summary["due_at"],
+        "prior_mailbox_receipts": summary["mailbox_receipts"],
+        "scope": "Actual earlier same-OS clock/HTTPS/SQLite/local-capture proof; combined across runs",
+    }
+    (out / "reused-newsletter-evidence.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result
+
+
+def resume_same_os(out: Path, prior: Path, model: str, script_prior: Path | None = None) -> int:
     """Reuse this platform's authentic passed evidence; generate a new script normally."""
     from civiccast_brief.meeting.granicus import parse_vtt
 
-    original = json.loads((prior / "full-meeting-summary.json").read_text())
+    original = json.loads((prior / "full-meeting-summary.json").read_text(encoding="utf-8"))
     expected = "macos-" if platform.system() == "Darwin" else "linux-"
     if platform.system() not in ("Darwin", "Linux") or not original["platform"].lower().startswith(
         expected
@@ -371,7 +595,7 @@ def resume_same_os(out: Path, prior: Path, model: str) -> int:
     work = out / "meeting"
     if work.exists():
         raise ValueError("Resume destination must be fresh")
-    recap = json.loads((prior / "meeting/recap.json").read_text())
+    recap = json.loads((prior / "meeting/recap.json").read_text(encoding="utf-8"))
     if not recap.get("claims"):
         raise ValueError("The source recap has no verified claims")
     caption = prior / "meeting/raw" / f"{CLIP}.captions.vtt"
@@ -450,7 +674,9 @@ def resume_same_os(out: Path, prior: Path, model: str) -> int:
                 (work / filename).read_bytes()
             ).hexdigest()
     script_resume = {"attempts_before": len(writes), "history": history, "checked": checked}
-    if not checked and len(writes) == 2:
+    if script_prior:
+        script_resume = copy_actual_third_script(out, script_prior, manifest, model)
+    if not script_prior and not checked and len(writes) == 2:
         # Scott authorized a changed editor approach after diagnosis of length-driven
         # padding. This is normal --feedback input, not a product prompt/check change.
         if not history:
@@ -474,6 +700,11 @@ def resume_same_os(out: Path, prior: Path, model: str) -> int:
     provenance["editor_guidance_changed_approach"] = script_resume.get(
         "editor_guidance_changed_approach", False
     )
+    provenance["actual_third_script_reused"] = str(script_prior) if script_prior else None
+    if script_prior:
+        provenance["reuse"] = (
+            "Same-OS verified recap/article and actual third deterministic-pass script; all model judgments run anew, no new draft"
+        )
     (out / "resumed-evidence.json").write_text(json.dumps(provenance, indent=2) + "\n")
     result = downstream(
         out,
@@ -484,11 +715,14 @@ def resume_same_os(out: Path, prior: Path, model: str) -> int:
         reuse_checked_article=True,
         script_resume=script_resume,
     )
+    newsletter_reuse = reuse_scheduled_evidence(out, script_prior) if script_prior else None
     summary = {
         "status": "local_meeting_flow_passed_newsletter_delivery_open"
         if result["passed"]
         else "blocked_downstream_quality_or_runtime_gate",
-        "full_end_to_end_passed": False,
+        "full_end_to_end_passed": bool(result["passed"] and newsletter_reuse),
+        "single_run_end_to_end": False,
+        "reused_scheduled_newsletter": newsletter_reuse,
         "platform": platform.platform(),
         "architecture": platform.machine(),
         "explicit_test_model": model,
@@ -496,8 +730,12 @@ def resume_same_os(out: Path, prior: Path, model: str) -> int:
         "capture": original["capture"],
         "reused_evidence": provenance,
         "downstream": result,
-        "open_outcomes": ["Fresh-story scheduled newsletter receipt"],
+        "open_outcomes": []
+        if result["passed"] and newsletter_reuse
+        else ["Unresolved stages shown in downstream results"],
     }
+    if result["passed"] and newsletter_reuse:
+        summary["status"] = "combined_same_os_acceptance_passed"
     (out / "full-meeting-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
     return 0 if result["passed"] else 1
@@ -519,12 +757,17 @@ def main():
         default=os.environ.get("NATIVE_TEST_MODEL"),
         help="Explicitly authorized isolated Ollama test model; no product default change",
     )
+    parser.add_argument(
+        "--resume-script-from",
+        type=Path,
+        help="Actual third deterministic-pass script interrupted by relay; no new write",
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     if args.resume_from:
         if not args.model:
             raise ValueError("Resume requires the explicitly authorized original model")
-        return resume_same_os(args.out, args.resume_from, args.model)
+        return resume_same_os(args.out, args.resume_from, args.model, args.resume_script_from)
     work = args.out / "meeting"
     assert not work.exists(), "Use fresh output: no prior transcripts or draft reuse"
     # These names/roles are transcribed from the official minutes' header. The
@@ -692,7 +935,7 @@ def main():
     elif (
         code == 0
         and complete_capture
-        and not json.loads((work / "recap.json").read_text()).get("claims")
+        and not json.loads((work / "recap.json").read_text(encoding="utf-8")).get("claims")
     ):
         summary["status"] = "blocked_no_verified_claims"
         summary["blocker"] = (

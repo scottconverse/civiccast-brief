@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
 import os
+import platform
 import smtplib
 from email import policy
 from email.message import EmailMessage
@@ -127,3 +130,75 @@ def test_script_attempt_evidence_survives_following_repair(full_meeting_acceptan
     full_meeting_acceptance.snapshot_script_attempt(tmp_path, work, "repair-1")
     assert (tmp_path / "script-attempts/initial/script.txt").read_text().startswith("Original")
     assert (tmp_path / "script-attempts/repair-1/script.txt").read_text().startswith("Later")
+
+
+@pytest.mark.parametrize("write_code", [0, 1])
+def test_transport_resume_preserves_third_script_and_never_allows_fourth_write(
+    full_meeting_acceptance, tmp_path, monkeypatch, write_code
+):
+    monkeypatch.setattr(full_meeting_acceptance.platform, "system", lambda: "Linux")
+    prior, out = tmp_path / "prior", tmp_path / "out"
+    (prior / "meeting").mkdir(parents=True)
+    (out / "meeting").mkdir(parents=True)
+    (prior / "full-meeting-summary.json").write_text(
+        json.dumps(
+            {
+                "platform": "Linux-native",
+                "architecture": platform.machine(),
+                "explicit_test_model": "authorized-model",
+                "downstream": {
+                    "checked_article": True,
+                    "publication": {"published_locally_only": True},
+                },
+            }
+        )
+    )
+    (prior / "published-source").mkdir()
+    (prior / "desk-export").mkdir()
+    (prior / "published-source/actual-item.json").write_text("unchanged source item")
+    manifest = {}
+    for name in ("meeting/recap.json", "meeting/article.json", "official-documents.json"):
+        (prior / name).write_bytes(b'"unchanged actual artifact bytes"')
+        manifest[name] = hashlib.sha256((prior / name).read_bytes()).hexdigest()
+    (prior / "script-attempt-manifest.json").write_text(
+        json.dumps(
+            {
+                "prior_actual_writes": 2,
+                "new_attempts": [{"attempt": 3}],
+            }
+        )
+    )
+    (prior / "downstream-stages.json").write_text(
+        json.dumps(
+            [
+                {
+                    "command": ["python", "-m", "civiccast_brief.script", "write"],
+                    "returncode": write_code,
+                },
+                {
+                    "command": ["python", "-m", "civiccast_brief.script", "check"],
+                    "returncode": 1,
+                    "failure_tail": "Relay client budget 32 cannot complete 51 authenticated script line checks",
+                },
+            ]
+        )
+    )
+    (prior / "meeting/script.txt").write_text("The preserved third actual draft")
+    (prior / "meeting/script.json").write_text("[]")
+    if write_code:
+        with pytest.raises(ValueError, match="held, no fourth write"):
+            full_meeting_acceptance.copy_actual_third_script(
+                out, prior, manifest, "authorized-model"
+            )
+    else:
+        result = full_meeting_acceptance.copy_actual_third_script(
+            out, prior, manifest, "authorized-model"
+        )
+        assert result["attempts_before"] == 3 and result["deterministic_script_reuse"]
+        assert (out / "meeting/script.txt").read_bytes() == (
+            prior / "meeting/script.txt"
+        ).read_bytes()
+        assert (
+            manifest["meeting/script.txt"]
+            == hashlib.sha256((prior / "meeting/script.txt").read_bytes()).hexdigest()
+        )

@@ -48,7 +48,7 @@ async function relay(body,res) {
       !Array.isArray(value.messages) || value.messages.some(m => typeof m.content !== 'string') ||
       (value.options?.num_ctx && value.options.num_ctx > 131072) ||
       (value.options?.num_predict && value.options.num_predict > 32000)) throw new Error('Unapproved model/request settings');
-  if (++count > Math.min(session.max_requests_per_platform || 32,32)) throw new Error('Relay request limit reached');
+  if (++count > Math.min(session.max_requests_per_platform || 32,128)) throw new Error('Relay request limit reached');
   const id = randomUUID(), created = new Date().toISOString();
   const requestHash = sha256(body);
   const aad = {repo,branch:session.branch,run_id:runId,platform,request_id:id,
@@ -90,12 +90,17 @@ async function relay(body,res) {
           throw new Error('Inference timestamps failed provenance validation');
         record.status = payload.status === 200 ? 'received' : 'upstream_error';
         Object.assign(record,{received_at:new Date().toISOString(),started_at:payload.started_at,
-          completed_at:payload.completed_at,response_sha256:payload.response_sha256,upstream_status:payload.status});
+          completed_at:payload.completed_at,response_sha256:payload.response_sha256,
+          upstream_status:payload.relay_error?null:payload.status,relay_response_status:payload.status,
+          actual_model:payload.actual_model||null,inference_performed:payload.inference_performed!==false,
+          relay_error:payload.relay_error===true});
         save();
-        if (payload.status !== 200) throw new Error(`Authorized workstation inference HTTP ${payload.status}`);
+        if (payload.status !== 200) throw new Error(payload.relay_error ?
+          String(payload.error||'Authorized relay configuration rejected before inference') :
+          `Authorized workstation inference HTTP ${payload.status}`);
         res.end(stream); return;
       }
-      await sleep(15000);
+      await sleep(5000);
     }
     throw new Error('Authorized workstation response exceeded 30-minute bound');
   } catch(error) {record.status='failed'; record.error=String(error.message); save(); throw error;}
