@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CivicCast Brief
+Comment=Open your local meeting and newsletter editor desk
+Exec=civiccast-brief desk
+Icon=applications-internet
+Terminal=false
+Categories=Office;News;
+StartupNotify=false
