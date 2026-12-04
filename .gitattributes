@@ -4,3 +4,4 @@ report-local-news/** text eol=lf
 ops/macos/** text eol=lf
 installer/linux/** text eol=lf
 ops/native/** text eol=lf
+ops/native/case/*.webm -text
