@@ -1290,7 +1290,11 @@ def publish(
         )
         return log
     argv = ["build", "--episodes", str(site.episodes), "--out", str(site.out), "--stills"]
-    _call(steps.site, [*argv, "--base-url", site.base_url], "site build")
+    _call(
+        steps.site,
+        [*argv, "--base-url", site.base_url, "--publisher-db", str(settings.db)],
+        "site build",
+    )
     log.append((f"site: built into {site.out}", False))
     return log
 

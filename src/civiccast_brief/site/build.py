@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from civiccast_brief.article.names import apply_fixes
-from civiccast_brief.site import graphics, images, seo, stills
+from civiccast_brief.site import graphics, images, publisher, seo, stills
 from civiccast_brief.site.feed import artwork_path, build_feed
 from civiccast_brief.site.model import Episode, InputError, SiteInput, Story, load_site_input
 from civiccast_brief.site.pages import (
@@ -160,6 +160,7 @@ def build_site(
     now: datetime | None = None,
     fetch_still: stills.Fetch | None = None,
     fetch_media: stills.MediaFetch | None = None,
+    publisher_db: Path | None = None,
 ) -> BuildReport:
     """Build the site. Raises InputError for bad input and ValueError for an unsafe output folder.
 
@@ -171,6 +172,7 @@ def build_site(
     if not site.episodes and not site.stories:
         raise InputError([f"{episodes_dir}: no approved episodes or stories to build"])
     stamp = now or datetime.now().astimezone()
+    publisher_pages = publisher.load(publisher_db, site.city.slug, stamp)
     requests: list[stills.StillRequest] = []
     for item in (*site.episodes, *site.stories):
         key = stills.still_key(item.video_url, item.media_url)
@@ -196,7 +198,10 @@ def build_site(
 
     env = make_environment(urls)
     for spec in pages:
-        context = {**spec.context, "scripts": list(spec.scripts)}
+        scripts = list(spec.scripts)
+        if publisher_pages.placements:
+            scripts.append("/assets/sponsorship.js")
+        context = {**spec.context, **publisher_pages.context, "scripts": scripts}
         html = render(env, spec.template, context)
         write_file(out_dir, _page_file(spec.path), html)
         files += 1
@@ -220,11 +225,14 @@ def build_site(
         write_file(out_dir, REDIRECTS_PATH, "\n".join(lines) + "\n")
         files += 1
 
+    publisher_files, publisher_excluded = publisher_pages.export(out_dir, site.city, stamp)
+    files += publisher_files
+
     return BuildReport(
         out_dir=out_dir,
         episodes=len(site.episodes),
         stories=len(site.stories),
-        excluded=site.excluded,
+        excluded=site.excluded + publisher_excluded,
         pages=tuple(spec.path for spec in pages),
         feed_items=len(site.episodes),
         files_written=files,

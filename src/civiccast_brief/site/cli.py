@@ -36,6 +36,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="public address of the site, such as https://longmont.civiccastbrief.org",
     )
     build.add_argument(
+        "--publisher-db",
+        type=Path,
+        help="local desk database for explicitly curated newsletters and optional funding",
+    )
+    build.add_argument(
         "--stills",
         action="store_true",
         help="take each meeting video's still image once (kept in <episodes>/stills) "
@@ -104,6 +109,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.base_url,
             fetch_still=stills.download if args.stills else None,
             fetch_media=stills.media_still if args.stills else None,
+            publisher_db=args.publisher_db,
         )
     except InputError as exc:
         for problem in exc.problems:
