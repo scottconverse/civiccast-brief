@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import datetime
 from pathlib import Path
 
@@ -143,10 +144,16 @@ def add_routes(app, state, read_form, bad_token, *, source_dir=None, test_transp
                 editions.schedule(issue_id, due.isoformat())
                 notice = "Edition scheduled for confirmed newsletter subscribers only. Export makes its public issue page available immediately; delivery and the archive listing wait until the scheduled time. The delivery worker must be running."
             elif action == "export":
-                out = state.store.path.parent / "site" / "out"
+                out = state.store.path.parent / "newsletter-export"
                 editions.export_archive(out, city=city_slug())
                 sponsorship.export_public(out, sponsorship.load(config_path))
-                notice = f"Exported public archive and enabled funding pages to {out}. This does not deploy the site."
+                assets = out / "assets"
+                assets.mkdir(exist_ok=True)
+                shutil.copyfile(
+                    Path(__file__).parents[1] / "site" / "static" / "sponsorship.js",
+                    assets / "sponsorship.js",
+                )
+                notice = f"Exported public archive and enabled funding pages to {out}. This isolated export does not deploy the site. Normal publishing includes editions directly from the desk database."
             else:
                 return PlainTextResponse("Not found", status_code=404)
             return page(editions.get(issue_id), notice=notice)

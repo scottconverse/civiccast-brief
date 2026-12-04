@@ -5,6 +5,7 @@
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 {% if issue.attention %}<p class="notice error" role="alert">{{ issue.attention }}</p>{% endif %}
+{% if issue.sponsor and issue.sponsor.invoice_url %}<p><a href="{{ issue.sponsor.invoice_url }}">Open publisher invoice/payment link</a> (private editor reference)</p>{% endif %}
 <nav aria-label="Editions"><a href="{{ root }}/newsletter">New edition</a>{% for saved in editions %} · <a href="{{ root }}/newsletter/issues/{{ saved.id }}">{{ saved.title }}</a>{% endfor %}</nav>
 <form action="{{ root }}/newsletter/save" method="post">
   <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="issue_id" value="{{ issue.id or issue.issue_id or '' }}">
@@ -40,6 +41,7 @@
   <p>Readers must separately request and confirm this weekly editorial newsletter. Episode-alert readers are never silently added. Export makes this edition's public page available immediately; delivery and the archive listing wait for the scheduled time. The delivery worker and site publishing must be configured before hosted delivery.</p>
 </form>
 <form method="post" action="{{ root }}/newsletter/issues/{{ issue.id }}/export"><input type="hidden" name="token" value="{{ token }}"><button>Export due editions and funding pages locally</button></form>
+<p>The isolated export goes to the desk's <code>newsletter-export</code> folder. Normal site publishing reads editions directly from the desk database.</p>
 <p>Public issue archive: <code>/newsletter/</code>. Each edition is proof of its labeled placement; the local publisher supplies invoices and receives payments directly.</p>
 {% endif %}
 <details><summary>Publisher funding settings (optional)</summary>

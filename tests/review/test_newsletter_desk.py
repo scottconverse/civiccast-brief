@@ -11,6 +11,7 @@ from civiccast_brief.review import sponsorship
 from civiccast_brief.review.newsletter import NewsletterStore
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.review.web import make_desk_app
+from civiccast_brief.site.build import build_site
 
 
 def test_editor_assembles_previews_tests_schedules_and_disables_funding(tmp_path, monkeypatch):
@@ -48,16 +49,20 @@ def test_editor_assembles_previews_tests_schedules_and_disables_funding(tmp_path
             "sponsor_name": "Local Books",
             "sponsor_text": "Your independent bookstore",
             "sponsor_url": "https://books.example.org",
+            "sponsor_invoice_url": "https://books.example.org/invoice/private",
             "sponsor_approved": "on",
             "sponsor_starts_at": (now - timedelta(days=1)).isoformat(),
             "sponsor_ends_at": (now + timedelta(days=5)).isoformat(),
         }
         saved = client.post("/newsletter/save", data=issue_data)
         assert saved.status_code == 200, saved.text
+        assert 'href="https://books.example.org/invoice/private"' in saved.text
+        assert "Open publisher invoice/payment link" in saved.text
         issue = NewsletterStore(store.path).list_issues()[0]
         preview = client.get(f"/newsletter/issues/{issue['id']}/preview")
         assert preview.status_code == 200 and "Welcome, neighbors." in preview.text
         assert "Paid sponsorship" in preview.text and "Local Books" in preview.text
+        assert "/invoice/private" not in preview.text
         assert "viewport" in preview.text and "Evidence:" in preview.text
         sent = client.post(
             f"/newsletter/issues/{issue['id']}/test",
@@ -114,3 +119,35 @@ def test_optional_rate_card_site_placement_expiry_and_disabled_cleanup(tmp_path)
     assert "Library Friends" not in (tmp_path / "sponsorship/placements.html").read_text()
     sponsorship.export_public(tmp_path, {"enabled": False})
     assert not (tmp_path / "sponsorship/index.html").exists()
+
+
+def test_local_newsletter_export_leaves_normal_site_output_buildable(tmp_path):
+    source = tmp_path / "site" / "episodes"
+    shutil.copytree(Path(__file__).parents[1] / "site" / "fixtures" / "episodes", source)
+    (tmp_path / "site.json").write_text(
+        json.dumps({"target": "folder", "base_url": "https://example.org"})
+    )
+    with ReviewStore(tmp_path / "desk.db") as store:
+        client = signed_in(make_desk_app(store))
+        token = client.app.state.desk.token
+        saved = client.post(
+            "/newsletter/save",
+            data={
+                "token": token,
+                "masthead": "Local News",
+                "title": "Weekly edition",
+                "intro": "Our week",
+                "choose_2026-10-20-example-council": "on",
+                "order_2026-10-20-example-council": "1",
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        issue = NewsletterStore(store.path).list_issues()[0]
+        exported = client.post(f"/newsletter/issues/{issue['id']}/export", data={"token": token})
+        assert exported.status_code == 200 and "newsletter-export" in exported.text
+        assert (tmp_path / "newsletter-export/newsletter/index.html").exists()
+        assert (tmp_path / "newsletter-export/assets/sponsorship.js").exists()
+        out = tmp_path / "site/out"
+        assert not out.exists()  # The desk must not preempt normal site folder ownership.
+        build_site(source, out, "https://example.org", publisher_db=store.path)
+        assert (out / "index.html").is_file()
