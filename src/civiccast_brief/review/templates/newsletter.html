@@ -4,6 +4,7 @@
 <p>Your masthead, list and revenue belong to your local publication. Build an edition from published local reporting, check the preview, then test it before scheduling.</p>
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+{% if issue.attention %}<p class="notice error" role="alert">{{ issue.attention }}</p>{% endif %}
 <nav aria-label="Editions"><a href="{{ root }}/newsletter">New edition</a>{% for saved in editions %} · <a href="{{ root }}/newsletter/issues/{{ saved.id }}">{{ saved.title }}</a>{% endfor %}</nav>
 <form action="{{ root }}/newsletter/save" method="post">
   <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="issue_id" value="{{ issue.id or issue.issue_id or '' }}">
