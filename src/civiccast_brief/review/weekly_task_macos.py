@@ -36,8 +36,7 @@ def _error(message: str) -> Exception:
     return WeeklyTaskError(message)
 
 
-def install(python: str | Path, cities_dir: str | Path,
-            runner: TaskRunner = run_launchctl) -> None:
+def install(python: str | Path, cities_dir: str | Path, runner: TaskRunner = run_launchctl) -> None:
     cities = Path(cities_dir).expanduser().resolve()
     if not cities.is_dir():
         raise _error(f"The cities folder does not exist: {cities}")
@@ -48,8 +47,14 @@ def install(python: str | Path, cities_dir: str | Path,
     # Preserve the package's tool PATH; Finder/launchd normally have a minimal PATH.
     data = {
         "Label": LABEL,
-        "ProgramArguments": [str(python), "-m", "civiccast_brief.review",
-                             "run-due", "--cities", str(cities)],
+        "ProgramArguments": [
+            str(python),
+            "-m",
+            "civiccast_brief.review",
+            "run-due",
+            "--cities",
+            str(cities),
+        ],
         "WorkingDirectory": str(cities.parent),
         "EnvironmentVariables": {"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
         "RunAtLoad": True,
@@ -66,8 +71,10 @@ def install(python: str | Path, cities_dir: str | Path,
     temporary.replace(path)
     code, out, err = runner(["/bin/launchctl", "bootstrap", _domain(), str(path)])
     if code:
-        raise _error(f"launchd could not register weekly work (code {code}): "
-                     f"{' '.join((err or out).split())[:300]}")
+        raise _error(
+            f"launchd could not register weekly work (code {code}): "
+            f"{' '.join((err or out).split())[:300]}"
+        )
 
 
 def status(runner: TaskRunner = run_launchctl):
@@ -87,8 +94,12 @@ def status(runner: TaskRunner = run_launchctl):
         return TaskStatus(installed=True, state="not loaded", cities=cities)
     state = re.search(r"^\s*state = (.+)$", out, re.MULTILINE)
     result = re.search(r"^\s*last exit code = (\d+)$", out, re.MULTILINE)
-    return TaskStatus(installed=True, state=state.group(1) if state else "loaded",
-                      last_result=int(result.group(1)) if result else None, cities=cities)
+    return TaskStatus(
+        installed=True,
+        state=state.group(1) if state else "loaded",
+        last_result=int(result.group(1)) if result else None,
+        cities=cities,
+    )
 
 
 def remove(runner: TaskRunner = run_launchctl) -> bool:

@@ -29,8 +29,17 @@ def main():
         log = (data / "desk.log").open("w")
         # Invoke the installed desktop entry's command, with isolated writable data.
         proc = subprocess.Popen(
-            ["civiccast-brief", "--data", str(data / "data"),
-             "desk", "--no-browser", "--port", "18765"], stdout=log, stderr=log,
+            [
+                "civiccast-brief",
+                "--data",
+                str(data / "data"),
+                "desk",
+                "--no-browser",
+                "--port",
+                "18765",
+            ],
+            stdout=log,
+            stderr=log,
         )
         try:
             for attempt in range(100):
@@ -51,9 +60,16 @@ def main():
             proc.terminate()
             proc.wait(timeout=20)
             log.close()
-    print(json.dumps({"installed_desk": "passed", "architecture": platform.machine(),
-                      "os": Path("/etc/os-release").read_text(),
-                      "candidate": Path("/opt/civiccast-brief/CANDIDATE").read_text().strip()}))
+    print(
+        json.dumps(
+            {
+                "installed_desk": "passed",
+                "architecture": platform.machine(),
+                "os": Path("/etc/os-release").read_text(),
+                "candidate": Path("/opt/civiccast-brief/CANDIDATE").read_text().strip(),
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

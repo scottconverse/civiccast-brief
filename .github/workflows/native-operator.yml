@@ -1,0 +1,85 @@
+name: Native operator packages
+on:
+  push:
+    branches: [candidate/native-operator-20261203]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Build native Apple Silicon package
+        run: |
+          mkdir -p "$RUNNER_TEMP/final" "$RUNNER_TEMP/evidence"
+          uname -a > "$RUNNER_TEMP/evidence/platform.txt"
+          security find-identity -v -p codesigning > "$RUNNER_TEMP/evidence/signing-identities.txt"
+          bash ops/macos/build.sh "$RUNNER_TEMP/final" > "$RUNNER_TEMP/evidence/build.log" 2>&1
+      - name: Install package and exercise installed operator
+        run: |
+          sudo installer -pkg "$RUNNER_TEMP/final/CivicCast-Brief-macOS-arm64.pkg" -target / > "$RUNNER_TEMP/evidence/install.log" 2>&1
+          export PATH="/Applications/CivicCast Brief.app/Contents/Resources/tools:$PATH"
+          py='/Applications/CivicCast Brief.app/Contents/Resources/runtime/bin/python3.12'
+          "$py" ops/native/acceptance.py --out "$RUNNER_TEMP/evidence/operator" --source ops/native/meeting-source --published-source ops/native/published-source --credentials > "$RUNNER_TEMP/evidence/operator.log" 2>&1
+          "$py" ops/native/scheduler-acceptance.py --out "$RUNNER_TEMP/evidence/scheduler.json"
+          "$py" ops/native/transcribe-acceptance.py --out "$RUNNER_TEMP/evidence/transcription"
+          codesign --verify --deep --strict '/Applications/CivicCast Brief.app' > "$RUNNER_TEMP/evidence/codesign.txt" 2>&1
+          spctl --assess --type install "$RUNNER_TEMP/final/CivicCast-Brief-macOS-arm64.pkg" > "$RUNNER_TEMP/evidence/gatekeeper.txt" 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macOS-arm64
+          path: |
+            ${{ runner.temp }}/final/
+            ${{ runner.temp }}/evidence/
+          retention-days: 30
+  ubuntu22:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Build and clean install Ubuntu package
+        run: |
+          mkdir -p "$RUNNER_TEMP/final" "$RUNNER_TEMP/evidence"
+          bash installer/linux/build-deb.sh "$RUNNER_TEMP/final" > "$RUNNER_TEMP/evidence/build.log" 2>&1
+          sudo apt-get update -qq
+          sudo apt-get install -y "$RUNNER_TEMP/final/"*.deb > "$RUNNER_TEMP/evidence/install.log" 2>&1
+          /opt/civiccast-brief/python/bin/python3.12 installer/linux/accept-installed.py > "$RUNNER_TEMP/evidence/install-acceptance.log" 2>&1
+      - name: Native operator acceptance
+        run: bash ops/native/linux-acceptance.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Ubuntu-22.04-amd64
+          path: |
+            ${{ runner.temp }}/final/
+            ${{ runner.temp }}/evidence/
+          retention-days: 30
+  ubuntu24:
+    needs: ubuntu22
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ubuntu-22.04-amd64
+          path: ${{ runner.temp }}/package
+      - name: Install exact Ubuntu22 package on Ubuntu24
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          sudo apt-get update -qq
+          sudo apt-get install -y "$RUNNER_TEMP/package/final/"*.deb > "$RUNNER_TEMP/evidence/install.log" 2>&1
+          /opt/civiccast-brief/python/bin/python3.12 installer/linux/accept-installed.py > "$RUNNER_TEMP/evidence/install-acceptance.log" 2>&1
+      - name: Native operator acceptance
+        run: bash ops/native/linux-acceptance.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Ubuntu-24.04-verification
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 30

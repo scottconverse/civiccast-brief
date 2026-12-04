@@ -39,9 +39,11 @@ def _quoted(value):
     value = str(value)
     if any(c in value for c in "\n\r\0"):
         raise ValueError("A scheduled path cannot contain line breaks or NUL")
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace(
-        "%", "%%"
-    ).replace("$", "$$") + '"'
+    return (
+        '"'
+        + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
+        + '"'
+    )
 
 
 def install(python, cities_dir, runner=_run):
@@ -49,9 +51,14 @@ def install(python, cities_dir, runner=_run):
     # Probe before creating configuration: a headless account may have no user bus.
     _call(runner, "show-environment")
     command = " ".join(
-        _quoted(part) for part in (
-            Path(python).absolute(), "-m", "civiccast_brief.review", "run-due",
-            "--cities", Path(cities_dir).absolute(),
+        _quoted(part)
+        for part in (
+            Path(python).absolute(),
+            "-m",
+            "civiccast_brief.review",
+            "run-due",
+            "--cities",
+            Path(cities_dir).absolute(),
         )
     )
     service = (
@@ -91,11 +98,18 @@ def _moment(value):
 def status(runner=_run):
     from .weekly_task import TaskStatus
 
-    text = _call(runner, "show", f"{UNIT}.timer", f"{UNIT}.service",
-                 "--property=LoadState,ActiveState,NextElapseUSecRealtime,"
-                 "LastTriggerUSec,ExecMainStatus,ExecMainStartTimestamp")
-    records = [dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
-               for block in text.strip().split("\n\n")]
+    text = _call(
+        runner,
+        "show",
+        f"{UNIT}.timer",
+        f"{UNIT}.service",
+        "--property=LoadState,ActiveState,NextElapseUSecRealtime,"
+        "LastTriggerUSec,ExecMainStatus,ExecMainStartTimestamp",
+    )
+    records = [
+        dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        for block in text.strip().split("\n\n")
+    ]
     timer = records[0] if records else {}
     service = records[1] if len(records) > 1 else {}
     installed = timer.get("LoadState") == "loaded"
@@ -106,8 +120,11 @@ def status(runner=_run):
         pass
     last = _moment(service.get("ExecMainStartTimestamp"))
     return TaskStatus(
-        installed=installed, state=timer.get("ActiveState", ""), cities=cities,
-        next_run=_moment(timer.get("NextElapseUSecRealtime")), last_run=last,
+        installed=installed,
+        state=timer.get("ActiveState", ""),
+        cities=cities,
+        next_run=_moment(timer.get("NextElapseUSecRealtime")),
+        last_run=last,
         last_result=int(service.get("ExecMainStatus", "0")) if last else None,
     )
 
