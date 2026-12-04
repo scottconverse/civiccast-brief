@@ -41,6 +41,8 @@ uv build --project "$repo" --wheel --out-dir "$stage/wheels"
 uv pip install --python "$resources/runtime/bin/python3.12" --target "$resources/runtime/lib/python3.12/site-packages" --no-deps "$stage"/wheels/*.whl
 version="${CIVICCAST_BUILD_VERSION:-$("$resources/runtime/bin/python3.12" -c 'import importlib.metadata; print(importlib.metadata.version("civiccast-brief"))')}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo 'Invalid numeric package version' >&2; exit 1; }
+app_version="$("$resources/runtime/bin/python3.12" -c 'import importlib.metadata; print(importlib.metadata.version("civiccast-brief"))')"
+[ "$version" = "$app_version" ] || { echo 'Requested package version differs from application version' >&2; exit 1; }
 # The pinned editorial skill intentionally lives outside the import package.
 ditto "$repo/report-local-news" "$resources/runtime/lib/python3.12/report-local-news"
 mkdir -p "$resources/tools"

@@ -40,12 +40,15 @@ cp docs/ubuntu-operator.md "$package/usr/share/doc/civiccast-brief/README.md"
 cp installer/linux/civiccast-brief "$package/usr/bin/"
 cp installer/linux/civiccast-brief.desktop "$package/usr/share/applications/"
 chmod 755 "$package/usr/bin/civiccast-brief" "$app/bin/uv"
-version=$("$python" -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+project_version=$("$python" -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+version=${CIVICCAST_BUILD_VERSION:-$project_version}
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid numeric package version' >&2; exit 1; }
+[ "$version" = "$project_version" ] || { echo 'Requested package version differs from application version' >&2; exit 1; }
 commit=$(git rev-parse HEAD)
 printf '%s\n' "$commit" > "$app/CANDIDATE"
 cat > "$package/DEBIAN/control" <<EOF
 Package: civiccast-brief
-Version: ${version}+native1
+Version: ${version}
 Architecture: amd64
 Maintainer: CivicCast Brief contributors
 Section: news
@@ -56,6 +59,23 @@ Description: Local meeting journalism and publisher editor desk
  Uses the current user's Linux secret service and optional systemd user timer.
 EOF
 # No postinstall scripts run a desk, open browsers, change user timers or touch credentials.
-dpkg-deb --root-owner-group --build "$package" "$out/civiccast-brief_${version}+native1_amd64.deb"
-(cd "$out" && sha256sum ./*.deb > SHA256SUMS)
+filename="civiccast-brief_${version}_amd64.deb"
+dpkg-deb --root-owner-group --build "$package" "$out/$filename"
+"$python" - "$out/BUILD-PROVENANCE.json" "$version" "$commit" "${CIVICCAST_SOURCE_REF:-$commit}" "$filename" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path, version, commit, ref, filename = sys.argv[1:]
+Path(path).write_text(json.dumps({
+    "source_repository": "scottconverse/civiccast-brief",
+    "source_ref": ref,
+    "source_commit": commit,
+    "package_version": version,
+    "architecture": "amd64",
+    "supported_os": "Ubuntu 24.04 LTS",
+    "package": filename,
+}, indent=2) + "\n")
+PY
+(cd "$out" && sha256sum "$filename" > SHA256SUMS)
 printf 'Built candidate %s\n' "$commit"

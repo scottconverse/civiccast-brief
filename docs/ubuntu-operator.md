@@ -1,61 +1,59 @@
 # CivicCast Brief for Ubuntu
 
-The amd64 Debian package targets Ubuntu 24.04 LTS on x86_64.
-Native runner acceptance evidence accompanies each candidate; this target statement
-alone does not certify a particular package. ARM Linux and other distributions
-are not part of this package's support claim. Ubuntu 22.04's default FFmpeg 4.4 lacks the limiter latency compensation used by this audio pipeline; it is not supported by this package.
+The **1.1.0** Debian package targets **Ubuntu 24.04 LTS, x86_64/amd64**. Download [civiccast-brief_1.1.0_amd64.deb](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/civiccast-brief_1.1.0_amd64.deb); get its checksum from the [same release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.0).
 
-Download the `.deb` and `SHA256SUMS` from the candidate handover, compare the SHA-256,
-then install from Downloads:
+ARM Linux and other distributions are outside this package's verified target. Ubuntu 22.04's default FFmpeg 4.4 lacks the limiter latency compensation used by this audio pipeline; this package does not support that default environment.
+
+## Install and launch
+
+Compare the download's SHA-256 with the release manifest, then install from its directory:
 
 ```sh
-sha256sum --check SHA256SUMS
-sudo apt install ./civiccast-brief_*_amd64.deb
+sudo apt install ./civiccast-brief_1.1.0_amd64.deb
+civiccast-brief desk
 ```
 
-Ubuntu installs FFmpeg 6.1 or newer, its matching ffprobe, the Secret Service tools and a user
-keyring if needed. Python 3.12, the application and uv are included. Installation
-requires apt repository access for missing operating-system dependencies. The
-installer does not start the desk or change any city settings or credentials.
+Apt requests administrator approval and installs missing operating-system dependencies: compatible FFmpeg/ffprobe, espeak-ng, Secret Service tools, a keyring/session bus and desktop utilities. Repository access may be needed. Python 3.12, Brief's dependencies and uv are bundled; a separate system-Python setup is unnecessary. Installation does not start the desk or change city settings, schedules or credentials.
 
-Open **CivicCast Brief** from Applications, or run `civiccast-brief desk`. Your
-browser opens the desk on `http://127.0.0.1:8765/`. Follow the new-city wizard,
-configure your model and audio providers, and use **This computer** to check tools.
-The desk binds to your computer's loopback address. `civiccast-brief desk
---no-browser` starts it without opening a browser.
+Open **CivicCast Brief** from Applications, or use the command above. The browser opens `http://127.0.0.1:8765/`; create your local account and follow the city wizard. `civiccast-brief desk --no-browser` starts without opening a browser. `civiccast-brief doctor` shows the runtime/data/tool paths. Data normally lives in `~/.local/share/civiccast-brief`, or `$XDG_DATA_HOME/civiccast-brief` when set. Use `civiccast-brief --data /another/private/folder desk` for an isolated desk.
 
-Secrets use your signed-in desktop's Secret Service keyring through `secret-tool`.
-Unlock the keyring in your normal Ubuntu login session. A headless SSH session
-without a session bus or unlocked keyring cannot save a secret; the desk reports
-that failure rather than writing a plaintext fallback. Back up your city data
-and databases separately from the keyring. Do not put API keys in city JSON files.
+## Credentials and model requirements
 
-For automatic weekly runs, set each city's weekly day/time in the desk and enable
-the computer's weekly job there, or run `civiccast-brief schedule install`.
-`civiccast-brief schedule status` reports the user timer. It checks due cities
-hourly and shortly after sign-in, catches up a missed hour, and uses the same
-per-city locking and due-time checks as the desk. This is a **systemd user timer**:
-the computer must be awake and your user session must be running. It does not
-enable linger, run as root or promise work while logged out. Check it with
-`systemctl --user status civiccast-brief-weekly.timer` and read run diagnostics
-with `journalctl --user -u civiccast-brief-weekly.service`.
+The package does not install or authenticate a capable writing model. Configure the selected Ollama route and the signed-in Claude CLI used by the ordinary weekly story skill. Native feature acceptance used real DeepSeek 1017 LOW inference on an already authorized Windows workstation through an encrypted acceptance relay; it did not establish autonomous writing on a fresh Ubuntu machine with no provider setup. [Technical prerequisites](technical-guide.md#writing-and-speech-prerequisites).
 
-The package includes the ordinary browser-reading dependency; sites that require
-Google Chrome still need your separately installed Chrome. Writers/audio providers
-and their models remain your choices and may require network service credentials
-or separate model downloads. yt-dlp's managed runtime is installed by the tool
-setup command using the included uv. Whistle downloads its checked native binary
-and model on first use; local transcription and audio generation remain subject
-to the exact model/provider availability recorded in the candidate evidence.
+Credentials use the signed-in user's Secret Service keyring through `secret-tool`. Unlock it through the normal desktop login. A headless session without a session bus/unlocked keyring cannot save a secret; Brief reports the failure and does not write a plaintext fallback.
 
-Remove the weekly timer first with `civiccast-brief schedule remove`, then remove
-the app with `sudo apt remove civiccast-brief`. Your data and keyring remain yours.
-The package has no subscription service, platform fee or production deployment.
+```sh
+civiccast-brief credential set CivicCastBrief/gemini-api
+civiccast-brief credential delete CivicCastBrief/gemini-api
+```
 
-For an explicitly selected local Ollama model on a small machine, process-scoped
-`CIVICCAST_LLM_CONTEXT_TOKENS=16384` and `CIVICCAST_LLM_OUTPUT_CAP=4096` bound
-memory and generation. `CIVICCAST_LLM_THINKING=false` selects nonthinking mode
-for that local model. These settings do not configure a provider or change the
-normal defaults; attempts to override DeepSeek 1017 LOW thinking are rejected.
-Keep credentials in the OS store and set each city's models to the providers you
-have actually installed and authorized.
+The command prompts without echo; use the provider's required target. Never pass the key as a command-line argument or put it in city JSON. Chrome remains separate for browser-only source sites. Whistle downloads checked native assets on first transcription; optional diarization requires separate dependencies/models.
+
+For offline native audio choose **System voice (macOS / Ubuntu)** in **Voices**. It uses espeak-ng and normal FFmpeg finishing. Other voice engines require their own supported setup. Speech synthesis does not supply the writing model.
+
+## Current-user weekly collection
+
+Save the city schedules in the desk and install the current user's timer:
+
+```sh
+civiccast-brief schedule install
+civiccast-brief schedule status
+systemctl --user status civiccast-brief-weekly.timer
+journalctl --user -u civiccast-brief-weekly.service
+```
+
+The systemd user timer checks due city jobs hourly and shortly after sign-in, catches up missed checks and uses the normal per-city lock. The computer must be awake with the user's session running. Brief does not enable linger or a root service. Register it from a session that can discover your installed model commands.
+
+Newsletter sending has a separate publisher Worker schedule, not this collection timer. The desk's controlled test sender uses a loopback SMTP capture; real subscriber delivery needs configured transport and separate confirmed newsletter consent. See [the newsletter guide](publisher-newsletter.md).
+
+## Upgrade, backup and removal
+
+Close the desk, let owned work finish and stop/remove the timer before a consistent backup. Preserve the operator data tree and any separately configured city/output/media folders. Credentials need separate keyring protection; copying data files does not migrate a keyring. Install the new `.deb` with apt, reopen the desk and confirm retained data and schedule ownership.
+
+```sh
+civiccast-brief schedule remove
+sudo apt remove civiccast-brief
+```
+
+Removing the package preserves user data and keyring entries. Remove them separately only when you intend to erase the publisher's work. Use isolated restoration tests before making changes to live city data.

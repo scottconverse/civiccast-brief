@@ -1,84 +1,63 @@
 # CivicCast Brief on Apple Silicon macOS
 
-The native candidate targets Apple Silicon (arm64) on macOS 15 Sequoia.
-The downloadable installer is `CivicCast-Brief-macOS-arm64.pkg`; a portable
-`CivicCast-Brief-macOS-arm64.app.zip` contains the same app. Compare the download
-with `SHA256SUMS-macOS.txt` before installing. Native acceptance evidence records
-the exact tested OS version and candidate; other macOS versions and Intel Macs
-are not yet verified.
+The **1.1.0** package targets **macOS 15 Sequoia, Apple Silicon arm64**. Intel Macs and other macOS releases are outside the verified target. Download [CivicCast-Brief-1.1.0-arm64.pkg](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/CivicCast-Brief-1.1.0-arm64.pkg), with checksums on the [release page](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.0).
 
-Open the installer and follow Installer's steps to put **CivicCast Brief** in
-Applications. The package requires administrator approval to write Applications.
-Open the app to launch the local browser desk. Its runtime, Python dependencies,
-FFmpeg, ffprobe, and uv travel with the app; Python and Homebrew are not operator
-prerequisites. The desk listens only on loopback. Leave the app running while
-editing. Desk logs are in `~/Library/Logs/CivicCast Brief/desk.log`.
+## Install and launch
 
-Use the desk to create a city, add official sources, and configure the writer
-and voice endpoints. Writer and voice models remain external services; installing
-the package does not provide a remote GPU, an account, or model credentials.
-Save credentials in macOS Keychain from Terminal with the packaged native
-credential command. Use the target named in the relevant provider's setup
-instructions; the command prompts privately for the value:
+Compare the downloaded package with its published SHA-256. Open the `.pkg` and follow Installer's steps; administrator approval is needed to write Applications. Open **CivicCast Brief** from Applications. It starts the browser desk at `http://127.0.0.1:8765/`. Create your local account and use **This computer**, then follow [city setup](set-up-a-city.md).
+
+Python 3.12, application dependencies, FFmpeg, ffprobe and uv travel with the app. Python and Homebrew are not operator prerequisites. Keep the app running while editing. Data lives in `~/Library/Application Support/CivicCast Brief`; logs in `~/Library/Logs/CivicCast Brief/`.
+
+From Terminal:
 
 ```sh
 APP='/Applications/CivicCast Brief.app/Contents/MacOS/civiccast-brief'
+"$APP" doctor
+"$APP" desk --no-browser
+```
+
+Use `"$APP" --data '/another/private/folder' desk` for an isolated desk. Keep acceptance/staging folders separate from live data.
+
+## Providers, speech and credentials
+
+Installing Brief does not provide a writing-model account. Configure Ollama and the selected model, and the signed-in Claude CLI for the ordinary weekly story skill. See [writing prerequisites](technical-guide.md#writing-and-speech-prerequisites). Native acceptance used genuine DeepSeek 1017 LOW calls through an authorized Windows relay; that acceptance relay is not installed as a product feature.
+
+For offline native audio choose **System voice (macOS / Ubuntu)** in **Voices**. It uses `say` and normal FFmpeg finishing; quality depends on installed system voices. Other engines need their own providers, credentials, executable/model files or remote hardware. Whistle downloads its checked native assets when used; optional diarization has separate dependencies. Google Chrome is needed for browser-only source readers.
+
+Credentials use macOS Keychain. The native command prompts privately rather than taking a secret on the command line:
+
+```sh
 "$APP" credential set CivicCastBrief/gemini-api
-# To remove that credential later:
 "$APP" credential delete CivicCastBrief/gemini-api
 ```
 
-The optional browser source reader needs an installed Google Chrome. Caption
-sources work without Chrome. Local speech models still need their supported
-hardware and downloaded model assets; the native acceptance report distinguishes
-captions, local transcription, and configured remote voice generation.
+Use the exact credential target required by the provider; do not put keys in city JSON. A model/credential presence check is not proof of a successful authenticated generation call.
 
-To manage unattended weekly collection from Terminal:
+## Weekly collection and newsletters
+
+Set each city's day/time in the desk, then install the current-user weekly job:
 
 ```sh
-APP='/Applications/CivicCast Brief.app/Contents/MacOS/civiccast-brief'
 "$APP" schedule install
 "$APP" schedule status
 "$APP" schedule remove
 ```
 
-The per-user launchd agent runs due cities hourly and at login. It runs only in
-the signed-in user's session and does not wake a powered-off Mac. A missed city
-run is checked after login. Weekly output/error logs are in
-`~/Library/Logs/CivicCast Brief/`. Newsletter delivery also needs the isolated or
-publisher-owned hosted mail worker and its configured schedule; the local city
-job does not itself deliver subscriber mail.
+The per-user launchd agent checks due cities hourly and at login, using the normal per-city lock. It does not wake a powered-off Mac or run without the user's login session. Logs are in `~/Library/Logs/CivicCast Brief/`. Register from the environment that can discover your installed model CLIs.
 
-Remove the schedule before deleting the app. Deleting the app preserves city
-data and Keychain entries, so upgrades do not erase a publisher's work. Remove
-those separately only when the publisher intends to erase them.
+Newsletter assembly, test capture and subscriber sending are separate. Follow [the newsletter guide](publisher-newsletter.md); its local test sender needs a loopback SMTP capture. Real newsletter mail requires the publisher's configured hosted Worker, separate confirmed subscriptions and its trigger. The launchd weekly city job does not itself send subscriber mail.
 
-## Signing and Gatekeeper
+## Upgrade, removal and Gatekeeper
 
-The build uses ad-hoc code signatures for Apple Silicon executable integrity.
-These are not an Apple Developer ID signature or Apple notarization. The package
-is unsigned unless the acceptance evidence explicitly states otherwise. A
-downloaded build may be blocked by Gatekeeper or show an unidentified developer
-warning; the headless installer test does not prove an ordinary downloaded
-Finder installation succeeds. No security settings are changed by this package.
-Do not describe this candidate as a frictionless public Mac distribution until
-an authorized Developer ID/notarization route has been applied and verified.
+Before an upgrade, close the desk, let owned work finish, remove/stop its schedule and back up the data tree plus separately configured city/media locations. Install the newer package, reopen the desk and check retained cities and schedules. Remove the schedule before deleting the app. Deleting the app does not intentionally delete operator data or Keychain entries.
 
-## Building and verifying on a native runner
+Public distribution uses the authorized [Developer ID signing/notarization route](macos-signing.md). Check the **actual downloaded release package**, rather than an older candidate:
 
-Run `bash ops/macos/build.sh OUTPUT_DIR` on an arm64 macOS runner with uv and
-Homebrew. The builder copies a complete managed CPython 3.12 runtime and resolves
-the FFmpeg dynamic-library closure into the app. It records the source commit
-in `Contents/Resources/CANDIDATE.txt`. Install the resulting package into a clean
-native runner with `sudo installer -pkg FILE.pkg -target /`, then exercise the
-installed executable, desk HTTP endpoint, Keychain round trip, launchd task,
-real-meeting pipeline, and controlled newsletter acceptance. Packaging alone is
-not proof those workflows passed.
+```sh
+pkgutil --check-signature CivicCast-Brief-1.1.0-arm64.pkg
+spctl --assess --type install --verbose=4 CivicCast-Brief-1.1.0-arm64.pkg
+```
 
-For an explicitly selected local Ollama model on a small machine, process-scoped
-`CIVICCAST_LLM_CONTEXT_TOKENS=16384` and `CIVICCAST_LLM_OUTPUT_CAP=4096` bound
-memory and generation. `CIVICCAST_LLM_THINKING=false` selects nonthinking mode
-for that local model. These settings do not configure a provider or change the
-normal defaults; attempts to override DeepSeek 1017 LOW thinking are rejected.
-Keep credentials in the OS store and set each city's models to the providers you
-have actually installed and authorized.
+The intended publisher identity is **SCOTT GREGORY CONVERSE**. The release evidence must show Developer ID Installer signing, an accepted/stapled Apple notarization ticket and Gatekeeper's `Notarized Developer ID` assessment for the delivered file. Do not disable Gatekeeper or system security to install it. Earlier signed-package runtime evidence is separate from the capable native model/clock test and does not establish a new 1.1.0 package's acceptance by itself.
+
+Source builders use `bash ops/macos/build.sh OUTPUT_DIR` on an arm64 Mac with uv/Homebrew. That source build initially uses ad hoc signatures for local executable integrity; it is not the public signed/notarized package until the authorized signing workflow finishes and the exact result is verified.

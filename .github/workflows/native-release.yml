@@ -1,0 +1,89 @@
+name: Native Ubuntu release package
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Final immutable release tag (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  ubuntu24:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact release tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: astral-sh/setup-uv@v5
+      - name: Bind final source and application version
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]
+          version=${BASH_REMATCH[1]}
+          commit=$(git rev-parse HEAD)
+          test "$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")" = "$commit"
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "RELEASE_COMMIT=$commit" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/final" "$RUNNER_TEMP/evidence"
+          uname -a > "$RUNNER_TEMP/evidence/platform.txt"
+      - name: Build final installable Ubuntu package
+        run: |
+          set -euo pipefail
+          export CIVICCAST_BUILD_VERSION="$RELEASE_VERSION"
+          export CIVICCAST_SOURCE_REF="refs/tags/${{ inputs.tag }}"
+          bash installer/linux/build-deb.sh "$RUNNER_TEMP/final" > "$RUNNER_TEMP/evidence/build.log" 2>&1
+          package="$RUNNER_TEMP/final/civiccast-brief_${RELEASE_VERSION}_amd64.deb"
+          test "$(dpkg-deb -f "$package" Version)" = "$RELEASE_VERSION"
+          test "$(dpkg-deb -f "$package" Architecture)" = amd64
+          jq -e --arg commit "$RELEASE_COMMIT" --arg version "$RELEASE_VERSION" '.source_commit == $commit and .package_version == $version and .architecture == "amd64"' "$RUNNER_TEMP/final/BUILD-PROVENANCE.json"
+          cd "$RUNNER_TEMP/final"
+          sha256sum -c SHA256SUMS
+      - name: Clean install exact release package
+        run: |
+          set -euo pipefail
+          if dpkg-query -W civiccast-brief 2>/dev/null; then
+            echo 'Runner already has CivicCast Brief; clean install acceptance refused' >&2
+            exit 1
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y "$RUNNER_TEMP/final/civiccast-brief_${RELEASE_VERSION}_amd64.deb" 2>&1 | tee "$RUNNER_TEMP/evidence/install.log" >/dev/null
+          test "$(dpkg-query -W -f='${Version}' civiccast-brief)" = "$RELEASE_VERSION"
+          test "$(cat /opt/civiccast-brief/CANDIDATE)" = "$RELEASE_COMMIT"
+          py=/opt/civiccast-brief/python/bin/python3.12
+          test "$("$py" -c 'import importlib.metadata; print(importlib.metadata.version("civiccast-brief"))')" = "$RELEASE_VERSION"
+          "$py" -c 'import civiccast_brief; from pathlib import Path; assert Path(civiccast_brief.__file__).resolve().is_relative_to(Path("/opt/civiccast-brief"))'
+          civiccast-brief doctor > "$RUNNER_TEMP/evidence/installed-doctor.json"
+      - name: Verify installed operator launch and affected media paths
+        run: |
+          set -euo pipefail
+          unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
+          export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+          py=/opt/civiccast-brief/python/bin/python3.12
+          "$py" ops/native/launch-acceptance.py --out "$RUNNER_TEMP/evidence/installed-launch" > "$RUNNER_TEMP/evidence/launch.log" 2>&1
+          jq -e '.passed == true and .owned_process.stopped == true' "$RUNNER_TEMP/evidence/installed-launch/launch-acceptance.json"
+          "$py" ops/native/acceptance.py --out "$RUNNER_TEMP/evidence/operator" --source ops/native/meeting-source --published-source ops/native/published-source > "$RUNNER_TEMP/evidence/operator.log" 2>&1
+          jq -e '.passed == true and .steps.spoken_episode.status == "passed" and .steps.secure_credentials.status == "not_requested"' "$RUNNER_TEMP/evidence/operator/summary.json"
+          cd "$RUNNER_TEMP/final"
+          sha256sum -c SHA256SUMS
+      - name: Upload verified native release package
+        uses: actions/upload-artifact@v4
+        with:
+          name: CivicCast-Brief-${{ inputs.tag }}-Ubuntu-24.04-amd64
+          path: ${{ runner.temp }}/final/
+          if-no-files-found: error
+          retention-days: 60
+      - name: Upload bounded installed acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CivicCast-Brief-${{ inputs.tag }}-Ubuntu-24.04-evidence
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 60

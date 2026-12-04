@@ -1,81 +1,71 @@
-# Email sign-up
+# Email sign-up and subscriber delivery
 
-Readers can get one email per new episode. The sign-up runs on a small Cloudflare Worker in `worker/signup`, separate from the static city site.
+This documents **CivicCast Brief 1.1.0**. The desktop and static city site do not deliver subscriber email by themselves. The TypeScript Worker in `worker/signup` owns consent, delivery and unsubscribe, with D1 storage and a publisher-configured transport.
 
-## How it works
+## Episode alerts and the weekly newsletter
 
-1. A reader types an address into the form at the bottom of every city page and presses **Sign up**.
-2. The Worker sends one confirmation email. Nothing else goes to that address until it is confirmed.
-3. The link in that email opens a page with a **Confirm my sign-up** button. Opening the link alone confirms nothing, because mail scanners open links. The link works for 7 days.
-4. Every 15 minutes the Worker reads each city's podcast feed. When an episode appears that was not in the feed before, each confirmed reader gets one email about it.
-5. Every episode email has an unsubscribe link, and mail apps can unsubscribe in one click (RFC 8058).
+There are two distinct subscription purposes:
 
-Episodes already in the feed when a city is first added are never emailed. A reader only gets episodes that appear after they confirm.
+| Purpose | Reader requests | Delivery source |
+|---|---|---|
+| `episodes` | An alert when a new episode appears | City's public podcast feed |
+| `newsletter` | The editor-curated weekly edition | City's public `/newsletter/issues.json` |
 
-## What is stored
+Existing subscriptions default to episode alerts. They are never silently enrolled in newsletters. For either purpose the reader submits an address, receives a signed confirmation link and presses **Confirm my sign-up**. Opening the link alone does not confirm, because mail scanners open links. The confirmation expires after seven days.
 
-- Addresses are encrypted (AES-GCM) before they are stored. The key is a Worker secret.
-- The subscription id is a keyed hash of the address and city, so the same address can be found again without storing it in plain text.
-- Rate-limit records use a keyed hash of the visitor's IP address, and are deleted after 2 days.
+The sender excludes episodes already present on its first baseline read, and sends only eligible later items to confirmed readers. Newsletter delivery additionally requires a reader confirmed by the edition's scheduled time. Each message has its purpose-specific unsubscribe link. The binding transport preserves the application's unsubscribe headers; the Brevo adapter omits standard headers that Brevo's API does not accept, while retaining the body unsubscribe link.
 
-## Limits
+## Prepare your own deployment
 
-- 5 sign-ups an hour from one IP address.
-- 3 confirmation emails a day to one address.
-- Up to 25 episode emails per 15-minute run, and up to 3 tries per email.
+Use your own Worker, D1 database, city host and sender. The checked-in `wrangler.jsonc` describes an existing installation; copying its account/domain/database IDs does not authorize deployment to that publisher.
 
-## Set up a city
+1. Create/configure the intended D1 database and Worker binding `DB`. Apply both migrations: `0001_init.sql` creates subscriptions/delivery state; `0002_newsletter.sql` adds purpose separation, immutable issues and newsletter claims. Back up existing data before an upgrade.
+2. Set `PUBLIC_URL` to this Worker's actual HTTPS origin and `FROM_EMAIL` to your authorized sender. Add each city to `CITIES` with `title`, `site` and `feed`. For newsletters also set `newsletterFeed` to that same city origin, normally `https://your-city.example/newsletter/issues.json`.
+3. Supply Worker secrets privately: `TOKEN_KEY` and `EMAIL_KEY` (32 random bytes, base64). Changing `EMAIL_KEY` makes existing stored addresses unreadable. Changing `TOKEN_KEY` invalidates existing links and keyed subscription identities; do not casually rotate either without a migration plan.
+4. Configure an authorized mail transport: Cloudflare's `EMAIL` binding, or the existing Brevo adapter via `BREVO_API_KEY`. Follow the provider's verified sender/domain and recipient requirements. No provider credentials belong in a city JSON file or public repository.
+5. Deploy the Worker with its scheduled trigger. The checked-in trigger is `*/15 * * * *`; this is separate from the desktop's weekly city job.
+6. Configure the city's sign-up URL and publish the website. For episode alerts the city uses `signup_url` plus `email_signup`; newsletter consent needs a form posting to `/subscribe` with `city=<slug>` and **`purpose=newsletter`**. Leaving the purpose out requests episode alerts.
+7. Export/build/deploy the newsletter archive and HTTPS delivery feed. The sender rejects a newsletter feed or archive URL outside the configured city's HTTPS origin and rejects redirects/non-success feed responses.
+8. Sign up a controlled recipient separately for the newsletter, confirm through the actual message/button, schedule an edition and wait for the real hosted trigger. Inspect the provider event, immutable issue/recipient ledger and independently received mailbox message. Do not use production readers as test recipients.
 
-1. Add the city to `CITIES` in `worker/signup/wrangler.jsonc` (title, site, feed) and deploy the Worker.
-2. Add `"signup_url": "https://signup.civiccastbrief.org/subscribe"` and `"email_signup": true` to the city's `city.json` and rebuild the site. `signup_url` shows the form at the bottom of every page and in the page's security policy; `email_signup` adds the "By email" band on the front page. `email_signup` without `signup_url` is refused by the site build.
+A city configuration example (use your own host):
 
-## Look and privacy
+```json
+{
+  "title": "Local community weekly",
+  "site": "https://your-city.example",
+  "feed": "https://your-city.example/feed.xml",
+  "newsletterFeed": "https://your-city.example/newsletter/issues.json"
+}
+```
 
-The sign-up pages use the site's colours, logo and fonts. The fonts load from
-`https://civiccastbrief.org/assets/fonts/`; the home page build sends a CORS header for them. The pages
-load the Cloudflare Web Analytics beacon (no cookies), and their security policy allows only that
-script, its endpoint and the font origin. Emails use inline styles only and carry no analytics.
+Normal deployment commands, **only after configuring your own authorized target**, are:
 
-## Deploy
-
-From `worker/signup`:
-
-```bash
+```sh
+cd worker/signup
 npm ci
-npm test
-npx wrangler d1 migrations apply civiccast-brief-signup --remote
+npx wrangler secret put TOKEN_KEY
+npx wrangler secret put EMAIL_KEY
+npx wrangler d1 migrations apply YOUR_DATABASE_NAME --remote
 npx wrangler deploy
 ```
 
-`TOKEN_KEY` (random text) and `EMAIL_KEY` (32 random bytes, base64) are Worker secrets. Changing `EMAIL_KEY` makes stored addresses unreadable. Changing `TOKEN_KEY` breaks every link already sent and every stored subscription id.
+These commands change hosted resources. A local preview or export does not perform them. Keep development, staging and production configurations distinct.
 
-## Send through Brevo (free plan)
+## Provider compatibility and receipt
 
-When the Worker secret `BREVO_API_KEY` is set, all mail goes through Brevo's transactional API (`worker/signup/src/brevo.ts`). Without it, the Worker uses Cloudflare's `send_email` binding. Brevo's free plan sends 300 emails a day and adds a "Sent with Brevo" line to each one.
+Cloudflare Email Service can send to verified destination addresses on Workers Free; arbitrary recipient sending requires the appropriate paid capability and sender onboarding. Verify the current [send binding configuration](https://developers.cloudflare.com/email-service/configuration/send-bindings/) and [sending setup](https://developers.cloudflare.com/email-service/get-started/send-emails/) for your account. A verified test destination is useful for a controlled check, not evidence that an unrestricted public mailing is configured.
 
-Nobody has sent through a real Brevo account yet. The code was tested against a stand-in for Brevo's API (`worker/signup/test/brevo.test.ts`) that checks each request against Brevo's published format.
+Setting `BREVO_API_KEY` selects the existing transactional adapter. Its `FROM_EMAIL` sender must be authorized in that account. Use the [Brevo transactional API documentation](https://developers.brevo.com/reference/send-transac-email) for account/domain authentication, applicable quotas and API access policy. Do not assume an old free-plan quota is your current allowance, and do not weaken account security to make a test pass. Remove the Worker secret to return to the configured Cloudflare binding.
 
-What a person fills in:
+A provider returning a message ID shows acceptance at that interface. It does not prove final mailbox receipt or spam-folder placement. Correlate the due issue, actual scheduled invocation, ledger, provider event and independently received content before claiming delivered acceptance for your deployment.
 
-1. **Account.** Sign up for the free plan at brevo.com.
-2. **Sender.** In Brevo, go to Senders, Domains & Dedicated IPs. Either add `brief@civiccastbrief.org` as a sender and enter the 6-digit code Brevo emails to it, or authenticate the whole domain: Brevo shows DNS records (a Brevo code TXT record, DKIM and DMARC) to add in Cloudflare DNS for `civiccastbrief.org`. Domain authentication gives better delivery. The sender must match `FROM_EMAIL` in `wrangler.jsonc`.
-3. **API key.** Go to Settings, then SMTP & API, then API Keys (app.brevo.com/settings/keys/api), and create a key. Brevo shows it once.
-4. **Allow the Worker to call Brevo.** Cloudflare Workers do not send from fixed IP addresses. In Brevo, go to Settings, then Security, then Authorized IPs, and turn off IP blocking for the API. Brevo can turn this blocking on by itself, and then every send fails with a 401.
-5. **Give the key to the Worker.** From `worker/signup`:
+## Privacy, retry and recovery
 
-   ```bash
-   npx wrangler secret put BREVO_API_KEY
-   ```
+Addresses are AES-GCM sealed before D1 storage. IDs and rate-limit keys are keyed hashes. Episode and newsletter purpose are stored explicitly. The default application limits sign-up requests to five per hour per client key, confirmation mail to three per day, and sends to 25 per sender run with bounded attempts. Provider quotas may be tighter.
 
-   Paste the key when asked. No deploy is needed for a secret change.
+Newsletter issues are immutable after admission. Atomic `sending` claims prevent concurrent jobs from duplicating delivery. A known explicit rejection can enter the bounded retry path; an ambiguous timeout or post-send database failure remains claimed for reconciliation. Check provider and mailbox evidence before an operator resend. Do not simply delete a claim and hope.
 
-To go back to Cloudflare's sender, delete the secret with `npx wrangler secret delete BREVO_API_KEY`.
+Sign-up pages support the site's fonts and Cloudflare Web Analytics; emails carry no analytics. Protect D1 backups and keys separately. See [newsletter operation](publisher-newsletter.md) and [architecture](architecture.md) for local data and public-output boundaries.
 
-What changes with Brevo:
-- Brevo's `headers` field takes only non-standard headers, so the Worker leaves out `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id` and `Auto-Submitted`. The unsubscribe link in every email body still works. Brevo may add its own unsubscribe header (not checked).
-- A failed send is stored in `deliveries.error` as Brevo's code and message, for example `not_enough_credits: Brevo 402: ...` or `unauthorized: Brevo 401: ...`.
-- More than 300 sends in a day: Brevo refuses the rest. Each refused episode email is stored as failed and tried again by later runs, up to 3 attempts in all. Runs are 15 minutes apart, so all 3 can fall on the same day and that email is then not sent. A refused confirmation email shows the "could not send" page.
-
-## Sending limits on the free plan
-
-On the Workers Free plan, Cloudflare only delivers to addresses verified in the account's Email Routing destinations. Sending to the public needs Workers Paid, or Brevo (above). Until then, sign-ups from other addresses are refused with a "could not send" page.
+The native acceptance harness demonstrated actual native-clock invocation of the candidate Worker, real SQLite migrations, an HTTPS feed and independent **local capture**. That is not proof that a publisher's hosted cron, account configuration or external inbox is working.

@@ -1,31 +1,32 @@
-# Landing page
+# Public landing page
 
-The project's public page, published to https://scottconverse.github.io/civiccast-brief/
-by `.github/workflows/pages.yml` on every push to `main` that changes `website/`.
+The project's public marketing page lives at https://scottconverse.github.io/civiccast-brief/.
+The repository-owned Pages workflow publishes `website/`; release publication must
+coordinate with that workflow so versioned download links point to delivered assets.
 
-Plain HTML and CSS. No build step and no JavaScript.
+Plain HTML and CSS, no JavaScript or build step. Fonts are self-hosted under SIL Open
+Font License. The page presents 1.1.0: evidence-linked reporting/audio, the editor
+weekly newsletter, optional labeled publisher sponsorship and native operator packages.
 
-The page describes version 1.0.0. The code is the source of truth: the podcast hosts are
-Pat and Alex, and the weekly voice chain is Gemini Flash TTS, then Gemini Flash-Lite TTS,
-then LFM3 locally on the CPU. Dia2 is an optional engine for an NVIDIA GPU.
+- `index.html`: product presentation, platform downloads, requirements and documentation.
+- `styles.css`: product typography, colors, responsive layout and keyboard focus styles.
+- `assets/shots/`: existing Longmont city-site and local test-desk screenshots. These
+  are examples, not screenshots of the new newsletter interface.
 
-- `index.html` is the whole page.
-- `styles.css` holds the colors, fonts and layout. The colors and fonts match the
-  published city site (`src/civiccast_brief/site/static/site.css`).
-- `assets/fonts/` holds the self-hosted fonts and their SIL Open Font License files.
-- `assets/shots/` holds the screenshots: the live Longmont site and a local test desk.
-
-## Run it locally
+## Preview
 
 ```powershell
-.\.venv\Scripts\python.exe -m http.server 8790 --bind 127.0.0.1 --directory website
+python -m http.server 8790 --bind 127.0.0.1 --directory website
 ```
 
-Then open http://127.0.0.1:8790/. All paths are relative, so the page works the same
-at the root and under `/civiccast-brief/`.
+Paths are relative and work at the domain root or `/civiccast-brief/`. Check desktop,
+mobile, dark color scheme, keyboard focus, local assets and fragment links after edits.
 
-## Keep it true
+## Release accuracy
 
-Every claim on the page should match the code. When a feature changes, check the voice
-chain in `ops/publish-city.ps1` and `src/civiccast_brief/audio/engines.py`, and update the
-"Works today" and "Not yet" lists in the Status section.
+Coordinate versioned package URLs and documentation refs with the release owner. Never
+present candidate checks as proof for a different build. Keep native acceptance limits
+visible: configured model/voice services are separate; workstation inference relay and
+local scheduled mail capture do not prove native external-inbox/hosted-cron delivery.
+Hosted newsletter delivery requires the publisher's own confirmed list, transport and
+scheduled worker. Optional funding must remain optional in product copy.

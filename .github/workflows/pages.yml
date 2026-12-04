@@ -20,7 +20,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  release_ready:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.release.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Keep the current site until its advertised packages are public
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          python - <<'PY'
+          import json, os, pathlib, tomllib
+          version = tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version']
+          releases = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'releases.json').read_text())
+          release = next((r for r in releases if r['tag_name'] == 'v' + version and not r['draft']), None)
+          required = {f'CivicCastBrief-Setup-{version}.exe', f'CivicCast-Brief-{version}-arm64.pkg',
+                      f'civiccast-brief_{version}_amd64.deb', 'SHA256SUMS.txt'}
+          ready = bool(release and required <= {a['name'] for a in release['assets']})
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'ready={str(ready).lower()}\n')
+          print('Advertised release assets are public.' if ready else
+                'Keeping the current public site; dispatch Pages after the release assets are published.')
+          PY
+
   deploy:
+    needs: release_ready
+    if: needs.release_ready.outputs.ready == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

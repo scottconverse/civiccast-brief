@@ -1,5 +1,7 @@
 # Set up a city
 
+This guide covers the **1.1.0** native operator packages and city setup. Start with the [platform installation table](user-manual.md#install-the-program), then use these city/source instructions. Native operator guides cover [Mac](macos-operator.md) and [Ubuntu](ubuntu-operator.md).
+
 This guide takes one city from nothing to a built site. Each step names the command and the files it
 writes. Run the commands from the repository folder with the project's Python
 (`uv sync`, then `.venv\Scripts\python.exe`, shown below as `python`).
@@ -35,10 +37,10 @@ It keeps its window open for as long as the desk runs: closing that window stops
 `install.ps1` sets up everything below except Chrome, Ollama and the voice engine, for the
 signed-in user, with no administrator rights.
 
-Download and run the signed `CivicCastBrief-Setup-1.0.0.exe` from
-[the release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0), then open
+Download and run the signed `CivicCastBrief-Setup-1.1.0.exe` from
+[the release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.0), then open
 **CivicCast Brief desk** from the Start menu. For the script installer, unpack
-`civiccast-brief-install-v1.0.0.zip` from the same release and double-click `install.cmd`.
+the versioned script-installer archive listed on the same release page and double-click `install.cmd`.
 Both installers download the version named in the release.
 
 With no copy yet, run this in PowerShell instead (it installs the newest code on `main`):
@@ -74,7 +76,7 @@ Brief, so nothing is installed for them. Add `-Diarize` for speaker diarization 
 | Claude Code, signed in to a Claude subscription | the weekly story (`article skill`) | The report-local-news skill runs the `claude` CLI. `article skill --model` picks the CLI model or alias (default `opus`). |
 | yt-dlp, installed by CivicCast Brief | YouTube capture | Run `python -m civiccast_brief tools --test-video <URL>` once, with any public YouTube meeting video that has captions. It installs yt-dlp into `~/.civiccast-brief/record/runtimes/yt-dlp` and makes it active only after it fetches that video's captions. Not needed for a Granicus city. |
 | The `diarize` extra and cached pyannote model | `--diarize` only | Prepare the model cache from the Windows account that runs the weekly job. Without diarization the run can still name speakers from the roll call and records. See [Speaker model cache](../ops/README.md#speaker-model-cache). |
-| A voice engine | audio | Gemini TTS (a Google API key in `GEMINI_API_KEY` or Credential Manager `CivicCastBrief/gemini-api`), LFM3 through `llama-tts` on the PC, or Dia2 or Chatterbox on a separate Windows PC with an NVIDIA GPU, reached over ssh. The live weekly runs use Gemini first and LFM3 as the fallback; the plain `audio` command defaults to Dia2. Dia2 setup: [voice-bakeoff.md](voice-bakeoff.md#dia2-setup). |
+| A voice engine | audio | On native Mac/Ubuntu choose **System voice (macOS / Ubuntu)** for offline speech with no API key. Other options: Gemini TTS (a Google API key in `GEMINI_API_KEY` or Credential Manager `CivicCastBrief/gemini-api`), LFM3 through `llama-tts` on the PC, or Dia2 or Chatterbox on a separate Windows PC with an NVIDIA GPU, reached over ssh. The live weekly runs use Gemini first and LFM3 as the fallback; the plain `audio` command defaults to Dia2. Dia2 setup: [voice-bakeoff.md](voice-bakeoff.md#dia2-setup). |
 
 ## 1. Start the city folder
 
@@ -754,3 +756,8 @@ To start it with Windows, add a scheduled task "At log on" that runs the command
 
 To run the station on Hostinger instead of Cloudflare, see [run-on-hostinger.md](run-on-hostinger.md)
 (not tested on Linux).
+
+
+## Assemble a weekly newsletter
+
+After publishing/exporting approved local items and setting the reader Website URL, use the city desk's **Newsletter** page. Follow [the first-edition walkthrough](publisher-newsletter.md). Funding is optional, newsletter consent is separate from episode alerts, and the desktop test adapter is a loopback capture. A saved OS collection schedule does not configure hosted subscriber delivery.

@@ -1,128 +1,68 @@
 # CivicCast Brief
 
-CivicCast Brief turns public meetings into reporting residents can check. It reads registered recordings, agendas, packets and minutes when available.
-Readers get a source-linked recap, a cited article and a two-host episode with chapters, a transcript and an RSS feed. Follow a citation to the video timestamp or document page.
+CivicCast Brief turns public meetings into reporting residents can check: cited stories, recaps and two-host audio episodes, with recording timestamps and official document links. A local editor desk controls review, publication and a weekly newsletter under the publisher's own masthead.
 
-[Product website](https://scottconverse.github.io/civiccast-brief/) · [Live Colorado sites](https://civiccastbrief.org/) · [Download signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe) · [User manual](docs/user-manual.md) · [Technical operations](ops/README.md)
+**Version 1.1.0** adds native Mac and Ubuntu operator packages, an editor-curated newsletter, optional labeled sponsorship and clearer weekly outcomes. The publisher owns the masthead, mailing list and revenue; CivicCast Brief takes no platform cut.
 
-## Published Townlight shared importer
+[Download 1.1.0](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.0) · [User manual](docs/user-manual.md) · [First newsletter](docs/publisher-newsletter.md) · [Project website](https://scottconverse.github.io/civiccast-brief/) · [Example city sites](https://civiccastbrief.org/)
 
-[Townlight Windows 1.8.1.1](https://github.com/townlight/townlight/releases/tag/townlight-windows-v1.8.1.1)
-ships the shared reader inside Townlight Runtime. The [full import guide](https://townlight.github.io/manuals/meeting-imports.html)
-lists all 31 supported source families, 34 source/format pairs, required saved-response formats,
-module handoffs, the CLI/Python/native HTTP contracts, and source-specific limits.
-Configure the existing opt-in adapter with a Python executable containing that runtime;
-selecting a source alone does not provision a separate server or standalone library.
+## Install and open your desk
 
-Brief opts into its existing PrimeGov and Granicus discovery paths with `TOWNLIGHT_IMPORT_PYTHON`; it does not expose all31 sources in a new menu. Existing document/media/caption processing remains the consuming workflow.
+Choose the package for your computer from the release, and check its published SHA-256 before installation.
 
-For shared Townlight discovery, set `TOWNLIGHT_IMPORT_PYTHON` to the Python
-executable containing `townlight_runtime.meeting_imports`. CivicCast Brief
-then uses that importer for PrimeGov meeting lists and Granicus ViewPublisher
-archives. Brief continues to process the source documents, recordings and
-captions through its existing paths.
+| Computer | Package | Open after installation |
+|---|---|---|
+| Windows 11, x64 | [CivicCastBrief-Setup-1.1.0.exe](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/CivicCastBrief-Setup-1.1.0.exe) | **CivicCast Brief desk** in the Start menu |
+| macOS 15 Sequoia, Apple Silicon arm64 | [CivicCast-Brief-1.1.0-arm64.pkg](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/CivicCast-Brief-1.1.0-arm64.pkg) | **CivicCast Brief** in Applications |
+| Ubuntu 24.04 LTS, x86_64 | [civiccast-brief_1.1.0_amd64.deb](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/civiccast-brief_1.1.0_amd64.deb) | **CivicCast Brief** in Applications, or `civiccast-brief desk` |
 
-## What it does
+Windows Setup installs for the current user. Mac Installer and Ubuntu apt require administrator approval for application installation. Your desk opens at `http://127.0.0.1:8765/`; the application listens on this computer's loopback address. Native packages include Python and the application dependencies. Mac includes its media tools; Ubuntu installs its operating-system dependencies through apt.
 
-1. Finds new meetings each week from PrimeGov, Granicus, YouTube channels, Cablecast, CivicWeb,
-   CivicClerk, CivicPlus, eScribe, Laserfiche WebLink, Vimeo and plain web pages, plus public
-   Google Drive folders and OneDrive share links.
-2. Makes a transcript with times, from the source's own captions or, when it lists media but no
-   captions, by transcribing the audio on your own machine. A speaker is named only when a city
-   record prints the name.
-3. Fills each body's roster from the meeting's own records, then writes a recap and a news story.
-   Automated checks flag unsupported claims, numbers and names against the meeting record.
-4. Writes a two-host podcast script for Pat and Alex and renders it with Gemini TTS, with LFM3 on
-   the PC as the fallback; Dia2 and Chatterbox are also available.
-5. Builds a static city site: stories with a picture on each card, an audio player with volume and
-   mute, transcript pages, board, topic and monthly archive pages, search, a sitemap and a
-   podcast feed.
-6. Deploys the site to Cloudflare Pages and the audio to R2, or copies both to any web server.
+See [Mac instructions](docs/macos-operator.md), [Ubuntu instructions](docs/ubuntu-operator.md) and the [full installation guide](docs/user-manual.md#install-the-program). Intel Macs, ARM Linux and Ubuntu 22.04 are outside the verified native targets.
 
-Editors work in the desk, a local web app. In automatic weekly runs, items that pass the checks can
-publish. Failed items remain visible for review. The setup wizard's **Test one meeting** keeps both
-items in review. Editors can read the source, edit a draft, unpublish an item or hold it for follow-up.
+## Your first meeting and edition
 
-The weekly run keeps to a time budget: `--time-budget-hours` (6 by default, `0` for none) stops it
-starting new meetings once that time has passed, and the meetings it does not reach wait for the
-next run. On one PC, weekly runs take turns for Claude, so there is one Claude run at a time.
+1. Create a local desk account. Open **This computer** and configure the writing providers you actually have. Installing the application does not install a capable writing model or provide a provider account.
+2. Add a city through **Sources → Find a city's sources**. Confirm the governing body, official source and meeting date. Check the discovered sources.
+3. Run **Test one meeting**. Its drafts stay in review. Open each article and episode, inspect **Problems**, and follow the citations to the recording or document page. Check important decisions against the official agenda and record before approval.
+4. Publish the items you intend to use and export/build your city site. Set **Website** to the actual reader URL. The newsletter selects these published inputs; a desk approval alone is not a public website deployment.
+5. Open **Newsletter**. Enter your masthead, subject and editor introduction, choose published local items, and put the lead at position **1**. Save and open the mobile-friendly preview.
+6. Keep funding disabled for an editorial-only edition, or explicitly approve and date a labeled sponsor. Test the message, schedule it and publish the archive/feed using the [newsletter guide](docs/publisher-newsletter.md).
 
-## Quick start
+**Mail setup is separate.** The desk's **Send test to self** currently sends only to a configured local SMTP capture and controlled address. Real subscriber delivery requires the publisher's configured subscription Worker, mail transport, separate newsletter confirmations and scheduled trigger. A saved delivery time or local capture does not prove external inbox receipt.
 
-On Windows 11, run the [signed Setup executable](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe). It installs for your user and adds **CivicCast Brief desk** to the Start menu.
-To use the script installer, download the [pinned 1.0.0 ZIP](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/civiccast-brief-install-v1.0.0.zip), unpack it and run `install.cmd`.
-The [v1.0.0 release notes](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0) and [SHA-256 checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/SHA256SUMS.txt) cover the tagged downloads.
+## What runs where
 
-Or, with one command (which installs the newest code on `main`):
+- Meeting capture reads registered official sources, publisher captions and documents. Supported paths include YouTube, Granicus, Cablecast, PrimeGov and other document portals. Source availability varies; Chrome is needed for browser-only readers.
+- Configured writers generate and check the recap, article and script. Built-in model picks use Ollama/DeepSeek and Claude; the ordinary weekly story skill requires a signed-in Claude CLI. [Provider requirements](docs/technical-guide.md#writing-and-speech-prerequisites) explain the distinction between the weekly skill and the ordinary article CLI.
+- Audio can use Gemini TTS, a separately configured LFM3 runtime, or optional remote GPU engines. **System voice (macOS / Ubuntu)** provides offline speech on those native targets, using macOS `say` or Ubuntu `espeak-ng`. It supplies speech, not a writing model.
+- The desk and SQLite data stay local. Published output is a static city website, stories, MP3s, transcripts, chapters, search and feeds. Deploy to your configured host when ready.
+- OS user schedules check due city jobs. Newsletter delivery is a separate Worker schedule; it never silently subscribes episode-alert readers to newsletters.
 
-```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/scottconverse/civiccast-brief/main/install.ps1 | iex"
-```
+The city desk's **Latest weekly summary** distinguishes newly published desk items, waiting evidence/audio, held items and failures needing attention. Earlier processed items are shown separately. Public deployment still needs its own successful transport and reader check.
 
-It installs the program and the tools it runs, then says what is still missing (Chrome, Ollama).
-Then run `.\desk.cmd` and follow [Set up a city](docs/set-up-a-city.md). You need Google Chrome,
-Ollama for the default writing model, and Claude Code signed in to a Claude subscription for the
-weekly story writer. The audio runs on Gemini TTS (a Google API key) or LFM3 through llama.cpp on
-the PC; an NVIDIA GPU is needed only for the optional Dia2 and Chatterbox engines.
+## Funding without changing editorial ownership
 
-## Documentation
+Funding is optional. An editor may publish a locally priced rate card, booking instructions, a labeled newsletter sponsor and an approved dated site placement. The edition provides public proof of its placement. Invoice/payment links point to the publisher's own service; Brief neither processes payments nor contacts sponsors. Funding-disabled editions contain the same selected editorial reporting without commercial elements. See [Publisher newsletter and funding](docs/publisher-newsletter.md).
 
-- [User manual](docs/user-manual.md) for your first meeting, the desk and editorial review.
-- [Set up a city](docs/set-up-a-city.md) for sources, city settings, the weekly job and hosting.
-- [Technical operations](ops/README.md) for scheduling, backups, recovery and deployment.
-- [Technical guide](docs/technical-guide.md) for the architecture, source capture, evidence and publication.
-- [Release acceptance](docs/release-1.0-acceptance.md) for the installer and live-city checks.
-- [Voice bake-off](docs/voice-bakeoff.md): how the engines were compared, and what runs today.
-- [Staging](docs/staging.md): run a change on a copy (Dev, then Test) before the live sites.
-- [Email sign-up](docs/email-signup.md) and [podcast directories](docs/podcast-directories.md).
-- [Landing page source](website/README.md).
+## Documentation and verification
 
-## Project status
+- [User manual](docs/user-manual.md): installation, first city, editorial decisions and daily operation.
+- [Set up a city](docs/set-up-a-city.md): discovery, rosters, models, voices and hosting.
+- [Publisher newsletter](docs/publisher-newsletter.md): first edition, local testing, scheduling, sponsorship and archive.
+- [Email sign-up](docs/email-signup.md): consent, hosted sender configuration and delivery limits.
+- [Technical guide](docs/technical-guide.md), [architecture diagrams](docs/architecture.md), and [operations](ops/README.md).
+- [Staging](docs/staging.md): work on an isolated city copy before changing live output.
+- [1.1 acceptance boundaries](docs/release-1.1-acceptance.md): exact artifact checks versus feature evidence, including native validation topology.
 
-Version 1.0.0 has eight public Colorado sites. Each has its own publication history and feed.
+Native feature acceptance processed a complete official Denver committee meeting using genuine model calls through an encrypted relay to an already authorized Windows Ollama/DeepSeek 1017 LOW writer. Capture, checks, audio and the operator application ran on their target OS. Actual native clocks triggered candidate newsletter delivery into controlled local capture. This establishes that tested split setup, not bundled local writing models, hosted cron or external subscriber inbox delivery. Signed Mac installation/Gatekeeper/runtime checks are a separate evidence chain. Final release checksums and artifact acceptance must identify the actual 1.1.0 downloads.
 
-[Longmont](https://longmont.civiccastbrief.org/) · [Boulder](https://boulder.civiccastbrief.org/) · [Louisville](https://louisville.civiccastbrief.org/) · [Lafayette](https://lafayette.civiccastbrief.org/) · [Lyons](https://lyons.civiccastbrief.org/) · [Nederland](https://nederland.civiccastbrief.org/) · [Superior](https://superior.civiccastbrief.org/) · [Erie](https://erie.civiccastbrief.org/)
+## Deployment, privacy and related tools
 
-The final signed Setup passed clean installation, desk startup, a seeded upgrade from 0.6.1
-and uninstall on hosted Windows. The [release acceptance record](docs/release-1.0-acceptance.md)
-records the remaining public verification. The corrected November 16 Lyons audio is at
-the media origin. The last check of the public download still returned the older file.
+The example Colorado installations are independently configured public sites. Installing Brief does not change their settings or publish to them. Publication exports only eligible desk content whose current and approved hashes match. Unpublish, rebuild and deploy to withdraw an item, including the last story; verify its old URL, search and feed on the public host afterward.
 
-Not yet:
+Public site templates and sign-up pages support Cloudflare Web Analytics; emails contain no analytics. Subscriber addresses are encrypted in the subscription database. Keep backups of data and OS credentials separately. [Privacy and storage details](docs/architecture.md#trust-boundaries-and-storage).
 
-- The email sign-up Worker (`worker/signup`, double opt-in) is built but not connected to a sending
-  account, and not on the Longmont site.
-- The podcast feed follows the Apple Podcasts and Spotify formats but is not listed in either directory.
-- The cloud station with a Windows PC worker is built; the [Hostinger guide](docs/run-on-hostinger.md)
-  has not been run on a Linux server.
+The optional [Townlight shared importer](https://townlight.github.io/manuals/meeting-imports.html) is enabled with `TOWNLIGHT_IMPORT_PYTHON` for Brief's existing PrimeGov and Granicus discovery paths. This does not add all Townlight reader families to Brief's menu or provision another server.
 
-## What it is not
-
-CivicCast Brief is not full community coverage. It has no beats, no daily scans, no records requests,
-no opinion pieces, no sponsor ledger or underwriting, no hosted multi-city network, and no ads or
-cross-site tracking. It covers one city's meetings at a time.
-
-## Privacy
-
-City sites, the home page and the sign-up pages use Cloudflare Web Analytics to count visits. It sets
-no cookies and does not track readers across sites. Emails carry no analytics. The audio player keeps
-your place in the browser tab only.
-
-## Contributing
-
-Report problems and ideas in [GitHub issues](https://github.com/scottconverse/civiccast-brief/issues).
-Tests run on GitHub Actions (`uv run ruff check`, `uv run ruff format --check`, `uv run pytest`).
-The build plan is in [PLAN.md](PLAN.md).
-
-## Family
-
-Four related projects by the same author sit alongside this one:
-
-- CivicCast (civiccast-native): a full civic station.
-- TownReporter: a full community newsroom.
-- TownRecord: a records portal.
-- CivicNewspaper: a static paper publisher.
-
-## License
-
-Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Report issues through [GitHub issues](https://github.com/scottconverse/civiccast-brief/issues). Source is Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
