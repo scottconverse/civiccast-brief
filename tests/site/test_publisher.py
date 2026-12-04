@@ -89,6 +89,35 @@ def test_unconfigured_city_build_adds_no_newsletter_or_commercial_links(tmp_path
     assert not (out / "sponsorship").exists()
 
 
+def test_withdrawing_last_story_suppresses_its_scheduled_newsletter_without_blocking_site(tmp_path):
+    source = tmp_path / "source"
+    shutil.copytree(FIXTURES, source)
+    store = NewsletterStore(tmp_path / "desk.db")
+    edition = store.save_issue(
+        city="example",
+        masthead="Local News",
+        title="Weekly decisions",
+        intro="Welcome.",
+        item_ids=[catalog(source, BASE_URL)[0]["id"]],
+        source_dir=source,
+        base_url=BASE_URL,
+    )
+    store.schedule(edition["id"], (NOW + timedelta(days=1)).isoformat(), now=NOW)
+    out = tmp_path / "out"
+    build_site(source, out, BASE_URL, now=NOW, publisher_db=store.db_path)
+    assert (out / "newsletter" / edition["id"] / "index.html").exists()
+    for path in source.glob("*.json"):
+        if path.name != "city.json":
+            path.unlink()
+    report = build_site(source, out, BASE_URL, now=NOW, publisher_db=store.db_path)
+    assert report.episodes == report.stories == 0
+    assert (out / "index.html").is_file()
+    assert not (out / "newsletter" / edition["id"]).exists()
+    assert json.loads((out / "newsletter/issues.json").read_text())["issues"] == []
+    assert any(edition["id"] in label for label, _ in report.excluded)
+    assert "withdrawn" in store.get(edition["id"])["attention"]
+
+
 def test_static_placement_stops_displaying_after_expiry():
     node = shutil.which("node")
     if node is None:

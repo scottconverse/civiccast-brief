@@ -138,9 +138,8 @@ def render_issue(issue: dict, unsubscribe_url: str = "", *, now: datetime | None
             text.extend([label, sponsor["name"], sponsor.get("text", ""), sponsor["url"]])
     archive_url = issue.get("archive_url", "")
     if archive_url:
-        parts.append(
-            f'<p><a href="{e(archive_url, quote=True)}">Public edition and proof of placement</a></p>'
-        )
+        archive_label = "Public edition and proof of placement" if sponsor else "Public edition"
+        parts.append(f'<p><a href="{e(archive_url, quote=True)}">{archive_label}</a></p>')
         text.append("Public edition: " + archive_url)
     if unsubscribe_url:
         parts.append(
@@ -245,6 +244,8 @@ class NewsletterStore:
             _url(sponsor.get("url", ""))
             if sponsor.get("invoice_url"):
                 _url(sponsor["invoice_url"])
+            if not sponsor.get("starts_at") or not sponsor.get("ends_at"):
+                raise ReviewError("A newsletter sponsorship needs start and expiry dates.")
             for name in ("starts_at", "ends_at"):
                 if sponsor.get(name):
                     _date(sponsor[name])
@@ -278,6 +279,9 @@ class NewsletterStore:
         due = _date(due_at)
         if issue["status"] != "draft" or due < (now or _now()):
             raise ReviewError("Schedule a draft for a future date and time.")
+        sponsor = issue.get("sponsor") if issue.get("funding_enabled") else None
+        if sponsor and not (_date(sponsor["starts_at"]) <= due < _date(sponsor["ends_at"])):
+            raise ReviewError("The approved sponsorship dates must cover the delivery time.")
         self._validate_items(issue)
         issue.update(status="scheduled", publish_at=due.isoformat())
         return self._put(issue)

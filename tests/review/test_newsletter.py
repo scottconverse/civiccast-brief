@@ -63,6 +63,8 @@ def test_funding_disabled_preserves_editorial_content(setup):
         "text": "Thanks for reading",
         "url": "https://shop.example",
         "approved": True,
+        "starts_at": (NOW - timedelta(days=1)).isoformat(),
+        "ends_at": (NOW + timedelta(days=30)).isoformat(),
     }
     funded = issue(setup, funding_enabled=True, sponsor=sponsor)
     assert plain["items"] == funded["items"]
@@ -70,10 +72,34 @@ def test_funding_disabled_preserves_editorial_content(setup):
     assert "Paid sponsorship" in render_issue(funded)["html"]
     disabled = issue(setup, funding_enabled=False, sponsor=sponsor)
     assert "Local Shop" not in render_issue(disabled)["html"]
+    assert "proof of placement" not in render_issue(disabled)["html"]
     with pytest.raises(ReviewError, match="approval"):
         issue(setup, funding_enabled=True, sponsor={**sponsor, "approved": False})
     with pytest.raises(ReviewError, match="http"):
         issue(setup, funding_enabled=True, sponsor={**sponsor, "url": "javascript:alert(1)"})
+
+
+def test_newsletter_sponsorship_requires_start_and_expiry(setup):
+    sponsor = {"name": "Local Shop", "url": "https://shop.example", "approved": True}
+    with pytest.raises(ReviewError, match="start and expiry"):
+        issue(setup, funding_enabled=True, sponsor=sponsor)
+
+
+def test_sponsor_must_cover_scheduled_delivery_time(setup):
+    store, _ = setup
+    saved = issue(
+        setup,
+        funding_enabled=True,
+        sponsor={
+            "name": "Local Shop",
+            "url": "https://shop.example",
+            "approved": True,
+            "starts_at": (NOW - timedelta(days=1)).isoformat(),
+            "ends_at": (NOW + timedelta(days=1)).isoformat(),
+        },
+    )
+    with pytest.raises(ReviewError, match="cover the delivery"):
+        store.schedule(saved["id"], (NOW + timedelta(days=2)).isoformat(), now=NOW)
 
 
 def test_schedule_freezes_content_and_due_archive(setup, tmp_path):
