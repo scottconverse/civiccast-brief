@@ -1,0 +1,125 @@
+name: Native public meeting with authorized writer relay
+on:
+  push:
+    branches: [candidate/native-operator-20261203]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  public_meeting:
+    if: contains(github.event.head_commit.message, '[native-capable]')
+    permissions:
+      contents: write
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos
+            package: macOS-arm64
+          - os: ubuntu-24.04
+            platform: ubuntu24
+            package: Ubuntu-24.04-amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix worker/signup
+      - name: Verify relay encryption helpers
+        run: node --test ops/native/relay-crypto.test.mjs ops/native/native-relay.test.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.package }}
+          run-id: 47265391627
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/package
+      - name: Install unchanged verified application package
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/package"
+          if [ "${{ matrix.platform }}" = macos ]; then
+            shasum -a 256 -c SHA256SUMS-macOS.txt
+            sudo installer -pkg CivicCast-Brief-macOS-arm64.pkg -target / > "$RUNNER_TEMP/evidence/install.log" 2>&1
+            py='/Applications/CivicCast Brief.app/Contents/Resources/runtime/bin/python3.12'
+            candidate='/Applications/CivicCast Brief.app/Contents/Resources/CANDIDATE.txt'
+            tools='/Applications/CivicCast Brief.app/Contents/Resources/tools'
+          else
+            sha256sum -c SHA256SUMS
+            sudo apt-get update -qq
+            sudo apt-get install -y ./*.deb > "$RUNNER_TEMP/evidence/install.log" 2>&1
+            py=/opt/civiccast-brief/python/bin/python3.12
+            candidate=/opt/civiccast-brief/CANDIDATE
+            tools=/opt/civiccast-brief/bin
+          fi
+          test "$(cat "$candidate")" = 7fe0a1b8ca743639a5e905b05a4538ba5700631c
+          printf '%s\n' "$py" > "$RUNNER_TEMP/installed-python.txt"
+          printf '%s\n' "$tools" > "$RUNNER_TEMP/installed-tools.txt"
+          cp "$candidate" "$RUNNER_TEMP/evidence/installed-candidate.txt"
+      - name: Actual public meeting generation and native scheduled local delivery
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELAY_PLATFORM: ${{ matrix.platform }}
+        run: |
+          export PYTHONDONTWRITEBYTECODE=1
+          export PATH="$(cat "$RUNNER_TEMP/installed-tools.txt"):$PATH"
+          unset CIVICCAST_LLM_THINKING CIVICCAST_LLM_CONTEXT_TOKENS CIVICCAST_LLM_OUTPUT_CAP NATIVE_TEST_MODEL
+          py="$(cat "$RUNNER_TEMP/installed-python.txt")"
+          if [ "${{ matrix.platform }}" = ubuntu24 ]; then
+            export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+            sudo systemctl start "user@$(id -u).service"
+            export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          fi
+          node ops/native/native-relay.mjs ops/native/relay-session.json "$RUNNER_TEMP/evidence/relay" > "$RUNNER_TEMP/evidence/relay.log" 2>&1 &
+          relay_pid=$!
+          unset GITHUB_TOKEN
+          cleanup() {
+            if kill -0 "$relay_pid" 2>/dev/null; then
+              owned_command=$(ps -p "$relay_pid" -o args= || true)
+              case "$owned_command" in
+                *"ops/native/native-relay.mjs ops/native/relay-session.json"*)
+                  kill -TERM "$relay_pid"
+                  wait "$relay_pid" || true
+                  printf 'Owned relay stopped; PID %s\n' "$relay_pid" > "$RUNNER_TEMP/evidence/relay-cleanup.txt"
+                  ;;
+                *) printf 'Relay PID identity no longer matches; no signal sent\n' > "$RUNNER_TEMP/evidence/relay-cleanup.txt" ;;
+              esac
+            else
+              printf 'Owned relay already terminal\n' > "$RUNNER_TEMP/evidence/relay-cleanup.txt"
+            fi
+          }
+          trap cleanup EXIT
+          "$py" - "$RUNNER_TEMP/evidence/relay/relay-ready.json" "$relay_pid" <<'PY'
+          import json, pathlib, sys, time, urllib.request
+          ready = pathlib.Path(sys.argv[1])
+          for _ in range(100):
+              if ready.exists():
+                  data=json.loads(ready.read_text())
+                  assert data['pid']==int(sys.argv[2])
+                  with urllib.request.urlopen('http://127.0.0.1:11434/relay-health',timeout=2) as response:
+                      assert json.load(response)['ready']
+                  break
+              time.sleep(.1)
+          else:
+              raise RuntimeError('Encrypted native relay did not become ready')
+          PY
+          status=0
+          "$py" ops/native/full-meeting-acceptance.py --model deepseek-v4.1-flash:1017-cloud --out "$RUNNER_TEMP/evidence/full-meeting" > "$RUNNER_TEMP/evidence/full-meeting.log" 2>&1 || status=1
+          if [ -d "$RUNNER_TEMP/evidence/full-meeting/published-source" ]; then
+            "$py" ops/native/scheduled-newsletter.py --source "$RUNNER_TEMP/evidence/full-meeting/published-source" --out "$RUNNER_TEMP/evidence/scheduled-fresh-story" --city denver > "$RUNNER_TEMP/evidence/scheduled-fresh-story.log" 2>&1 || status=1
+          else
+            status=1
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relay-${{ matrix.platform }}-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 30
