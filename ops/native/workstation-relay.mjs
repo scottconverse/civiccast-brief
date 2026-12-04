@@ -2,12 +2,14 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {gzipSync} from 'node:zlib';
+import {gzipSync,gunzipSync} from 'node:zlib';
 import {open,seal,sha256} from './relay-crypto.mjs';
+import {summarizeProviderStream} from './relay-model.mjs';
 
 const configPath = process.argv[2];
 const cfg = JSON.parse(fs.readFileSync(configPath,'utf8'));
 const root = path.dirname(configPath);
+const recovery = process.argv[3] === '--recover' ? process.argv[4] : null;
 const repo = 'scottconverse/civiccast-brief';
 const helper = 'C:\\Users\\scott\\.codex\\github-pat.ps1';
 if (cfg.repo !== repo || !/^native-relay\/[a-zA-Z0-9_-]{6,80}$/.test(cfg.branch) ||
@@ -20,7 +22,7 @@ let stopping = false, controller;
 process.on('SIGTERM',()=>{stopping=true;controller?.abort();});
 process.on('SIGINT',()=>{stopping=true;controller?.abort();});
 const sleep = ms=>new Promise(resolve=>setTimeout(resolve,ms));
-function save(){fs.writeFileSync(path.join(root,'state.json'),JSON.stringify(state,null,2));}
+function save(){fs.writeFileSync(path.join(root,recovery?'recovery-state.json':'state.json'),JSON.stringify(state,null,2));}
 function api(endpoint, body){
   let temp;
   try {
@@ -74,16 +76,24 @@ async function infer(envelope,filename){
     for await(const part of response.body){size+=part.length;if(size>64*1024*1024)throw new Error('Provider stream exceeded bound');parts.push(part);}
     raw=Buffer.concat(parts);
   } finally {clearTimeout(deadline);controller=undefined;}
-  const completed=new Date().toISOString(),responseHash=sha256(raw);
+  const completed=new Date().toISOString();
   fs.writeFileSync(path.join(folder,'response.ndjson.gz'),gzipSync(raw));
-  const chunks=raw.toString('utf8').trim().split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line));
-  const final=chunks.findLast(c=>c.done);
-  if(chunks.some(c=>c.model&&c.model!==cfg.model))throw new Error('Actual model identity differs; no relabeling allowed');
-  Object.assign(record,{completed_at:completed,upstream_http_status:status,response_sha256:responseHash,
+  await publishResponse(envelope,folder,record,raw,status,completed,'actual_upstream_stream_completion');
+}
+async function publishResponse(envelope,folder,record,raw,status,completed,completionEvidence,
+  statusEvidence='actual_upstream_http_response_status'){
+  const aad=envelope.aad,responseHash=sha256(raw);
+  const {chunks,final,actual_model,actual_models}=summarizeProviderStream(raw,cfg.model);
+  Object.assign(record,{completed_at:completed,
+    upstream_http_status:statusEvidence==='actual_upstream_http_response_status'?status:null,
+    relay_response_status:status,upstream_status_evidence:statusEvidence,response_sha256:responseHash,
+    actual_model,actual_models,completion_evidence:completionEvidence,
     prompt_tokens:final?.prompt_eval_count,output_tokens:final?.eval_count,done_reason:final?.done_reason,
     api_errors:chunks.filter(c=>c.error).map(c=>String(c.error)),status:'response_ready'});save();
   const payload={status,body_encoding:'gzip+base64',body_base64:gzipSync(raw).toString('base64'),
-    response_sha256:responseHash,model:cfg.model,started_at:record.started_at,completed_at:completed,
+    response_sha256:responseHash,model:cfg.model,actual_model,actual_models,
+    completion_evidence:completionEvidence,upstream_status_evidence:statusEvidence,
+    started_at:record.started_at,completed_at:completed,
     request_sha256:aad.request_sha256,provider:'existing-authorized-workstation-ollama'};
   const responseAAD={...aad,kind:'response',created_at:new Date().toISOString()};
   const reply=seal({privateKey:cfg.private_key,recipientPublicKey:envelope.sender_public,
@@ -95,13 +105,43 @@ async function infer(envelope,filename){
     content:Buffer.from(JSON.stringify(reply)).toString('base64')});
   record.response_commit=responseCommit.commit.sha;record.status='delivered';save();
 }
+async function recoverSavedResponse(){
+  if(!/^(macos|ubuntu24)\/[a-f0-9-]{36}$/.test(recovery))throw new Error('Recovery request identity rejected');
+  const original=JSON.parse(fs.readFileSync(path.join(root,'state.json'),'utf8'));
+  if(!['failed','stopped','deadline_reached'].includes(original.status)||!original.finished_at)
+    throw new Error('Recovery requires a terminal original worker');
+  try{process.kill(original.owner_pid,0);throw new Error('Original worker PID is still present; recovery refused');}
+  catch(error){if(error.code!=='ESRCH')throw error;}
+  const [platform,id]=recovery.split('/');
+  const folder=path.join(root,platform,id);
+  const envelope=JSON.parse(fs.readFileSync(path.join(folder,'request-envelope.json'),'utf8'));
+  const {aad,plain}=validate(envelope,`requests/${recovery}.json`);
+  const originalRequest=fs.readFileSync(path.join(folder,'request.json'));
+  if(!plain.equals(originalRequest))throw new Error('Recovery request bytes differ from authenticated request');
+  const prior=original.requests.find(r=>r.platform===platform&&r.request_id===id&&r.request_sha256===aad.request_sha256);
+  if(!prior?.started_at)throw new Error('Original inference start record is required');
+  const responseFile=path.join(folder,'response.ndjson.gz');
+  const raw=gunzipSync(fs.readFileSync(responseFile),{maxOutputLength:64*1024*1024});
+  const completed=fs.statSync(responseFile).mtime.toISOString();
+  const record={...prior,recovered_without_new_inference:true,recovery_started_at:new Date().toISOString(),
+    original_worker_pid:original.owner_pid,original_terminal_at:original.finished_at};
+  // The original state.json remains untouched. Recovery evidence has its own state file.
+  state.requests.push(record);save();
+  const summary=summarizeProviderStream(raw,cfg.model);
+  if(!summary.final?.done||summary.chunks.some(c=>c.error))throw new Error('Saved stream does not prove successful completed inference');
+  await publishResponse(envelope,folder,record,raw,200,completed,
+    'saved_authentic_response_file_mtime_not_original_finish_timestamp',
+    'original_http_status_not_persisted_successful_completed_ollama_stream_relayed_as_200');
+  state.status='recovered_same_call';
+}
 save();
 try{
   const run=api(`repos/${repo}/actions/runs/${cfg.run_id}`);
   if(run.head_sha!==cfg.source_commit||run.head_branch!=='candidate/native-operator-20261203'||
      run.name!=='Native public meeting with authorized writer relay')throw new Error('Unapproved workflow run/head');
+  if(recovery){await recoverSavedResponse();}
   let lastHead='';
-  while(!stopping&&Date.now()<Date.parse(cfg.deadline)){
+  while(!recovery&&!stopping&&Date.now()<Date.parse(cfg.deadline)){
     if(fs.existsSync(path.join(root,'STOP'))){stopping=true;break;}
     const ref=api(`repos/${repo}/git/ref/heads/${cfg.branch}`);
     if(ref.object.sha!==lastHead){
@@ -119,7 +159,7 @@ try{
     }
     if(!stopping)await sleep(15000);
   }
-  state.status=stopping?'stopped':'deadline_reached';
+  if(!recovery)state.status=stopping?'stopped':'deadline_reached';
 }catch(error){state.status='failed';state.errors.push({at:new Date().toISOString(),type:error.name,message:error.message});}
 state.finished_at=new Date().toISOString();save();
 if(state.status==='failed')process.exitCode=1;
