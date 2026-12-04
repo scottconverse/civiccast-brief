@@ -79,16 +79,23 @@ def with_own_name_fixes(site: SiteInput) -> SiteInput:
     )
 
 
+def is_site_output(out_dir: Path) -> bool:
+    """Whether the folder is owned by a previous attempt to build the site."""
+    return (out_dir / MARKER).is_file()
+
+
 def prepare_output(out_dir: Path) -> None:
     if out_dir.exists() and not out_dir.is_dir():
         raise ValueError(f"{out_dir} exists and is not a folder")
     if out_dir.is_dir() and any(out_dir.iterdir()):
-        if not (out_dir / MARKER).is_file():
+        if not is_site_output(out_dir):
             raise ValueError(
                 f"{out_dir} is not empty and was not made by this builder. "
                 "Choose an empty folder or a folder from an earlier build."
             )
         for child in out_dir.iterdir():
+            if child.name == MARKER and not child.is_symlink():
+                continue  # keep ownership if the rebuild is interrupted
             if child.is_dir() and not child.is_symlink():
                 shutil.rmtree(child)
             else:
@@ -168,7 +175,9 @@ def build_site(
     cache folder are used."""
     urls = Urls.from_base(base_url)
     site = with_own_name_fixes(load_site_input(episodes_dir))
-    if not site.episodes and not site.stories:
+    # Rebuild an existing site even after its last item is withdrawn. The output marker
+    # survives an interrupted rebuild, so the next publish can still clear the old deployment.
+    if not site.episodes and not site.stories and not is_site_output(out_dir):
         raise InputError([f"{episodes_dir}: no approved episodes or stories to build"])
     stamp = now or datetime.now().astimezone()
     requests: list[stills.StillRequest] = []
