@@ -4,6 +4,7 @@ Homebrew executables must not retain dependencies on the builder's Cellar.
 Each rewritten reference is relative to its copied loader; no global library
 search settings or system security settings are changed.
 """
+
 from __future__ import annotations
 
 import shutil
@@ -43,13 +44,14 @@ def bundle(destination: Path, programs: list[Path]) -> None:
             if resolved == source:
                 continue  # a dylib's own install id
             copy(resolved, libraries / dependency.name)
-            relative = ("@loader_path/" if target.parent == libraries else
-                        "@loader_path/lib/") + copied[resolved].name
-            subprocess.run(["install_name_tool", "-change", dep, relative, str(target)],
-                           check=True)
+            relative = (
+                "@loader_path/" if target.parent == libraries else "@loader_path/lib/"
+            ) + copied[resolved].name
+            subprocess.run(["install_name_tool", "-change", dep, relative, str(target)], check=True)
         if target.parent == libraries:
-            subprocess.run(["install_name_tool", "-id", f"@loader_path/{target.name}",
-                            str(target)], check=True)
+            subprocess.run(
+                ["install_name_tool", "-id", f"@loader_path/{target.name}", str(target)], check=True
+            )
 
     for program in programs:
         copy(program, destination / program.name)

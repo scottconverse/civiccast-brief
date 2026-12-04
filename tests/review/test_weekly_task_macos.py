@@ -19,19 +19,28 @@ def test_install_uses_absolute_arguments_and_user_launch_agent(home):
     cities = home / "City's data" / "cities"
     cities.mkdir(parents=True)
     calls = []
-    mac.install("/Applications/CivicCast Brief.app/python", cities,
-                lambda argv: (calls.append(list(argv)) or (0, "", "")))
+    mac.install(
+        "/Applications/CivicCast Brief.app/python",
+        cities,
+        lambda argv: calls.append(list(argv)) or (0, "", ""),
+    )
     data = plistlib.loads(mac.agent_path().read_bytes())
     assert data["ProgramArguments"] == [
-        "/Applications/CivicCast Brief.app/python", "-m", "civiccast_brief.review",
-        "run-due", "--cities", str(cities.resolve())]
+        "/Applications/CivicCast Brief.app/python",
+        "-m",
+        "civiccast_brief.review",
+        "run-due",
+        "--cities",
+        str(cities.resolve()),
+    ]
     assert data["StartInterval"] == 3600
     assert data["RunAtLoad"] is True
     assert data["WorkingDirectory"] == str(cities.parent.resolve())
     assert "PATH" in data["EnvironmentVariables"]
     assert calls == [
         ["/bin/launchctl", "bootout", "gui/501/org.civiccastbrief.weekly"],
-        ["/bin/launchctl", "bootstrap", "gui/501", str(mac.agent_path())]]
+        ["/bin/launchctl", "bootstrap", "gui/501", str(mac.agent_path())],
+    ]
 
 
 def test_install_reports_bootstrap_error(home):
@@ -53,9 +62,11 @@ def test_status_never_confuses_file_with_loaded_agent(home):
 def test_remove_stops_only_owned_label_and_preserves_file_if_stop_fails(home):
     mac.install("python", home, lambda _: (0, "", ""))
     calls = []
+
     def fail(argv):
         calls.append(list(argv))
         return (1, "", "denied") if "bootout" in argv else (0, "state = running", "")
+
     with pytest.raises(WeeklyTaskError, match="denied"):
         mac.remove(fail)
     assert mac.agent_path().exists()

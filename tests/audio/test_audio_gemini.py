@@ -406,9 +406,7 @@ def test_a_400_with_a_top_level_message_is_reported(tmp_path: Path) -> None:
 
 def test_no_key_in_env_or_the_store_is_a_config_error(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv(GEMINI_API_KEY_ENV, raising=False)
-    monkeypatch.setattr(
-        "civiccast_brief.audio.engines.read_credential", lambda target: None
-    )
+    monkeypatch.setattr("civiccast_brief.audio.engines.read_credential", lambda target: None)
     with pytest.raises(ConfigError, match="no Gemini API key"):
         GeminiTTS(GeminiConfig()).render(list(LINES), tmp_path / "voice.wav")
 
