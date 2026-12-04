@@ -2,12 +2,19 @@ name: Native public meeting with authorized writer relay
 on:
   push:
     branches: [candidate/native-operator-20261203]
+  workflow_dispatch:
+    inputs:
+      resume_run:
+        description: Same-platform genuine passed meeting/article artifact run; empty starts fresh
+        type: string
+        required: false
+        default: '47283663393'
 permissions:
   contents: read
   actions: read
 jobs:
   public_meeting:
-    if: contains(github.event.head_commit.message, '[native-capable]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[native-capable]') || contains(github.event.head_commit.message, '[native-resume]')
     permissions:
       contents: write
       actions: read
@@ -38,6 +45,14 @@ jobs:
           run-id: 47265391627
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/package
+      - name: Download this platform's original actual meeting evidence
+        if: inputs.resume_run != '' || contains(github.event.head_commit.message, '[native-resume]')
+        uses: actions/download-artifact@v4
+        with:
+          name: relay-${{ matrix.platform }}-evidence
+          run-id: ${{ inputs.resume_run || '47283663393' }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prior
       - name: Install unchanged verified application package
         shell: bash
         run: |
@@ -66,6 +81,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELAY_PLATFORM: ${{ matrix.platform }}
+          RESUME_RUN: ${{ inputs.resume_run || (contains(github.event.head_commit.message, '[native-resume]') && '47283663393') || '' }}
         run: |
           export PYTHONDONTWRITEBYTECODE=1
           export PATH="$(cat "$RUNNER_TEMP/installed-tools.txt"):$PATH"
@@ -110,7 +126,11 @@ jobs:
               raise RuntimeError('Encrypted native relay did not become ready')
           PY
           status=0
-          "$py" ops/native/full-meeting-acceptance.py --model deepseek-v4.1-flash:1017-cloud --out "$RUNNER_TEMP/evidence/full-meeting" > "$RUNNER_TEMP/evidence/full-meeting.log" 2>&1 || status=1
+          resume_args=()
+          if [ -n "$RESUME_RUN" ]; then
+            resume_args=(--resume-from "$RUNNER_TEMP/prior/full-meeting")
+          fi
+          "$py" ops/native/full-meeting-acceptance.py --model deepseek-v4.1-flash:1017-cloud --out "$RUNNER_TEMP/evidence/full-meeting" "${resume_args[@]}" > "$RUNNER_TEMP/evidence/full-meeting.log" 2>&1 || status=1
           if [ -d "$RUNNER_TEMP/evidence/full-meeting/published-source" ]; then
             "$py" ops/native/scheduled-newsletter.py --source "$RUNNER_TEMP/evidence/full-meeting/published-source" --out "$RUNNER_TEMP/evidence/scheduled-fresh-story" --city denver > "$RUNNER_TEMP/evidence/scheduled-fresh-story.log" 2>&1 || status=1
           else

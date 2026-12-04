@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   remaining:
-    if: contains(github.event.head_commit.message, '[native-continue]') && !contains(github.event.head_commit.message, '[native-capable]')
+    if: contains(github.event.head_commit.message, '[native-continue]') && !contains(github.event.head_commit.message, '[native-capable]') && !contains(github.event.head_commit.message, '[native-resume]')
     strategy:
       fail-fast: false
       matrix:

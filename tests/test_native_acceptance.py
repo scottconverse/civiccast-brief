@@ -80,3 +80,50 @@ def test_native_writer_metadata_presence_is_not_generation_acceptance(acceptance
     assert result["missing_prerequisites"] == []
     assert result["full_native_pipeline_verified"] is False
     assert result["fresh_llm_generation"].startswith("Not performed")
+
+
+@pytest.fixture
+def full_meeting_acceptance():
+    path = Path(__file__).resolve().parents[1] / "ops/native/full-meeting-acceptance.py"
+    spec = importlib.util.spec_from_file_location("native_full_meeting_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_normal_meeting_evidence_paths_preserve_exact_official_bytes(
+    full_meeting_acceptance, tmp_path
+):
+    documents = tmp_path / "official-documents.json"
+    roster = tmp_path / "official-roster.json"
+    documents.write_bytes(b'{"documents":[{"pages":[{"page":1,"text":"Official record"}]}]}\n')
+    roster.write_bytes(b'{"members":[{"name":"Printed official name"}]}\n')
+    work = tmp_path / "meeting"
+    receipt = full_meeting_acceptance.meeting_evidence_paths(work, roster, documents)
+    assert (work / "documents.json").read_bytes() == documents.read_bytes()
+    assert (work / "roster.json").read_bytes() == roster.read_bytes()
+    assert receipt["documents.json"]["source"] == str(documents)
+    assert len(receipt["documents.json"]["sha256"]) == 64
+
+
+def test_one_extra_script_repair_requires_new_named_failure(full_meeting_acceptance):
+    initial = "line 3 ERROR uncited: states a fact but cites no claim id\n"
+    changed = "line 36 [CHAPTER: Item count] ERROR name: name 'Item' is not in the cited claim(s)\n"
+    decide = full_meeting_acceptance.distinct_repair_failure
+    assert decide(initial, changed)
+    assert not decide(initial, "line 40 ERROR uncited: states a fact but cites no claim id\n")
+    assert not decide(initial, changed + initial)
+    assert not decide(initial, "model connection failed")
+    assert not decide("model connection failed", changed)
+
+
+def test_script_attempt_evidence_survives_following_repair(full_meeting_acceptance, tmp_path):
+    work = tmp_path / "meeting"
+    work.mkdir()
+    script = work / "script.txt"
+    script.write_text("Original actually rejected output")
+    full_meeting_acceptance.snapshot_script_attempt(tmp_path, work, "initial")
+    script.write_text("Later actual repair output")
+    full_meeting_acceptance.snapshot_script_attempt(tmp_path, work, "repair-1")
+    assert (tmp_path / "script-attempts/initial/script.txt").read_text().startswith("Original")
+    assert (tmp_path / "script-attempts/repair-1/script.txt").read_text().startswith("Later")
