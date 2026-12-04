@@ -72,6 +72,8 @@
     <a href="{{ href('/boards/') }}"{% if page.nav == 'boards' %} aria-current="page"{% endif %}>Boards</a>
     <a href="{{ href('/topics/') }}"{% if page.nav == 'topics' %} aria-current="page"{% endif %}>Topics</a>
     <a href="{{ href('/podcast/') }}"{% if page.nav == 'podcast' %} aria-current="page"{% endif %}>Podcast</a>
+    {% if publisher_newsletter is defined and publisher_newsletter %}<a href="{{ href('/newsletter/') }}">Newsletter</a>{% endif %}
+    {% if publisher_funding is defined and publisher_funding %}<a href="{{ href('/sponsorship/') }}">Support this publication</a>{% endif %}
     <a href="{{ href('/about/') }}"{% if page.nav in ('about', 'how') %} aria-current="page"{% endif %}>About</a>
   </nav>
   {% if topic_chips is defined and topic_chips %}
@@ -84,6 +86,15 @@
   {% endif %}
 </header>
 <main id="main" class="page" tabindex="-1">
+{% if publisher_placements is defined and page.nav == 'meetings' %}
+{% for placement in publisher_placements %}
+<aside class="card" aria-label="Paid sponsorship" hidden data-sponsor-start="{{ placement.starts_at }}" data-sponsor-end="{{ placement.ends_at }}">
+  <p><strong>Paid sponsorship</strong></p>
+  <h2>{{ placement.sponsor }}</h2><p>{{ placement.text }}</p>
+  <p><a href="{{ placement.url }}" rel="sponsored noopener">Visit sponsor</a> · <a href="{{ href('/sponsorship/placements.html') }}">Placement details</a></p>
+</aside>
+{% endfor %}
+{% endif %}
 {% block content %}{% endblock %}
 </main>
 <footer class="s-foot">

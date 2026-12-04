@@ -10,7 +10,7 @@ export interface Harness {
 }
 
 export async function harness(): Promise<Harness> {
-  for (const t of ["subscriptions", "rate_hits", "feed_state", "feed_items", "deliveries"]) {
+  for (const t of ["subscriptions", "rate_hits", "feed_state", "feed_items", "deliveries", "newsletter_issues", "newsletter_deliveries"]) {
     await base.DB.prepare(`DELETE FROM ${t}`).run();
   }
   const h: Harness = { env: base, sent: [], failWith: null };

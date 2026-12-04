@@ -31,6 +31,9 @@ class FakeStation:
     def status(self):
         return None
 
+    def last_weekly_run(self):
+        return None
+
     def has_run(self, trigger: str, status: str) -> bool:
         return False
 

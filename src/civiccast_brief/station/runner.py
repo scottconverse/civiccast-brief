@@ -276,6 +276,16 @@ class Station:
             ).fetchone()
         return _run(row, self.schedule.zone) if row else None
 
+    def last_weekly_run(self) -> Run | None:
+        """The most recent finished weekly run, even after any number of publishes or tests."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, trigger, started_at, finished_at, status, exit_code, log"
+                " FROM station_runs WHERE trigger IN ('manual', 'schedule')"
+                " AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        return _run(row, self.schedule.zone) if row else None
+
     def status(self) -> StationStatus:
         runs = self.runs()
         running = next((r for r in runs if r.status == "running"), None)

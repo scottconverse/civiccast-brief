@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from civiccast_brief.article.names import apply_fixes
-from civiccast_brief.site import graphics, images, seo, stills
+from civiccast_brief.site import graphics, images, publisher, seo, stills
 from civiccast_brief.site.feed import artwork_path, build_feed
 from civiccast_brief.site.model import Episode, InputError, SiteInput, Story, load_site_input
 from civiccast_brief.site.pages import (
@@ -79,16 +79,23 @@ def with_own_name_fixes(site: SiteInput) -> SiteInput:
     )
 
 
+def is_site_output(out_dir: Path) -> bool:
+    """Whether the folder is owned by a previous attempt to build the site."""
+    return (out_dir / MARKER).is_file()
+
+
 def prepare_output(out_dir: Path) -> None:
     if out_dir.exists() and not out_dir.is_dir():
         raise ValueError(f"{out_dir} exists and is not a folder")
     if out_dir.is_dir() and any(out_dir.iterdir()):
-        if not (out_dir / MARKER).is_file():
+        if not is_site_output(out_dir):
             raise ValueError(
                 f"{out_dir} is not empty and was not made by this builder. "
                 "Choose an empty folder or a folder from an earlier build."
             )
         for child in out_dir.iterdir():
+            if child.name == MARKER and not child.is_symlink():
+                continue  # keep ownership if the rebuild is interrupted
             if child.is_dir() and not child.is_symlink():
                 shutil.rmtree(child)
             else:
@@ -160,6 +167,7 @@ def build_site(
     now: datetime | None = None,
     fetch_still: stills.Fetch | None = None,
     fetch_media: stills.MediaFetch | None = None,
+    publisher_db: Path | None = None,
 ) -> BuildReport:
     """Build the site. Raises InputError for bad input and ValueError for an unsafe output folder.
 
@@ -168,9 +176,12 @@ def build_site(
     cache folder are used."""
     urls = Urls.from_base(base_url)
     site = with_own_name_fixes(load_site_input(episodes_dir))
-    if not site.episodes and not site.stories:
+    # Rebuild an existing site even after its last item is withdrawn. The output marker
+    # survives an interrupted rebuild, so the next publish can still clear the old deployment.
+    if not site.episodes and not site.stories and not is_site_output(out_dir):
         raise InputError([f"{episodes_dir}: no approved episodes or stories to build"])
     stamp = now or datetime.now().astimezone()
+    publisher_pages = publisher.load(publisher_db, site.city.slug, stamp)
     requests: list[stills.StillRequest] = []
     for item in (*site.episodes, *site.stories):
         key = stills.still_key(item.video_url, item.media_url)
@@ -196,7 +207,10 @@ def build_site(
 
     env = make_environment(urls)
     for spec in pages:
-        context = {**spec.context, "scripts": list(spec.scripts)}
+        scripts = list(spec.scripts)
+        if publisher_pages.placements:
+            scripts.append("/assets/sponsorship.js")
+        context = {**spec.context, **publisher_pages.context, "scripts": scripts}
         html = render(env, spec.template, context)
         write_file(out_dir, _page_file(spec.path), html)
         files += 1
@@ -220,11 +234,14 @@ def build_site(
         write_file(out_dir, REDIRECTS_PATH, "\n".join(lines) + "\n")
         files += 1
 
+    publisher_files, publisher_excluded = publisher_pages.export(out_dir, site.city, stamp)
+    files += publisher_files
+
     return BuildReport(
         out_dir=out_dir,
         episodes=len(site.episodes),
         stories=len(site.stories),
-        excluded=site.excluded,
+        excluded=site.excluded + publisher_excluded,
         pages=tuple(spec.path for spec in pages),
         feed_items=len(site.episodes),
         files_written=files,

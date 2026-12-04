@@ -7,6 +7,8 @@ export interface CityConfig {
   site: string;
   /** The city podcast feed the sender reads for new episodes. */
   feed: string;
+  /** Optional public immutable newsletter issue feed. Omit to disable newsletter sign-up/delivery. */
+  newsletterFeed?: string;
 }
 
 export interface OutgoingMail {
