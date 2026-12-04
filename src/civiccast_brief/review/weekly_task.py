@@ -21,6 +21,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -208,11 +209,15 @@ def install(
 
     ``pythonw.exe`` beside ``python`` runs the task when it exists, so no console window
     flashes every hour."""
+    if sys.platform != "win32" and runner is run_powershell:
+        return _native().install(python, cities_dir)
     _call(runner, install_script(quiet_python(python), cities_dir))
 
 
 def status(runner: TaskRunner = run_powershell) -> TaskStatus:
     """Whether the task is installed, and its next run, last run and last result."""
+    if sys.platform != "win32" and runner is run_powershell:
+        return _native().status()
     text = _call(runner, status_script()).strip()
     try:
         data = json.loads(text.splitlines()[-1] if text else "{}")
@@ -254,6 +259,8 @@ def other_desk(status: TaskStatus, cities_dir: str | Path) -> str:
 
 def remove(runner: TaskRunner = run_powershell) -> bool:
     """Remove the task; True when one was removed, False when none was installed."""
+    if sys.platform != "win32" and runner is run_powershell:
+        return _native().remove()
     text = _call(runner, remove_script()).strip()
     return text.splitlines()[-1].strip().lower() == "removed" if text else False
 
@@ -269,3 +276,13 @@ def _moment(text: object) -> datetime | None:
         return None
     # Task Scheduler's "never" values are year 1 or 1899; show those as no time at all.
     return moment if moment.year >= 2000 else None
+
+
+def _native():
+    if sys.platform == "darwin":
+        from civiccast_brief.review import weekly_task_macos as backend
+    elif sys.platform.startswith("linux"):
+        from civiccast_brief.review import weekly_task_linux as backend
+    else:
+        raise WeeklyTaskError("This operating system has no weekly scheduler adapter.")
+    return backend

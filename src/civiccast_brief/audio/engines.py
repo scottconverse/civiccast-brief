@@ -70,7 +70,7 @@ Timing = Literal["exact", "measured", "approximate"]
 
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=20")
 RC_MARKER = "CIVICCAST_RC="
-ENGINE_NAMES = ("dia2", "chatterbox", "gemini", "lfm3", "fake")
+ENGINE_NAMES = ("dia2", "chatterbox", "gemini", "lfm3", "system", "fake")
 # Scott, 2026-11-12: Dia2, on Windows. Step-Audio-EditX (a Linux program) is not an option at all.
 DEFAULT_ENGINE = "dia2"
 
@@ -254,6 +254,10 @@ def make_engine(name: str, config: AudioConfig) -> VoiceEngine:
         return GeminiTTS(config.gemini)
     if name == "lfm3":
         return LfmLocal(config.lfm3)
+    if name == "system":
+        from civiccast_brief.audio.system_voice import SystemVoice
+
+        return SystemVoice()
     if name == "fake":
         return FakeEngine()
     raise ConfigError(f"unknown engine {name!r}; choose from {', '.join(ENGINE_NAMES)}")

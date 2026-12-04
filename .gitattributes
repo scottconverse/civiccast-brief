@@ -2,3 +2,4 @@
 # bytes the pin records, independent of the machine's line-ending setting.
 report-local-news/** text eol=lf
 ops/macos/** text eol=lf
+installer/linux/** text eol=lf
