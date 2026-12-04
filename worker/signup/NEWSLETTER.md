@@ -50,3 +50,8 @@ per-list unsubscribe, episode exclusion, scheduled dates, late-confirmation
 exclusion, immutable issues, explicit retry limits, ambiguous holds and concurrent
 cron deduplication. They send only to an in-memory mail sink, never a real inbox.
 The coordinator owns the one final full-suite run under Scott's test rule.
+
+Feed requests use manual redirect handling and reject non-2xx responses before parsing.
+This preserves same-origin feed restrictions without following redirect targets, and works
+on Workers runtimes that do not yet support `redirect: "error"`. Hosted staging reproduced
+the older-runtime failure; the redirect regression verifies rejection and zero mail delivery.
