@@ -64,6 +64,27 @@ def test_a_paragraph_that_restates_its_claims_passes() -> None:
     assert report.passed, report.render()
 
 
+def test_items_removed_from_consent_do_not_rank_as_an_official_removal() -> None:
+    from civiccast_brief.article.writer import news_value
+
+    claim = Claim(
+        "c01",
+        "Massage facility background checks",
+        "Council adopted a background check requirement for massage facilities.",
+        "1:26:48",
+        "That carries unanimously. We are now on to items removed from consent agenda.",
+    )
+    assert news_value(claim) < 100
+
+
+@pytest.mark.parametrize("office", ["office", "the council", "the board", "his seat"])
+def test_an_official_removed_from_office_still_ranks_first(office: str) -> None:
+    from civiccast_brief.article.writer import news_value
+
+    claim = Claim("c01", "Removal", f"The member was removed from {office}.", "0:10:00", "")
+    assert news_value(claim) == 100
+
+
 def test_a_number_the_claims_lack_fails() -> None:
     report = check_article(
         RECAP, article(Paragraph("The council approved the annexation 7-0.", ("c01",)))

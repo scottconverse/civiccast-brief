@@ -557,6 +557,12 @@ schedule from a form, saved in `weekly.json` in the city folder; **Run now** run
 That job finds the week's meetings, writes each brief, and publishes it on the desk when its checks
 pass. In an automatic run, a failed publication check is reported as a run failure. The desk item
 and its report show where to investigate.
+
+The city's Control room and **Weekly job** page summarize the latest finished weekly run.
+The summary lists items newly published on the desk, meetings waiting for evidence or audio,
+drafts held for review, and failed steps to investigate. Meetings already processed are listed
+separately. Website delivery is shown separately when the run reported it.
+
 **Test one meeting** runs the same command with `--limit 1 --review-only`, so only the newest
 meeting that would be run goes through, and everything it makes waits in Items for review even if
 it passes its checks; nothing is published, and the website is not built or deployed. The roundup

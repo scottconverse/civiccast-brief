@@ -61,6 +61,7 @@ from civiccast_brief.review import (
     site_settings,
     voices,
     weekly_job,
+    weekly_summary,
 )
 from civiccast_brief.review.auth import SESSION_COOKIE, SESSION_SECONDS, AuthError, DeskAuth
 from civiccast_brief.review.store import STATUSES, DeskItem, ReviewError, ReviewStore
@@ -721,11 +722,13 @@ def _add_run_routes(
                 settings, state.city_dir, state.store.path, state.weekly_work
             )
             command = shlex.join(steps[0])
+        job = station.status() if station is not None else None
         return state.page(
             "runs.html",
             status=code,
             title="Weekly job",
-            job=station.status() if station is not None else None,
+            job=job,
+            weekly_summary=weekly_summary.latest(state.store, station),
             notice=notice,
             notice_bad=bad,
             no_city=state.city_dir is None,
@@ -1045,6 +1048,7 @@ def make_desk_app(
             error="",
             setup=setup if setup.show else None,
             job=job,
+            weekly_summary=weekly_summary.latest(store, station) if not status else None,
             problems=_problems(everything, job),
             went_out=[i for i in everything if i.status == "published"],
         )
