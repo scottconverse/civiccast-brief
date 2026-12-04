@@ -828,6 +828,8 @@ def make_desk_app(
     weekly_work: str | Path | None = None,
     cities: Callable[[], list[tuple[str, str]]] | None = None,
     current: str = "",
+    newsletter_source_dir: str | Path | None = None,
+    newsletter_test_transport: Callable | None = None,
 ) -> FastAPI:
     """The desk. ``writer`` powers Redraft; ``regenerate`` handles Regenerate audio.
 
@@ -1007,6 +1009,13 @@ def make_desk_app(
             # Only the station has publish steps; the plain desk publishes each brief that passes.
             state.on_public_change = station.request_publish
         _add_run_routes(app, state, station, read_form, bad_token, editable=plain_weekly)
+
+    from civiccast_brief.review.newsletter_routes import add_routes as add_newsletter_routes
+
+    add_newsletter_routes(
+        app, state, read_form, bad_token,
+        source_dir=newsletter_source_dir, test_transport=newsletter_test_transport,
+    )
 
     @app.get("/", response_class=HTMLResponse)
     def items(status: str = "") -> HTMLResponse:

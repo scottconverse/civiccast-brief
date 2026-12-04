@@ -1,0 +1,18 @@
+# Publisher weekly newsletter
+
+The desk's **Newsletter** page assembles a standalone weekly editorial issue from the city's already published site inputs. Each selected item retains its published story URL and evidence links. The local publisher owns the masthead, mailing list and sponsorship revenue. CivicCast takes no platform cut.
+
+1. Open Newsletter in the signed-in city desk. Enter your local masthead, issue subject and editor introduction.
+2. Check **Include** beside the published local reporting you want. Set reading order; **1** is the lead. Save the edition.
+3. Open the mobile-friendly preview. Its editorial HTML is the same renderer used for test and subscriber messages; each delivered subscriber message adds the reader's unsubscribe URL.
+4. Send a test to your controlled inbox and inspect the actual message. In this isolated release, set `NEWSLETTER_TEST_TO` to that inbox and run a loopback SMTP sink at `NEWSLETTER_SMTP_HOST` (default `127.0.0.1`) and `NEWSLETTER_SMTP_PORT` (default `1025`). Set `NEWSLETTER_FROM` to your publisher address. The isolated adapter refuses external SMTP hosts and arbitrary test recipients.
+5. Schedule using this computer's local date and time. Scheduled editions are frozen. The configured subscription worker delivers only to independently confirmed newsletter subscribers, using its existing mail transport and unsubscribe mechanism. An episode-alert subscription does not enroll a reader in this newsletter.
+6. Export locally or use the configured normal site publishing job. The public issue page becomes available as soon as a scheduled edition is exported, including before its delivery date. The public archive listing and delivery wait until the scheduled time. `/newsletter/issues.json` is the worker feed; `/newsletter/` is the reader archive. Export is separate from deploying the site.
+
+Trusted published inputs normally live in `<desk folder>/site/episodes`; existing `<desk folder>/live/episodes` and `<desk folder>/site-in` layouts are supported when that directory is absent. Website settings supply the absolute reader base URL. The desk does not accept arbitrary replacement story text or URLs. Withdrawn or changed inputs require a fresh draft rather than silently mailing stale reporting.
+
+Funding is optional. Open **Publisher funding settings** to enable the public rate card, set your local price, describe the placement and provide booking contact instructions. An optional site placement additionally requires explicit approval and timezone-aware start and expiry dates. Sponsor and invoice/payment URLs belong to the publisher; the application does not collect payments or contact sponsors. Rate cards export at `/sponsorship/`; the active site placement page is `/sponsorship/placements.html`.
+
+When funding is enabled, an edition may include a sponsor name, message, destination, explicit approval, and dated placement. The rendered message labels it **Paid sponsorship**. Its public edition is proof of placement. With funding disabled, an operator creates the same editorial issue without commercial elements. Saving funding settings retains editorial issues separately; disabling and exporting removes the public commercial pages. The first release exposes one editable rate-card placement.
+
+Hosted delivery additionally requires configuring the signup worker's separate newsletter consent form, newsletter feed URL, transport and scheduled worker trigger. Loopback sink evidence proves the message contents and local test path; it does not prove provider inbox delivery, domain authentication or hosted cron operation.
