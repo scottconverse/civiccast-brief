@@ -1016,8 +1016,12 @@ def make_desk_app(
     from civiccast_brief.review.newsletter_routes import add_routes as add_newsletter_routes
 
     add_newsletter_routes(
-        app, state, read_form, bad_token,
-        source_dir=newsletter_source_dir, test_transport=newsletter_test_transport,
+        app,
+        state,
+        read_form,
+        bad_token,
+        source_dir=newsletter_source_dir,
+        test_transport=newsletter_test_transport,
     )
 
     @app.get("/", response_class=HTMLResponse)
