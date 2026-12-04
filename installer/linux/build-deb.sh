@@ -12,12 +12,20 @@ trap 'rm -rf -- "$work"' EXIT
 export UV_PYTHON_INSTALL_DIR="$work/managed-python"
 uv python install 3.12
 python=$(uv python find --managed-python 3.12)
-runtime=$(dirname "$(dirname "$python")")
+runtime=$("$python" -c 'import os,sys; print(os.path.realpath(sys.base_prefix))')
 package="$work/package"
 app="$package/opt/civiccast-brief"
 mkdir -p "$app/bin" "$package/DEBIAN" "$package/usr/bin" \
   "$package/usr/share/applications" "$package/usr/share/doc/civiccast-brief"
 cp -a "$runtime" "$app/python"
+test ! -L "$app/python"
+test -x "$app/python/bin/python3.12"
+# uv's version alias is a symlink into its build cache. Only the resolved standalone
+# distribution belongs in the package; no link may point into the temporary tree.
+if find "$app/python" -type l -lname "$work/*" -print -quit | grep -q .; then
+  echo 'A packaged runtime symlink still points to the build directory' >&2
+  exit 1
+fi
 cp "$(command -v uv)" "$app/bin/uv"
 cd "$repo"
 uv export --frozen --no-dev --extra browser --no-emit-project > "$work/requirements.txt"

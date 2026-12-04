@@ -18,16 +18,23 @@ jobs:
           uname -a > "$RUNNER_TEMP/evidence/platform.txt"
           security find-identity -v -p codesigning > "$RUNNER_TEMP/evidence/signing-identities.txt"
           bash ops/macos/build.sh "$RUNNER_TEMP/final" > "$RUNNER_TEMP/evidence/build.log" 2>&1
-      - name: Install package and exercise installed operator
+      - name: Clean install native Mac package
+        id: install
+        run: sudo installer -pkg "$RUNNER_TEMP/final/CivicCast-Brief-macOS-arm64.pkg" -target / > "$RUNNER_TEMP/evidence/install.log" 2>&1
+      - name: Installed native Mac acceptance
+        if: always() && steps.install.outcome == 'success'
         run: |
-          sudo installer -pkg "$RUNNER_TEMP/final/CivicCast-Brief-macOS-arm64.pkg" -target / > "$RUNNER_TEMP/evidence/install.log" 2>&1
           export PATH="/Applications/CivicCast Brief.app/Contents/Resources/tools:$PATH"
           py='/Applications/CivicCast Brief.app/Contents/Resources/runtime/bin/python3.12'
-          "$py" ops/native/acceptance.py --out "$RUNNER_TEMP/evidence/operator" --source ops/native/meeting-source --published-source ops/native/published-source --credentials > "$RUNNER_TEMP/evidence/operator.log" 2>&1
-          "$py" ops/native/scheduler-acceptance.py --out "$RUNNER_TEMP/evidence/scheduler.json"
-          "$py" ops/native/transcribe-acceptance.py --out "$RUNNER_TEMP/evidence/transcription"
-          codesign --verify --deep --strict '/Applications/CivicCast Brief.app' > "$RUNNER_TEMP/evidence/codesign.txt" 2>&1
+          status=0
+          "$py" ops/native/launch-acceptance.py --out "$RUNNER_TEMP/evidence/launcher" || status=1
+          "$py" ops/native/acceptance.py --out "$RUNNER_TEMP/evidence/operator" --source ops/native/meeting-source --published-source ops/native/published-source --credentials > "$RUNNER_TEMP/evidence/operator.log" 2>&1 || status=1
+          "$py" ops/native/scheduler-acceptance.py --out "$RUNNER_TEMP/evidence/scheduler.json" || status=1
+          "$py" ops/native/transcribe-acceptance.py --out "$RUNNER_TEMP/evidence/transcription" || status=1
+          "$py" ops/native/full-meeting-acceptance.py --out "$RUNNER_TEMP/evidence/full-meeting" || status=1
+          codesign --verify --deep --strict '/Applications/CivicCast Brief.app' > "$RUNNER_TEMP/evidence/codesign.txt" 2>&1 || status=1
           spctl --assess --type install "$RUNNER_TEMP/final/CivicCast-Brief-macOS-arm64.pkg" > "$RUNNER_TEMP/evidence/gatekeeper.txt" 2>&1 || true
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

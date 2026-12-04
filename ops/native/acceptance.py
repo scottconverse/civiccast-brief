@@ -264,6 +264,64 @@ def credentials_roundtrip():
     return {"store": platform.system(), "write_read_update_delete": "passed"}
 
 
+def writer_prerequisites(*, which=shutil.which, get_tags=None):
+    """Metadata-only native provider discovery; never authenticates or sends a prompt."""
+    import httpx
+
+    from civiccast_brief.script.llm import DEFAULT_MODEL
+
+    claude_present = bool(which("claude"))
+    ollama_present = bool(which("ollama"))
+    try:
+        if get_tags is None:
+            # Fixed loopback URL, no redirects or environment proxy credentials.
+            response = httpx.get(
+                "http://127.0.0.1:11434/api/tags",
+                timeout=3,
+                trust_env=False,
+                follow_redirects=False,
+            )
+            response.raise_for_status()
+            tags = response.json()
+        else:
+            tags = get_tags()
+        models = tags.get("models", [])
+        names = {item.get("name") for item in models if isinstance(item, dict)}
+        ollama_reachable = True
+        required_model_present = DEFAULT_MODEL in names
+        failure_type = None
+    except (OSError, ValueError, AttributeError, TypeError, httpx.HTTPError) as exc:
+        ollama_reachable = False
+        required_model_present = False
+        failure_type = type(exc).__name__
+    missing = []
+    if not claude_present:
+        missing.append("Claude CLI is not installed or not discoverable on the native PATH.")
+    if not ollama_reachable:
+        missing.append("No usable Ollama /api/tags response at 127.0.0.1:11434.")
+    elif not required_model_present:
+        missing.append(
+            "The configured writer model is absent from local Ollama tags: " + DEFAULT_MODEL
+        )
+    return {
+        "claude_cli_present": claude_present,
+        "ollama_cli_present": ollama_present,
+        "ollama_loopback_reachable": ollama_reachable,
+        "required_writer_model": DEFAULT_MODEL,
+        "required_writer_model_present": required_model_present,
+        "loopback_error_type": failure_type,
+        "missing_prerequisites": missing,
+        "authentication": "Not checked; no credentials inspected and no provider generation request made.",
+        "fresh_llm_generation": "Not performed; CLI/model presence is not proof of authenticated generation.",
+        "full_native_pipeline_verified": False,
+        "remaining_full_pipeline_acceptance": [
+            "Fresh native writer generation with evidence validation, using an authorized configured provider.",
+            "Fresh full-meeting transcription or its separately documented real media acceptance.",
+            "External controlled inbox receipt and an actual hosted scheduled invocation for this candidate.",
+        ],
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     here = Path(__file__).resolve().parent
@@ -281,6 +339,8 @@ def main(argv=None):
         "machine": platform.machine(),
         "python": sys.executable,
         "started_at": datetime.now(UTC).isoformat(),
+        "acceptance_scope": "Installed native component case with real source data; not a fresh end-to-end reporting pipeline.",
+        "full_pipeline_verified": False,
         "steps": {},
         "limits": [
             "Source-first editor-curated real transcript evidence; no new LLM draft.",
@@ -306,6 +366,7 @@ def main(argv=None):
         finally:
             (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
+    step("native_writer_prerequisites", writer_prerequisites)
     helper = here / "prepare_dec1_draft.py"
     if not helper.exists():
         helper = here.parents[1] / "evidence/weekly-improvements/prepare_dec1_draft.py"

@@ -53,3 +53,30 @@ def test_native_capture_restores_environment_on_failure(acceptance, monkeypatch)
     with pytest.raises(ValueError, match="expected"), acceptance.local_mail():
         raise ValueError("expected")
     assert os.environ["NEWSLETTER_SMTP_HOST"] == "previous-host"
+
+
+def test_native_writer_prerequisites_report_missing_without_claiming_generation(acceptance):
+    def refuse():
+        raise OSError("private diagnostic not for artifacts")
+
+    result = acceptance.writer_prerequisites(which=lambda name: None, get_tags=refuse)
+    assert result["claude_cli_present"] is False
+    assert result["ollama_cli_present"] is False
+    assert result["ollama_loopback_reachable"] is False
+    assert len(result["missing_prerequisites"]) == 2
+    assert result["loopback_error_type"] == "OSError"
+    assert "private diagnostic" not in str(result)
+    assert result["full_native_pipeline_verified"] is False
+
+
+def test_native_writer_metadata_presence_is_not_generation_acceptance(acceptance):
+    from civiccast_brief.script.llm import DEFAULT_MODEL
+
+    result = acceptance.writer_prerequisites(
+        which=lambda name: "/usr/bin/" + name,
+        get_tags=lambda: {"models": [{"name": DEFAULT_MODEL}]},
+    )
+    assert result["required_writer_model_present"] is True
+    assert result["missing_prerequisites"] == []
+    assert result["full_native_pipeline_verified"] is False
+    assert result["fresh_llm_generation"].startswith("Not performed")

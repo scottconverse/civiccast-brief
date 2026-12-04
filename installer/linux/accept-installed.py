@@ -22,6 +22,7 @@ def main():
     python = "/opt/civiccast-brief/python/bin/python3.12"
     for program in (python, "civiccast-brief", "ffmpeg", "ffprobe", "espeak-ng", "secret-tool"):
         assert shutil.which(program), f"Missing installed program: {program}"
+    subprocess.run(["civiccast-brief", "doctor"], check=True)
     subprocess.run([python, "-m", "civiccast_brief.speech", "--version"], check=True)
     subprocess.run(["/opt/civiccast-brief/bin/uv", "--version"], check=True)
     with tempfile.TemporaryDirectory(prefix="civiccast-installed-") as folder:

@@ -206,6 +206,7 @@ def test_run_checks_returns_every_row_in_order_without_calling_a_model(tmp_path)
         runner=refuse,
         environ={},
         runtime_root=tmp_path,
+        system_platform="win32",
     )
     assert [c.key for c in checks] == [
         "ffmpeg",
@@ -219,3 +220,54 @@ def test_run_checks_returns_every_row_in_order_without_calling_a_model(tmp_path)
     ]
     assert checks[5].ok is None  # sign-in was not asked for
     assert [c.need for c in checks].count("voice") == 2
+
+
+def test_native_system_voice_needs_platform_tool_and_audio_tools():
+    for platform_name, tool in (("darwin", "say"), ("linux", "espeak-ng")):
+        ready = setup_check.probe_system_voice(
+            system_platform=platform_name, which=which_having(tool, "ffmpeg", "ffprobe")
+        )
+        assert ready.ok is True and ready.need == "voice"
+        assert setup_check.voice_ok([ready]) is True
+        for absent in (tool, "ffmpeg", "ffprobe"):
+            missing = setup_check.probe_system_voice(
+                system_platform=platform_name,
+                which=which_having(
+                    *(name for name in (tool, "ffmpeg", "ffprobe") if name != absent)
+                ),
+            )
+            assert missing.ok is False and absent in missing.detail and absent in missing.fix
+    assert (
+        setup_check.probe_system_voice(
+            system_platform="win32", which=which_having("say", "ffmpeg", "ffprobe")
+        ).ok
+        is False
+    )
+
+
+def test_native_run_checks_include_system_voice_and_keep_windows_rows(tmp_path):
+    for platform_name, tool in (("darwin", "say"), ("linux", "espeak-ng"), ("win32", "unused")):
+        checks = setup_check.run_checks(
+            system_platform=platform_name,
+            which=which_having(tool, "ffmpeg", "ffprobe"),
+            get_json=lambda *args: tags(),
+            read_saved=lambda target: None,
+            runner=lambda *args: (1, "", "not called"),
+            environ={},
+            runtime_root=tmp_path,
+        )
+        assert [row.key for row in checks[:8]] == [
+            "ffmpeg",
+            "ytdlp",
+            "chrome",
+            "ollama",
+            "claude",
+            "claude_signin",
+            "gemini",
+            "lfm3",
+        ]
+        if platform_name == "win32":
+            assert len(checks) == 8
+        else:
+            assert checks[-1].key == "system_voice" and checks[-1].ok is True
+            assert setup_check.voice_ok(checks) is True

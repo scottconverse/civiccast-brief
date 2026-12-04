@@ -1,10 +1,11 @@
 # CivicCast Brief on Apple Silicon macOS
 
-The native candidate targets Apple Silicon (arm64), macOS 14 Sonoma and newer.
+The native candidate targets Apple Silicon (arm64) on macOS 15 Sequoia.
 The downloadable installer is `CivicCast-Brief-macOS-arm64.pkg`; a portable
 `CivicCast-Brief-macOS-arm64.app.zip` contains the same app. Compare the download
 with `SHA256SUMS-macOS.txt` before installing. Native acceptance evidence records
-the exact tested OS version and candidate; it does not establish Intel support.
+the exact tested OS version and candidate; other macOS versions and Intel Macs
+are not yet verified.
 
 Open the installer and follow Installer's steps to put **CivicCast Brief** in
 Applications. The package requires administrator approval to write Applications.
@@ -16,7 +17,17 @@ editing. Desk logs are in `~/Library/Logs/CivicCast Brief/desk.log`.
 Use the desk to create a city, add official sources, and configure the writer
 and voice endpoints. Writer and voice models remain external services; installing
 the package does not provide a remote GPU, an account, or model credentials.
-Credentials use macOS Keychain through the application credential settings.
+Save credentials in macOS Keychain from Terminal with the packaged native
+credential command. Use the target named in the relevant provider's setup
+instructions; the command prompts privately for the value:
+
+```sh
+APP='/Applications/CivicCast Brief.app/Contents/MacOS/civiccast-brief'
+"$APP" credential set CivicCastBrief/gemini-api
+# To remove that credential later:
+"$APP" credential delete CivicCastBrief/gemini-api
+```
+
 The optional browser source reader needs an installed Google Chrome. Caption
 sources work without Chrome. Local speech models still need their supported
 hardware and downloaded model assets; the native acceptance report distinguishes

@@ -9,6 +9,9 @@ password=$(head -c 24 /dev/urandom | base64)
 printf '%s' "$password" | gnome-keyring-daemon --unlock --components=secrets > "$RUNNER_TEMP/evidence/keyring-session.txt"
 unset password
 py=/opt/civiccast-brief/python/bin/python3.12
-"$py" ops/native/acceptance.py --out "$RUNNER_TEMP/evidence/operator" --source ops/native/meeting-source --published-source ops/native/published-source --credentials > "$RUNNER_TEMP/evidence/operator.log" 2>&1
-"$py" ops/native/scheduler-acceptance.py --out "$RUNNER_TEMP/evidence/scheduler.json"
-"$py" ops/native/transcribe-acceptance.py --out "$RUNNER_TEMP/evidence/transcription"
+status=0
+"$py" ops/native/acceptance.py --out "$RUNNER_TEMP/evidence/operator" --source ops/native/meeting-source --published-source ops/native/published-source --credentials > "$RUNNER_TEMP/evidence/operator.log" 2>&1 || status=1
+"$py" ops/native/scheduler-acceptance.py --out "$RUNNER_TEMP/evidence/scheduler.json" || status=1
+"$py" ops/native/transcribe-acceptance.py --out "$RUNNER_TEMP/evidence/transcription" || status=1
+"$py" ops/native/full-meeting-acceptance.py --out "$RUNNER_TEMP/evidence/full-meeting" || status=1
+exit "$status"

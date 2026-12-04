@@ -1,5 +1,5 @@
 #!/bin/bash
-# Native arm64 builder. Run on macOS 14/15 Apple Silicon with uv and Homebrew.
+# Native arm64 builder. Run on macOS 15 Apple Silicon with uv and Homebrew.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 out="${1:?usage: build.sh OUTPUT_DIR}"
@@ -14,8 +14,26 @@ resources="$app/Contents/Resources"
 mkdir -p "$resources" "$app/Contents/MacOS" "$stage/wheels"
 uv python install 3.12
 python="$(uv python find --managed-python 3.12)"
-runtime="$(cd "$(dirname "$python")/.." && pwd)"
+runtime="$("$python" -c 'import os, sys; print(os.path.realpath(sys.base_prefix))')"
 ditto "$runtime" "$resources/runtime"
+test ! -L "$resources/runtime"
+test -x "$resources/runtime/bin/python3.12"
+"$resources/runtime/bin/python3.12" - "$resources/runtime" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+runtime = Path(sys.argv[1]).resolve(strict=True)
+executable = Path(sys.executable).resolve(strict=True)
+assert executable.is_file() and os.access(executable, os.X_OK), executable
+assert executable.is_relative_to(runtime), f"Python escapes packaged runtime: {executable}"
+assert Path(sys.base_prefix).resolve() == runtime, sys.base_prefix
+for path in runtime.rglob("*"):
+    if path.is_symlink():
+        target = path.resolve(strict=True)
+        assert target.is_relative_to(runtime), f"Runtime symlink escapes package: {path}"
+print(f"Relocated Python verified: {executable}")
+PY
 uv export --project "$repo" --frozen --no-dev --extra browser --no-emit-project > "$stage/requirements.txt"
 uv pip install --python "$resources/runtime/bin/python3.12" --target "$resources/runtime/lib/python3.12/site-packages" -r "$stage/requirements.txt"
 uv build --project "$repo" --wheel --out-dir "$stage/wheels"
