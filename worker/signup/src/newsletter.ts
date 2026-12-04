@@ -51,7 +51,9 @@ export async function runNewsletterSender(
     try {
       const url = new URL(city.newsletterFeed);
       if (url.protocol !== "https:" || url.origin !== new URL(city.site).origin) throw new Error("newsletter feed must be on the city site");
-      const response = await fetcher(url.href, { redirect: "error" });
+      // Do not follow redirects. Older Workers runtimes reject redirect:"error" itself;
+      // manual mode plus the non-2xx check below fails closed on the initial response.
+      const response = await fetcher(url.href, { redirect: "manual" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       issues = parseIssues(await response.text(), slug, city);
     } catch (error) {

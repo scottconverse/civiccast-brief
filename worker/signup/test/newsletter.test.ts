@@ -53,6 +53,21 @@ describe("weekly newsletter purpose", () => {
   });
 });
 describe("scheduled newsletter sender", () => {
+  it("rejects redirect responses without requiring the newer Workers redirect-error flag", async () => {
+    await subscribe();
+    let calls = 0;
+    const oldRuntimeFetch = async (_url: string, init?: RequestInit) => {
+      calls++;
+      if (init?.redirect === "error") throw new TypeError("Invalid redirect value. Use follow or manual.");
+      expect(init?.redirect).toBe("manual");
+      return new Response("", {status:302, headers:{Location:"https://untrusted.example/issues.json"}});
+    };
+    const report = await runNewsletterSender(h.env,oldRuntimeFetch,T+120000);
+    expect(report.feedErrors).toEqual(["longmont: HTTP 302"]);
+    expect(calls).toBe(1);
+    expect(h.sent).toHaveLength(0);
+    expect(await h.env.DB.prepare("SELECT COUNT(*) AS n FROM newsletter_issues").first()).toEqual({n:0});
+  });
   it("delivers curated issue when due once, with per-list unsubscribe and no unresolved placeholder", async () => {
     await subscribe();
     expect((await runNewsletterSender(h.env,fetcher,T+10000)).sent).toBe(0);
