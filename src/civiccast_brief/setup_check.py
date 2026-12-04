@@ -243,7 +243,12 @@ def probe_gemini(
         saved = False
     if saved:
         return Check(
-            "gemini", label, "voice", True, "A saved key was found in Credential Manager.", ""
+            "gemini",
+            label,
+            "voice",
+            True,
+            "A saved key was found in the operating system credential store.",
+            "",
         )
     return Check(
         "gemini",
@@ -252,7 +257,7 @@ def probe_gemini(
         False,
         "No Gemini key was found.",
         f"Set {engines.GEMINI_API_KEY_ENV}, or save a key for {engines.GEMINI_API_KEY_TARGET} "
-        "in Credential Manager.",
+        "in the operating system credential store.",
     )
 
 

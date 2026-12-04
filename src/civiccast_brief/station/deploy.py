@@ -10,7 +10,7 @@
 ``cloudflare`` uploads each media file R2 does not hold yet, or holds with other bytes (the
 public address answers with the file's MD5 as its ETag), then deploys the site to Pages with
 wrangler, which keeps the ``_headers`` file. Wrangler signs in with ``CLOUDFLARE_API_TOKEN``
-or, on Windows, the token saved in Credential Manager as ``CivicCastBrief/cloudflare-deploy``.
+or the token saved in the operating system credential store as ``CivicCastBrief/cloudflare-deploy``.
 The token is never printed.
 
 ``folder`` copies the site and the media into folders a web server serves (a Hostinger web
@@ -25,7 +25,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -110,11 +109,9 @@ def cloudflare_token() -> str | None:
     token = os.environ.get("CLOUDFLARE_API_TOKEN")
     if token:
         return token
-    if sys.platform == "win32":
-        from civiccast_brief.record.credentials import read_windows_credential
+    from civiccast_brief.record.credentials import read_credential
 
-        return read_windows_credential(TOKEN_CREDENTIAL)
-    return None
+    return read_credential(TOKEN_CREDENTIAL)
 
 
 @dataclass(frozen=True)

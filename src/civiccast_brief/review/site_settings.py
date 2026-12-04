@@ -293,11 +293,11 @@ def publish_steps(
 
 
 def credential_exists() -> bool:
-    """True when the deploy token is in Windows Credential Manager. The value is never kept."""
+    """Check for the deploy token in the OS store without retaining its value."""
     try:
-        from civiccast_brief.record.credentials import read_windows_credential
+        from civiccast_brief.record.credentials import read_credential
 
-        return bool(read_windows_credential(TOKEN_CREDENTIAL))
+        return bool(read_credential(TOKEN_CREDENTIAL))
     except Exception:  # noqa: BLE001 - a missing store or platform just means "not found"
         return False
 
