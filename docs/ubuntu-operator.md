@@ -1,9 +1,9 @@
 # CivicCast Brief for Ubuntu
 
-The amd64 Debian package targets Ubuntu 22.04 LTS and 24.04 LTS on x86_64.
+The amd64 Debian package targets Ubuntu 24.04 LTS on x86_64.
 Native runner acceptance evidence accompanies each candidate; this target statement
 alone does not certify a particular package. ARM Linux and other distributions
-are not part of this package's support claim.
+are not part of this package's support claim. Ubuntu 22.04's default FFmpeg 4.4 lacks the limiter latency compensation used by this audio pipeline; it is not supported by this package.
 
 Download the `.deb` and `SHA256SUMS` from the candidate handover, compare the SHA-256,
 then install from Downloads:
@@ -13,7 +13,7 @@ sha256sum --check SHA256SUMS
 sudo apt install ./civiccast-brief_*_amd64.deb
 ```
 
-Ubuntu installs ffmpeg, its matching ffprobe, the Secret Service tools and a user
+Ubuntu installs FFmpeg 6.1 or newer, its matching ffprobe, the Secret Service tools and a user
 keyring if needed. Python 3.12, the application and uv are included. Installation
 requires apt repository access for missing operating-system dependencies. The
 installer does not start the desk or change any city settings or credentials.
@@ -51,3 +51,11 @@ to the exact model/provider availability recorded in the candidate evidence.
 Remove the weekly timer first with `civiccast-brief schedule remove`, then remove
 the app with `sudo apt remove civiccast-brief`. Your data and keyring remain yours.
 The package has no subscription service, platform fee or production deployment.
+
+For an explicitly selected local Ollama model on a small machine, process-scoped
+`CIVICCAST_LLM_CONTEXT_TOKENS=16384` and `CIVICCAST_LLM_OUTPUT_CAP=4096` bound
+memory and generation. `CIVICCAST_LLM_THINKING=false` selects nonthinking mode
+for that local model. These settings do not configure a provider or change the
+normal defaults; attempts to override DeepSeek 1017 LOW thinking are rejected.
+Keep credentials in the OS store and set each city's models to the providers you
+have actually installed and authorized.

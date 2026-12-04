@@ -74,3 +74,11 @@ native runner with `sudo installer -pkg FILE.pkg -target /`, then exercise the
 installed executable, desk HTTP endpoint, Keychain round trip, launchd task,
 real-meeting pipeline, and controlled newsletter acceptance. Packaging alone is
 not proof those workflows passed.
+
+For an explicitly selected local Ollama model on a small machine, process-scoped
+`CIVICCAST_LLM_CONTEXT_TOKENS=16384` and `CIVICCAST_LLM_OUTPUT_CAP=4096` bound
+memory and generation. `CIVICCAST_LLM_THINKING=false` selects nonthinking mode
+for that local model. These settings do not configure a provider or change the
+normal defaults; attempts to override DeepSeek 1017 LOW thinking are rejected.
+Keep credentials in the OS store and set each city's models to the providers you
+have actually installed and authorized.

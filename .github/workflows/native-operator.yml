@@ -64,8 +64,8 @@ jobs:
           name: ${{ github.job }}-evidence
           path: ${{ runner.temp }}/evidence/
           retention-days: 30
-  ubuntu22:
-    runs-on: ubuntu-22.04
+  ubuntu24:
+    runs-on: ubuntu-24.04
     timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
@@ -86,39 +86,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Ubuntu-22.04-amd64
+          name: Ubuntu-24.04-amd64
           path: ${{ runner.temp }}/final/
           retention-days: 30
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ${{ github.job }}-evidence
-          path: ${{ runner.temp }}/evidence/
-          retention-days: 30
-  ubuntu24:
-    needs: ubuntu22
-    if: always() && needs.ubuntu22.result != 'cancelled'
-    env:
-      NATIVE_FULL_FLOW: "0"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: Ubuntu-22.04-amd64
-          path: ${{ runner.temp }}/package
-      - name: Install exact Ubuntu22 package on Ubuntu24
-        run: |
-          mkdir -p "$RUNNER_TEMP/evidence"
-          sudo apt-get update -qq
-          sudo apt-get install -y "$RUNNER_TEMP/package/"*.deb > "$RUNNER_TEMP/evidence/install.log" 2>&1
-          /opt/civiccast-brief/python/bin/python3.12 installer/linux/accept-installed.py > "$RUNNER_TEMP/evidence/install-acceptance.log" 2>&1
-      - name: Native operator acceptance
-        run: bash ops/native/linux-acceptance.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Ubuntu-24.04-verification
           path: ${{ runner.temp }}/evidence/
           retention-days: 30

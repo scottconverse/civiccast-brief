@@ -216,6 +216,7 @@ def captured_chat(monkeypatch):
     monkeypatch.setattr(llm.urllib.request, "urlopen", open_request)
     monkeypatch.delenv("CIVICCAST_LLM_CONTEXT_TOKENS", raising=False)
     monkeypatch.delenv("CIVICCAST_LLM_OUTPUT_CAP", raising=False)
+    monkeypatch.delenv("CIVICCAST_LLM_THINKING", raising=False)
     return calls
 
 
@@ -273,3 +274,40 @@ def test_env_resource_boundaries_are_accepted(monkeypatch, captured_chat, contex
     monkeypatch.setenv("CIVICCAST_LLM_OUTPUT_CAP", str(cap))
     llm.chat("test")
     assert captured_chat[0]["options"] == {"num_predict": cap, "num_ctx": context}
+
+
+@pytest.mark.parametrize("setting,expected", [("false", False), ("true", True)])
+def test_explicit_local_model_thinking_setting_payload_and_receipt(
+    monkeypatch, captured_chat, setting, expected
+):
+    monkeypatch.setenv("CIVICCAST_LLM_THINKING", setting)
+    _, receipt = llm.chat("test", model="qwen3.5:2b")
+    assert captured_chat[0]["think"] is expected
+    assert f"effort={setting}" in receipt.line()
+    assert llm.DEFAULT_EFFORT == "low"
+
+
+@pytest.mark.parametrize(
+    "model", [llm.DEFAULT_MODEL, "deepseek-v4.1-flash:1017", "ollama/deepseek-1017:latest"]
+)
+def test_thinking_override_cannot_change_deepseek_1017(monkeypatch, captured_chat, model):
+    monkeypatch.setenv("CIVICCAST_LLM_THINKING", "false")
+    with pytest.raises(llm.ModelError, match="LOW effort is protected"):
+        llm.chat("test", model=model)
+    assert captured_chat == []
+
+
+@pytest.mark.parametrize("value", ["off", "low", "False", "", "private-secret-value"])
+def test_invalid_local_thinking_setting_is_safe_before_network(monkeypatch, captured_chat, value):
+    monkeypatch.setenv("CIVICCAST_LLM_THINKING", value)
+    with pytest.raises(llm.ModelError) as error:
+        llm.chat("test", model="qwen3.5:2b")
+    assert str(error.value) == "CIVICCAST_LLM_THINKING must be true or false."
+    assert captured_chat == []
+
+
+def test_thinking_override_rejects_cloud_model(monkeypatch, captured_chat):
+    monkeypatch.setenv("CIVICCAST_LLM_THINKING", "false")
+    with pytest.raises(llm.ModelError, match="local model"):
+        llm.chat("test", model="qwen3.5:cloud-cloud")
+    assert captured_chat == []

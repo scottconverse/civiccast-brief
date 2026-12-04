@@ -15,6 +15,27 @@ if [ -e "$ROOT" ]; then
 fi
 mkdir -p "$ROOT/install" "$ROOT/models"
 ROOT="$(cd "$ROOT" && pwd -P)"
+preserve_evidence() {
+  "$PYTHON" - "$ROOT" "$RUNNER_TEMP/evidence/ollama" <<'SAVEPY'
+import pathlib, shutil, sys
+root, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+out.mkdir(parents=True, exist_ok=True)
+for name in ("release.json", "provenance.json", "resource-headroom.json", "client-version.txt",
+             "server-version.json", "model-provenance.json", "model-show.json", "tags.json",
+             "compatibility-request.json", "compatibility.json", "serve.log", "pull.log",
+             "download.log", "cleanup.json", "ollama.pid", "ollama-command.txt", "started-at.txt"):
+    source = root / name
+    if source.is_file():
+        shutil.copy2(source, out / name)
+print("Ollama diagnostic evidence preserved: " + str(out))
+SAVEPY
+}
+finish_failure() {
+  if [ -f "$ROOT/compatibility.json" ]; then cat "$ROOT/compatibility.json"; fi
+  if [ -f "$ROOT/stop-owned-ollama.sh" ]; then bash "$ROOT/stop-owned-ollama.sh" || true; fi
+  preserve_evidence || true
+}
+trap finish_failure EXIT
 case "$(uname -s):$(uname -m)" in
   Darwin:arm64) ASSET=ollama-darwin.tgz ;;
   Linux:x86_64) ASSET=ollama-linux-amd64.tar.zst ;;
@@ -85,6 +106,8 @@ export OLLAMA_MAX_LOADED_MODELS=1
 export OLLAMA_NO_CLOUD=1
 export CIVICCAST_LLM_CONTEXT_TOKENS=16384
 export CIVICCAST_LLM_OUTPUT_CAP=4096
+# Scoped only to this explicitly selected temporary local model; DeepSeek LOW is protected.
+export CIVICCAST_LLM_THINKING=false
 nohup "$BIN" serve > "$ROOT/serve.log" 2>&1 < /dev/null &
 OWNED_PID=$!
 printf '%s\n' "$OWNED_PID" > "$ROOT/ollama.pid"
@@ -96,6 +119,7 @@ import json
 import os
 import pathlib
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -187,6 +211,9 @@ report["remaining_install_processes"] = remaining
 report["terminal_verified"] = not remaining and not refused
 report["finished_at_epoch"] = time.time()
 (root / "cleanup.json").write_text(json.dumps(report, indent=2))
+evidence = root.parent / "evidence" / "ollama"
+evidence.mkdir(parents=True, exist_ok=True)
+shutil.copy2(root / "cleanup.json", evidence / "cleanup.json")
 print(json.dumps({"owned_process_count": len(owned), "terminal_verified": report["terminal_verified"],
                   "remaining_count": len(remaining), "refused_count": len(refused)}))
 raise SystemExit(0 if report["terminal_verified"] else 1)
@@ -198,8 +225,6 @@ root="$(cd "$(dirname "$0")" && pwd -P)"
 "${PYTHON:-python3}" "$root/stop-owned-ollama.py"
 SH
 chmod 700 "$ROOT/stop-owned-ollama.sh"
-finish_failure() { bash "$ROOT/stop-owned-ollama.sh" || true; }
-trap finish_failure EXIT
 ready=0
 for attempt in $(seq 1 30); do
   if ! kill -0 "$OWNED_PID" 2>/dev/null; then echo 'Owned Ollama exited during startup; see serve.log.' >&2; exit 1; fi
@@ -226,15 +251,15 @@ opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 with opener.open(request, timeout=15) as response:
     show = json.load(response)
 (root / 'model-show.json').write_text(json.dumps(show, indent=2))
-(root / 'model-provenance.json').write_text(json.dumps({'name': model, 'digest': item['digest'], 'size': item.get('size'), 'runtime_context': 16384, 'output_cap': 4096, 'cloud_disabled': True, 'local_public_pull': True}, indent=2))
+(root / 'model-provenance.json').write_text(json.dumps({'name': model, 'digest': item['digest'], 'size': item.get('size'), 'runtime_context': 16384, 'output_cap': 4096, 'cloud_disabled': True, 'local_public_pull': True, 'thinking': False, 'parallel': 1, 'max_loaded_models': 1}, indent=2))
 PY
-# Probe exactly the unchanged chat API thinking level before the full workflow.
+# Probe the explicit temporary local-model false-thinking profile before the full workflow.
 # A 64-token cutoff is acceptable here: this tests API compatibility, not editorial quality.
 "$PYTHON" - "$ROOT" "$MODEL" <<'COMPATPY'
 import json, pathlib, signal, sys, time, urllib.error, urllib.request
 root, model = pathlib.Path(sys.argv[1]), sys.argv[2]
 body = {"model": model, "messages": [{"role": "user", "content": "Reply with only OK."}],
-        "stream": True, "think": "low", "options": {"num_ctx": 16384, "num_predict": 64}}
+        "stream": True, "think": False, "options": {"num_ctx": 16384, "num_predict": 64}}
 (root / "compatibility-request.json").write_text(json.dumps(body, indent=2))
 request = urllib.request.Request("http://127.0.0.1:11434/api/chat", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
@@ -263,7 +288,7 @@ finally:
     signal.alarm(0)
 errors = [chunk.get("error") for chunk in chunks if chunk.get("error")]
 done = next((chunk for chunk in reversed(chunks) if chunk.get("done")), None)
-result = {"model": model, "think": "low", "context": 16384, "output_cap": 64,
+result = {"model": model, "think": False, "context": 16384, "output_cap": 64,
           "http_status": status, "latency_seconds": time.monotonic() - started,
           "error_type": error_type, "api_errors": errors,
           "completed_stream": done is not None, "done_reason": (done or {}).get("done_reason"),
@@ -272,15 +297,16 @@ result = {"model": model, "think": "low", "context": 16384, "output_cap": 64,
           "scope": "Tiny API compatibility probe only; cutoff/response quality is not editorial acceptance."}
 (root / "compatibility.json").write_text(json.dumps(result, indent=2))
 if not result["compatible"]:
-    raise SystemExit("Actual low-thinking API compatibility probe failed; see compatibility.json before changing any settings.")
+    raise SystemExit("Actual scoped local-model API compatibility probe failed; see compatibility.json before changing any settings.")
 COMPATPY
 
 {
   printf 'export PATH=%q:"$PATH"\n' "$(dirname "$BIN")"
-  for name in OLLAMA_HOST OLLAMA_MODELS OLLAMA_CONTEXT_LENGTH OLLAMA_NUM_PARALLEL OLLAMA_MAX_LOADED_MODELS OLLAMA_NO_CLOUD CIVICCAST_LLM_CONTEXT_TOKENS CIVICCAST_LLM_OUTPUT_CAP; do
+  for name in OLLAMA_HOST OLLAMA_MODELS OLLAMA_CONTEXT_LENGTH OLLAMA_NUM_PARALLEL OLLAMA_MAX_LOADED_MODELS OLLAMA_NO_CLOUD CIVICCAST_LLM_CONTEXT_TOKENS CIVICCAST_LLM_OUTPUT_CAP CIVICCAST_LLM_THINKING; do
     printf 'export %s=%q\n' "$name" "${!name}"
   done
 } > "$ROOT/environment.sh"
+preserve_evidence
 trap - EXIT
 printf 'Verified temporary Ollama and public %s are ready. Ownership/provenance: %s\n' "$MODEL" "$ROOT"
 printf 'Next: source %q; run scoped native workflow; cleanup with bash %q.\n' "$ROOT/environment.sh" "$ROOT/stop-owned-ollama.sh"

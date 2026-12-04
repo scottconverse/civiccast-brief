@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build natively on Ubuntu 22.04 x86_64. Install does not download Python or pip packages.
+# Build natively on Ubuntu 24.04 x86_64. Install does not download Python or pip packages.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 out=${1:?usage: build-deb.sh OUTPUT_DIRECTORY}
@@ -50,7 +50,7 @@ Architecture: amd64
 Maintainer: CivicCast Brief contributors
 Section: news
 Priority: optional
-Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, zlib1g, libsecret-tools, gnome-keyring, dbus-user-session, ffmpeg, espeak-ng, xdg-utils, ca-certificates
+Depends: libc6 (>= 2.39), libgcc-s1, libstdc++6, zlib1g, libsecret-tools, gnome-keyring, dbus-user-session, ffmpeg (>= 6.1), espeak-ng, xdg-utils, ca-certificates
 Description: Local meeting journalism and publisher editor desk
  Self-contained Python application with an editor-curated newsletter desk.
  Uses the current user's Linux secret service and optional systemd user timer.
