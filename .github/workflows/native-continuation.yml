@@ -1,0 +1,99 @@
+name: Native package remaining acceptance
+on:
+  push:
+    branches: [candidate/native-operator-20261203]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  remaining:
+    if: contains(github.event.head_commit.message, '[native-continue]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos
+            package: macOS-arm64
+          - os: ubuntu-24.04
+            platform: ubuntu24
+            package: Ubuntu-24.04-amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix worker/signup
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.package }}
+          run-id: 47265391627
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/package
+      - name: Install the exact existing package
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/package"
+          if [ "${{ matrix.platform }}" = macos ]; then
+            shasum -a 256 -c SHA256SUMS-macOS.txt
+            sudo installer -pkg CivicCast-Brief-macOS-arm64.pkg -target /
+            py='/Applications/CivicCast Brief.app/Contents/Resources/runtime/bin/python3.12'
+            candidate='/Applications/CivicCast Brief.app/Contents/Resources/CANDIDATE.txt'
+            tools='/Applications/CivicCast Brief.app/Contents/Resources/tools'
+          else
+            sha256sum -c SHA256SUMS
+            sudo apt-get update -qq
+            sudo apt-get install -y ./*.deb > "$RUNNER_TEMP/evidence/install.log" 2>&1
+            py=/opt/civiccast-brief/python/bin/python3.12
+            candidate=/opt/civiccast-brief/CANDIDATE
+            tools=/opt/civiccast-brief/bin
+          fi
+          test "$(cat "$candidate")" = 7fe0a1b8ca743639a5e905b05a4538ba5700631c
+          printf '%s\n' "$py" > "$RUNNER_TEMP/installed-python.txt"
+          printf '%s\n' "$tools" > "$RUNNER_TEMP/installed-tools.txt"
+          "$py" -c 'import platform,sys; print(platform.platform(),platform.machine(),sys.executable)' > "$RUNNER_TEMP/evidence/installed-runtime.txt"
+      - name: Real native clock and independently received local newsletter
+        shell: bash
+        run: |
+          export PYTHONDONTWRITEBYTECODE=1
+          export PATH="$(cat "$RUNNER_TEMP/installed-tools.txt"):$PATH"
+          py="$(cat "$RUNNER_TEMP/installed-python.txt")"
+          if [ "${{ matrix.platform }}" = ubuntu24 ]; then
+            export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+            sudo systemctl start "user@$(id -u).service"
+            export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          fi
+          "$py" ops/native/scheduled-newsletter.py --source ops/native/published-source --out "$RUNNER_TEMP/evidence/scheduled-published-items" --city longmont > "$RUNNER_TEMP/evidence/scheduled-published-items.log" 2>&1
+      - name: First actual Mac 4B attempt after official-download repair
+        if: always() && matrix.platform == 'macos' && contains(github.event.head_commit.message, '[mac-model]')
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          export PYTHONDONTWRITEBYTECODE=1
+          export PATH="$(cat "$RUNNER_TEMP/installed-tools.txt"):$PATH"
+          py="$(cat "$RUNNER_TEMP/installed-python.txt")"
+          export PYTHON="$py"
+          if bash ops/native/provision-ollama.sh qwen3.5:4b > "$RUNNER_TEMP/evidence/ollama-provision.log" 2>&1; then
+            unset GITHUB_TOKEN
+            source "$RUNNER_TEMP/civiccast-ollama/environment.sh"
+            trap 'bash "$RUNNER_TEMP/civiccast-ollama/stop-owned-ollama.sh" > "$RUNNER_TEMP/evidence/ollama-cleanup.log" 2>&1' EXIT
+            status=0
+            "$py" ops/native/full-meeting-acceptance.py --model qwen3.5:4b --out "$RUNNER_TEMP/evidence/full-meeting" > "$RUNNER_TEMP/evidence/full-meeting.log" 2>&1 || status=1
+            if [ -d "$RUNNER_TEMP/evidence/full-meeting/published-source" ]; then
+              "$py" ops/native/scheduled-newsletter.py --source "$RUNNER_TEMP/evidence/full-meeting/published-source" --out "$RUNNER_TEMP/evidence/scheduled-fresh-story" --city denver > "$RUNNER_TEMP/evidence/scheduled-fresh-story.log" 2>&1 || status=1
+            fi
+            exit "$status"
+          else
+            unset GITHUB_TOKEN
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remaining-${{ matrix.platform }}-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 30

@@ -20,7 +20,7 @@ preserve_evidence() {
 import pathlib, shutil, sys
 root, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
-for name in ("release.json", "provenance.json", "resource-headroom.json", "client-version.txt",
+for name in ("metadata-http.json", "release.json", "provenance.json", "resource-headroom.json", "client-version.txt",
              "server-version.json", "model-provenance.json", "model-show.json", "tags.json",
              "compatibility-request.json", "compatibility.json", "serve.log", "pull.log",
              "download.log", "cleanup.json", "ollama.pid", "ollama-command.txt", "started-at.txt"):
@@ -41,8 +41,66 @@ case "$(uname -s):$(uname -m)" in
   Linux:x86_64) ASSET=ollama-linux-amd64.tar.zst ;;
   *) echo 'Supported temporary targets are Apple Silicon macOS and x86_64 Linux.' >&2; exit 2;;
 esac
-curl -fsSL --retry 1 --connect-timeout 20 --max-time 60 \
-  https://api.github.com/repos/ollama/ollama/releases/latest -o "$ROOT/release.json"
+# Read only this exact official metadata endpoint. The runner's existing short-lived
+# token, when provided, stays in process memory and is never placed on argv or disk.
+"$PYTHON" - "$ROOT" <<'METAPY'
+import json, os, pathlib, sys, time, urllib.error, urllib.request
+root = pathlib.Path(sys.argv[1])
+url = "https://api.github.com/repos/ollama/ollama/releases/latest"
+token = os.environ.get("GITHUB_TOKEN", "").strip()
+headers = {"Accept": "application/vnd.github+json", "User-Agent": "CivicCastBrief-native-acceptance",
+           "X-GitHub-Api-Version": "2022-11-28"}
+if token:
+    if not token.isascii() or any(char.isspace() for char in token):
+        raise SystemExit("The supplied ephemeral runner token is malformed; no request made.")
+    headers["Authorization"] = "Bearer " + token
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, response_headers, newurl):
+        return None
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+request = urllib.request.Request(url, headers=headers, method="GET")
+started = time.monotonic()
+status, response_headers, body, error_type = None, {}, b"", None
+try:
+    with opener.open(request, timeout=60) as response:
+        status = response.status
+        response_headers = response.headers
+        body = response.read(4_000_001)
+        if len(body) > 4_000_000:
+            raise ValueError("Metadata response exceeded bounded limit")
+except urllib.error.HTTPError as exc:
+    status = exc.code
+    response_headers = exc.headers
+    body = exc.read(8192)
+    error_type = type(exc).__name__
+except (OSError, ValueError) as exc:
+    # Never stringify an exception that could include request authorization.
+    error_type = type(exc).__name__
+safe_names = {"date", "content-type", "x-ratelimit-limit", "x-ratelimit-remaining",
+              "x-ratelimit-reset", "x-ratelimit-used", "x-ratelimit-resource", "retry-after",
+              "x-github-request-id", "x-accepted-github-permissions", "x-accepted-oauth-scopes"}
+safe_headers = {name.lower(): value for name, value in response_headers.items() if name.lower() in safe_names}
+def redact(value):
+    return value.replace(token, "[REDACTED]") if token else value
+result = {"url": url, "method": "GET", "http_status": status,
+          "ephemeral_runner_token_supplied": bool(token), "redirects_allowed": False,
+          "safe_response_headers": {name: redact(value) for name, value in safe_headers.items()},
+          "latency_seconds": time.monotonic() - started, "error_type": error_type}
+if status != 200 or error_type:
+    result["safe_response_body"] = redact(body.decode("utf-8", errors="replace")[:8192])
+    result["limit"] = "No fallback credentials, provider or permissions were attempted; inspect actual response before retrying."
+(root / "metadata-http.json").write_text(json.dumps(result, indent=2))
+if status != 200 or error_type:
+    print(json.dumps(result, indent=2))
+    raise SystemExit("Official release metadata request failed; stopped before download or model trial.")
+# Public release metadata only; this endpoint cannot legitimately contain our token.
+text = body.decode("utf-8")
+if token and token in text:
+    raise SystemExit("Unexpected credential reflection in metadata response; response not persisted.")
+json.loads(text)
+(root / "release.json").write_text(text)
+print(json.dumps(result, indent=2))
+METAPY
 "$PYTHON" - "$ROOT" "$ASSET" <<'PY'
 import json, pathlib, shutil, sys
 root, asset_name = pathlib.Path(sys.argv[1]), sys.argv[2]
@@ -67,6 +125,8 @@ if free < asset['size'] * 2 + 3_000_000_000:
     'release_published_at': release['published_at'],
 }, indent=2))
 PY
+# The public archive and model processes need no GitHub credential.
+unset GITHUB_TOKEN
 curl -fsSL --retry 1 --connect-timeout 30 --max-time 1200 \
   "$(cat "$ROOT/asset-url.txt")" -o "$ROOT/$ASSET" > "$ROOT/download.log" 2>&1
 "$PYTHON" - "$ROOT" "$ASSET" <<'PY'
