@@ -65,8 +65,8 @@ class HubError(ValueError):
 #: What the Every week page says after a successful action.
 WEEKLY_NOTICES: Final = {
     "saved": "Saved. Every city runs on that schedule.",
-    "installed": "The Windows task is set up.",
-    "removed": "The Windows task is removed.",
+    "installed": "The weekly task is set up.",
+    "removed": "The weekly task is removed.",
 }
 
 
@@ -125,7 +125,7 @@ class Hub:
             steps_for=self._test_steps,
             review_count=self._review_count,
         )
-        #: Runs PowerShell for the Windows task page; tests give a fake.
+        #: Runs PowerShell for the weekly task page; tests give a fake.
         self.task_runner = weekly_task.run_powershell
         #: True between lifespan startup and shutdown, when loaded cities' Stations run.
         self.running = False
@@ -384,6 +384,7 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
     def page(name: str, status: int = 200, **context: Any) -> HTMLResponse:
         context.setdefault("signed_in", True)
         context.setdefault("hub", True)
+        context.setdefault("native_platform", sys.platform)
         html = hub.templates.get_template(name).render(token=hub.token, root="", **context)
         return HTMLResponse(html, status_code=status)
 
@@ -1099,13 +1100,13 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
             if elsewhere and form.get("replace") != "1":
                 if action == "install":
                     error = (
-                        f"The Windows task now runs the cities in {elsewhere}. Setting it up "
+                        f"The weekly task now runs the cities in {elsewhere}. Setting it up "
                         "here replaces it, and those cities stop running every hour. Press the "
                         "button again to replace it."
                     )
                 else:
                     error = (
-                        f"The Windows task now runs the cities in {elsewhere}. Removing it stops "
+                        f"The weekly task now runs the cities in {elsewhere}. Removing it stops "
                         "those cities running every hour. Press the button again to remove it."
                     )
                 return weekly_step(form=dict(form), error=error, status=409, replace_ready=True)
@@ -1320,9 +1321,9 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
             )
         if task_error:
             task_row = done_row(
-                "Windows task",
+                "weekly task",
                 False,
-                f"Could not read the Windows task: {task_error}",
+                f"Could not read the weekly task: {task_error}",
                 "/setup/weekly",
                 "Every week",
             )
@@ -1330,9 +1331,9 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
             elsewhere = weekly_task.other_desk(task, hub.cities_dir)
             if elsewhere:
                 task_row = done_row(
-                    "Windows task",
+                    "weekly task",
                     False,
-                    f"The Windows task runs another desk's cities ({elsewhere}), so these "
+                    f"The weekly task runs another desk's cities ({elsewhere}), so these "
                     "cities run only while this desk is open.",
                     "/setup/weekly",
                     "Every week",
@@ -1344,17 +1345,17 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
                     else "not scheduled"
                 )
                 task_row = done_row(
-                    "Windows task",
+                    "weekly task",
                     True,
-                    f"The Windows task is set up; next run {when}.",
+                    f"The weekly task is set up; next run {when}.",
                     "/setup/weekly",
                     "Every week",
                 )
         else:
             task_row = done_row(
-                "Windows task",
+                "weekly task",
                 False,
-                "The Windows task is not set up.",
+                "The weekly task is not set up.",
                 "/setup/weekly",
                 "Every week",
             )

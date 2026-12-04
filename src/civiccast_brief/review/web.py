@@ -456,7 +456,7 @@ class DeskApp:
         blocks = []
         for name in voices.OFFERED:
             inputs = []
-            for key in voices.VOICE_FIELDS[name]:
+            for key in voices.VOICE_FIELDS.get(name, ()):
                 typed = form.get(voices.field_id(name, key)) if form is not None else None
                 inputs.append(
                     {

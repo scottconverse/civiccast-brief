@@ -43,6 +43,7 @@ OFFERED: Final = tuple(name for name in ENGINE_NAMES if name != "fake")
 DEFAULT_ENGINE: Final = "gemini"
 DEFAULT_FALLBACK: Final = "lfm3"
 LABELS: Final = {
+    "system": "System voice (macOS / Ubuntu)",
     "gemini": "Gemini",
     "lfm3": "LFM3",
     "dia2": "Dia2",
@@ -50,6 +51,7 @@ LABELS: Final = {
 }
 #: What each engine is, in one plain line (docs/set-up-a-city.md and docs/voice-bakeoff.md).
 SUMMARIES: Final = {
+    "system": "Offline system speech; no API key. Quality depends on installed voices.",
     "gemini": "Google's voices; needs a Google API key.",
     "lfm3": "Runs on this PC.",
     "dia2": "Needs the GPU PC.",
@@ -226,7 +228,7 @@ def from_form(form: Mapping[str, str], current: Voices) -> Voices:
     }
     for name in OFFERED:
         block = audio.setdefault(name, {})
-        for key in VOICE_FIELDS[name]:
+        for key in VOICE_FIELDS.get(name, ()):
             given = form.get(field_id(name, key))
             if given is None:
                 continue  # an engine's block that was not on the form
@@ -247,6 +249,8 @@ def from_form(form: Mapping[str, str], current: Voices) -> Voices:
 def saved_notice(voices: Voices) -> str:
     """What the page says after a save: the engine and voices the next episode will use."""
     engine = voices.engine or DEFAULT_ENGINE
+    if engine == "system":
+        return "Saved. The next episode uses offline system speech."
     first = voice_value(voices, engine, VOICE_FIELDS[engine][0])
     second = voice_value(voices, engine, VOICE_FIELDS[engine][1])
     return f"Saved. The next episode uses {LABELS[engine]}, with {first} and {second}."

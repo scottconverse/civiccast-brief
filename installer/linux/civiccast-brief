@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+export PATH="/opt/civiccast-brief/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PYTHONUTF8=1
+python=/opt/civiccast-brief/python/bin/python3.12
+if [ "$#" -eq 0 ]; then
+    exec "$python" -m civiccast_brief.native desk
+fi
+case "$1" in
+    desk|schedule|credential|doctor|--data) exec "$python" -m civiccast_brief.native "$@" ;;
+    *) exec "$python" -m civiccast_brief "$@" ;;
+esac

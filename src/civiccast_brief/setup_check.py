@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -243,7 +244,12 @@ def probe_gemini(
         saved = False
     if saved:
         return Check(
-            "gemini", label, "voice", True, "A saved key was found in Credential Manager.", ""
+            "gemini",
+            label,
+            "voice",
+            True,
+            "A saved key was found in the operating system credential store.",
+            "",
         )
     return Check(
         "gemini",
@@ -252,7 +258,7 @@ def probe_gemini(
         False,
         "No Gemini key was found.",
         f"Set {engines.GEMINI_API_KEY_ENV}, or save a key for {engines.GEMINI_API_KEY_TARGET} "
-        "in Credential Manager.",
+        "in the operating system credential store.",
     )
 
 
@@ -301,6 +307,44 @@ def _lfm3_fix(exe_missing: bool, cfg: engines.LfmConfig) -> str:
     return f"Put the LFM3 model files at {cfg.model} and {cfg.mmproj}."
 
 
+def probe_system_voice(
+    *,
+    which: Callable[[str], str | None] = shutil.which,
+    system_platform: str | None = None,
+) -> Check:
+    """Native speech plus the audio tools used by the system voice engine."""
+    platform_name = sys.platform if system_platform is None else system_platform
+    executable = "say" if platform_name == "darwin" else "espeak-ng"
+    supported = platform_name == "darwin" or platform_name.startswith("linux")
+    missing = [name for name in (executable, "ffmpeg", "ffprobe") if not which(name)]
+    if supported and not missing:
+        return Check(
+            "system_voice",
+            "System voice",
+            "voice",
+            True,
+            f"{executable}, ffmpeg and ffprobe are available.",
+            "",
+        )
+    if not supported:
+        return Check(
+            "system_voice",
+            "System voice",
+            "voice",
+            False,
+            "System voice is available on macOS and Linux.",
+            "Choose another voice engine.",
+        )
+    return Check(
+        "system_voice",
+        "System voice",
+        "voice",
+        False,
+        "Missing: " + ", ".join(missing) + ".",
+        "Install or restore " + ", ".join(missing) + " and reopen the desk.",
+    )
+
+
 def run_checks(
     *,
     claude_signin: bool = False,
@@ -310,9 +354,10 @@ def run_checks(
     runner: models.Runner = models.run_process,
     environ: Mapping[str, str] | None = None,
     runtime_root: Path | None = None,
+    system_platform: str | None = None,
 ) -> list[Check]:
     """Every check, in the order the page shows them."""
-    return [
+    checks = [
         probe_ffmpeg(which=which),
         probe_ytdlp(runtime_root=runtime_root),
         probe_chrome(environ=environ),
@@ -322,6 +367,10 @@ def run_checks(
         probe_gemini(environ=environ, read_saved=read_saved),
         probe_lfm3(which=which, environ=environ),
     ]
+    platform_name = sys.platform if system_platform is None else system_platform
+    if platform_name == "darwin" or platform_name.startswith("linux"):
+        checks.append(probe_system_voice(which=which, system_platform=platform_name))
+    return checks
 
 
 def voice_ok(checks: list[Check]) -> bool:

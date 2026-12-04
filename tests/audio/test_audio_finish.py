@@ -141,6 +141,31 @@ def test_ebur128_summary_parser_reads_the_three_values() -> None:
     assert (loudness.integrated_lufs, loudness.lra, loudness.true_peak_dbtp) == (-16.2, 4.1, -1.9)
 
 
+@pytest.mark.parametrize("final_i,final_peak", [(-20.8, -1.4), (-70.0, float("-inf"))])
+def test_ebur128_uses_final_complete_summary_not_initial_empty_filter(final_i, final_peak) -> None:
+    # Some ffmpeg versions construct an empty ebur128 filter while configuring
+    # the graph, then print the actual processed program summary at shutdown.
+    def summary(integrated, peak):
+        return (
+            "[Parsed_ebur128_0 @ 0x1] Summary:\n\n"
+            f"  Integrated loudness:\n    I: {integrated} LUFS\n\n"
+            "  Loudness range:\n    LRA: 1.9 LU\n\n"
+            f"  True peak:\n    Peak: {peak} dBFS\n"
+        )
+
+    text = summary(-70.0, "-inf") + "Stream mapping:\n" + summary(final_i, final_peak)
+    measured = parse_ebur128_summary(text)
+    assert measured == Loudness(final_i, final_peak, 1.9)
+
+
+def test_ebur128_cannot_combine_values_from_separate_incomplete_summaries() -> None:
+    with pytest.raises(FinishError, match="could not read"):
+        parse_ebur128_summary(
+            "Summary:\n Integrated loudness:\n I: -20.8 LUFS\n"
+            "Summary:\n Loudness range:\n LRA: 1.9 LU\n True peak:\n Peak: -1.4 dBFS\n"
+        )
+
+
 def test_speaker_names_default_to_maya_and_theo() -> None:
     assert SPEAKER_NAMES == {"S1": "Pat", "S2": "Alex"}
 

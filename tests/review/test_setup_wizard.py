@@ -1378,7 +1378,7 @@ def test_a_missing_windows_task_needs_work_and_links_to_every_week(done_hub_app)
     prepare_everything_ok(app, cities, client)
 
     page = client.get("/setup/done")
-    assert "The Windows task is not set up." in page.text
+    assert "The weekly task is not set up." in page.text
     assert "1 thing needs work." in page.text
     assert 'href="/setup/weekly"' in page.text
 
@@ -1395,7 +1395,7 @@ def test_a_task_running_another_desk_s_cities_needs_work(done_hub_app):
     # The page HTML escapes the apostrophe in "desk's".
     assert "runs another desk&#39;s cities" in page.text
     assert r"C:\wizard-larimer\cities" in page.text
-    assert "The Windows task is set up; next run" not in page.text
+    assert "The weekly task is set up; next run" not in page.text
     assert "1 thing needs work." in page.text
     assert 'href="/setup/weekly"' in page.text
 
@@ -1407,7 +1407,7 @@ def test_a_task_running_this_desk_s_cities_is_ok(done_hub_app):
     prepare_everything_ok(app, cities, client)
 
     page = client.get("/setup/done")
-    assert "The Windows task is set up; next run" in page.text
+    assert "The weekly task is set up; next run" in page.text
     assert "runs another desk" not in page.text
     assert "Everything works." in page.text
 

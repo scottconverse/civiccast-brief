@@ -8,10 +8,11 @@ DeepSeek v4.1 flash, thinking at low effort, a 32000-token output cap.
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.request
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 DEFAULT_URL = "http://127.0.0.1:11434/api/chat"
 DEFAULT_MODEL = "deepseek-v4.1-flash:1017-cloud"
@@ -36,11 +37,12 @@ class Receipt:
     output_tokens: int
     seconds: float
     done_reason: str
+    effort: str | bool = DEFAULT_EFFORT
 
     def line(self) -> str:
         return (
             f"[receipt] in={self.prompt_tokens} out={self.output_tokens} "
-            f"effort={DEFAULT_EFFORT} secs={self.seconds:.1f} done_reason={self.done_reason}"
+            f"effort={str(self.effort).lower()} secs={self.seconds:.1f} done_reason={self.done_reason}"
         )
 
 
@@ -76,21 +78,70 @@ def read_stream(
     return text, receipt
 
 
+def _resource_limit(
+    explicit: int | None, name: str, default: int, minimum: int, maximum: int
+) -> int:
+    """Explicit per-call settings take precedence over optional process-scoped limits."""
+    if explicit is not None:
+        return explicit
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    # Validate without echoing a potentially mistaken secret supplied as an env value.
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 6:
+        raise ModelError(f"{name} must be an integer from {minimum} to {maximum}.")
+    value = int(raw)
+    if not minimum <= value <= maximum:
+        raise ModelError(f"{name} must be an integer from {minimum} to {maximum}.")
+    return value
+
+
+def _thinking(model: str) -> str | bool:
+    """Opt in only for an explicitly selected local model; protect DeepSeek 1017 LOW."""
+    raw = os.environ.get("CIVICCAST_LLM_THINKING")
+    if raw is None:
+        return DEFAULT_EFFORT
+    if raw not in ("true", "false"):
+        raise ModelError("CIVICCAST_LLM_THINKING must be true or false.")
+    normalized = model.lower()
+    if model == DEFAULT_MODEL or ("deepseek" in normalized and "1017" in normalized):
+        raise ModelError(
+            "CIVICCAST_LLM_THINKING cannot override DeepSeek 1017; LOW effort is protected."
+        )
+    if normalized.endswith("-cloud") or "/cloud" in normalized:
+        raise ModelError("CIVICCAST_LLM_THINKING is limited to an explicitly selected local model.")
+    return raw == "true"
+
+
 def chat(
     prompt: str,
     *,
     url: str = DEFAULT_URL,
     model: str = DEFAULT_MODEL,
-    output_cap: int = DEFAULT_OUTPUT_CAP,
-    context: int = DEFAULT_CONTEXT,
+    output_cap: int | None = None,
+    context: int | None = None,
 ) -> tuple[str, Receipt]:
-    """Send one user message to the model and return (answer text, receipt)."""
+    """Send one user message; optional env limits apply only to omitted resource arguments.
+
+    CIVICCAST_LLM_CONTEXT_TOKENS (1024..131072) and CIVICCAST_LLM_OUTPUT_CAP
+    (128..32000) scope small local-model runs without changing the normal defaults,
+    selected model or provider. Explicit resource arguments win. Optional
+    CIVICCAST_LLM_THINKING=true|false is restricted to a non-default local model;
+    DeepSeek 1017 keeps its protected LOW effort.
+    """
+    context = _resource_limit(
+        context, "CIVICCAST_LLM_CONTEXT_TOKENS", DEFAULT_CONTEXT, 1024, 131072
+    )
+    output_cap = _resource_limit(
+        output_cap, "CIVICCAST_LLM_OUTPUT_CAP", DEFAULT_OUTPUT_CAP, 128, 32000
+    )
+    thinking = _thinking(model)
     body = json.dumps(
         {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "stream": True,
-            "think": DEFAULT_EFFORT,
+            "think": thinking,
             "options": {"num_predict": output_cap, "num_ctx": context},
         }
     ).encode("utf-8")
@@ -98,6 +149,7 @@ def chat(
     started = time.monotonic()
     try:
         with urllib.request.urlopen(request, timeout=READ_TIMEOUT_S) as response:
-            return read_stream(response, started=started)
+            answer, receipt = read_stream(response, started=started)
+            return answer, replace(receipt, effort=thinking)
     except (OSError, ValueError) as exc:
         raise ModelError(f"model call failed: {exc}") from exc

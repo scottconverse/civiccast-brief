@@ -14,7 +14,7 @@ publish. The PC runs::
 
     python -m civiccast_brief.station worker --station https://desk.example.org
 
-The token is ``CIVICCAST_WORKER_TOKEN`` or the Windows credential ``CivicCastBrief/worker-token``,
+The token is ``CIVICCAST_WORKER_TOKEN`` or the operating system credential ``CivicCastBrief/worker-token``,
 the same on both ends.
 """
 
@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import hmac
 import os
-import sys
 import tempfile
 import time
 from collections.abc import Callable, Sequence
@@ -47,11 +46,9 @@ def worker_token() -> str | None:
     token = os.environ.get(TOKEN_ENV)
     if token:
         return token
-    if sys.platform == "win32":
-        from civiccast_brief.record.credentials import read_windows_credential
+    from civiccast_brief.record.credentials import read_credential
 
-        return read_windows_credential(TOKEN_CREDENTIAL)
-    return None
+    return read_credential(TOKEN_CREDENTIAL)
 
 
 # ----- the station's side ------------------------------------------------------------------------

@@ -1,0 +1,17 @@
+{
+  "meeting": "City Council Regular Session - 01 December 2026",
+  "publisher": "City of Longmont Colorado",
+  "source_url": "https://www.youtube.com/watch?v=G4k0dhS02mc&t=291s",
+  "official_channel_url": "https://www.youtube.com/channel/UCH5_wkpLrKYb1JuUk6-UdNg",
+  "official_agenda_url": "https://longmont.primegov.com/Portal/Meeting?meetingId=3722&meetingTemplateId=16874",
+  "source_start_seconds": 291,
+  "source_end_seconds": 311,
+  "clip_duration_seconds": 20.008,
+  "clip_filename": "longmont-opening.webm",
+  "clip_size_bytes": 212688,
+  "clip_sha256": "17234e84ece8eec10e7720c939d0742e3f784f61ce8bf8e4d41023b13cc12289",
+  "capture": "Downloaded the public source recording audio with yt-dlp --no-playlist -f bestaudio --download-sections '*291-311' --force-keyframes-at-cuts; ffmpeg cut and re-encoded to Opus WebM. No cookies, authentication or access-control bypass used.",
+  "purpose": "A fresh native Whistle transcription of the actual meeting opening; not a synthesized voice or existing transcript replay.",
+  "scope": "20-second audio/transcription smoke acceptance only. Does not establish full-meeting coverage or editorial accuracy.",
+  "transcript_anchor": "council"
+}

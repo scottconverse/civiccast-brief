@@ -1,6 +1,8 @@
 # CivicCast Brief user manual
 
-This manual covers **CivicCast Brief 1.0.0**. It has five parts:
+This manual covers **CivicCast Brief 1.1.0**. Use the checksums and acceptance record attached to the release to identify the exact downloaded package.
+
+It has five parts:
 
 1. [New users](#1-new-users): what the program is and your first hour with it.
 2. [How to set up](#2-how-to-set-up): what you need, install, the desk and the setup wizard.
@@ -41,18 +43,18 @@ list before publishing a test item.
 
 ### What you need
 
-- A Windows 11 PC. The program is built and tested on Windows.
+- Windows 11 x64, macOS 15 on Apple Silicon, or Ubuntu 24.04 on x86_64. Use the package for your platform; native package installation does not supply a writing-model account.
 - Google Chrome (some city sites can only be read through it). The `browser` extra
   (installed by `install.ps1`) lets the program drive it.
 - Ollama for the default writing model, and Claude Code signed in to a Claude subscription for the
   weekly story writer (the report-local-news skill runs the `claude` CLI).
-- For audio, one of:
-  - a Gemini TTS API key (a Google API key kept in `GEMINI_API_KEY` or Windows Credential
-    Manager), which is what the live weekly runs use first;
-  - LFM3 through `llama-tts` on the PC, which needs no key and no GPU;
-  - Dia2 or Chatterbox on a separate Windows PC with an NVIDIA GPU, reached over ssh (optional).
+- For audio, choose an engine you have configured:
+  - **System voice (macOS / Ubuntu)** uses the native offline speech tool and needs no API key;
+  - Gemini TTS needs the publisher's Google API credential, saved in the appropriate OS credential store or explicitly supplied process environment;
+  - LFM3 needs its separate supported model and executable setup; it is not included merely by installing Brief;
+  - Dia2 or Chatterbox can use the separately configured remote Windows/NVIDIA setup (optional).
 
-The PC's own CPU is enough for LFM3. No NVIDIA GPU is needed for the weekly voice chain.
+Native system speech needs no NVIDIA GPU. Model generation, transcription, diarization and other voice engines have their own provider, model and hardware requirements. See the [technical prerequisites](technical-guide.md#writing-and-speech-prerequisites).
 
 The desk's **This computer** page checks all of this on your PC: ffmpeg, yt-dlp, Chrome, Ollama
 with the writer model, Claude Code and its sign-in, and a voice engine. Each row says what it
@@ -60,8 +62,8 @@ found and what to do about anything missing.
 
 ### Your first meeting
 
-1. **Install and sign in.** Run the [signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe) for your user. Open
-   **CivicCast Brief desk** from the Start menu and create your first local account.
+1. **Install and sign in.** Choose the [package for your platform](#install-the-program). On Windows use the [signed Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/CivicCastBrief-Setup-1.1.0.exe) for your user. Open
+   **CivicCast Brief desk** from the Start menu (Mac/Ubuntu: **CivicCast Brief** in Applications) and create your first local account.
 2. **Check your computer.** Open **This computer**. Resolve any missing tools, then confirm
    your writing and voice selections. The article skill uses Claude Code.
 3. **Add a city and check its sources.** Go to **Sources > Find a city's sources**. Search by
@@ -82,11 +84,11 @@ commands are in [part 4](#4-technical-users).
 
 ### What you need
 
-- A Windows 11 PC. The program is built and tested on Windows.
+- Windows 11 x64, macOS 15 on Apple Silicon, or Ubuntu 24.04 on x86_64. Use the package for your platform; native package installation does not supply a writing-model account.
 - Google Chrome. Some city sites can only be read through it.
 - Ollama with the default writer model. This is the model that writes the recap and the script.
 - Claude Code, signed in to a Claude subscription. The weekly story writer runs the `claude` CLI.
-- A voice engine for audio: a Gemini API key, or LFM3 through `llama-tts` on the PC. Dia2 and
+- A voice engine for audio: native **System voice (macOS / Ubuntu)** needs no API key; Gemini needs a Google key, and LFM3 needs its separately configured `llama-tts` runtime. Dia2 and
   Chatterbox run on a separate Windows PC with an NVIDIA GPU and are optional.
 
 The desk's **This computer** page checks all of this on your PC: ffmpeg, yt-dlp, Chrome, Ollama
@@ -95,15 +97,23 @@ found and what to do about anything missing.
 
 ### Install the program
 
-The installers run for your user and require no administrator rights.
+Choose a package from the [1.1.0 release page](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.0). Windows Setup installs for the current user. Mac Installer and Ubuntu apt require administrator approval to install application files. Data belongs to the operator, outside the application directory.
 
-1. Download the [signed CivicCastBrief-Setup-1.0.0.exe](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe).
-2. Run Setup. Its digital signature names Scott Converse. You can compare the file's SHA-256 with the [release checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/SHA256SUMS.txt).
+| Platform | Release asset | Start the desk |
+|---|---|---|
+| Windows 11 x64 | `CivicCastBrief-Setup-1.1.0.exe` | **CivicCast Brief desk**, Start menu |
+| macOS 15 arm64 | `CivicCast-Brief-1.1.0-arm64.pkg` | **CivicCast Brief**, Applications |
+| Ubuntu 24.04 amd64 | `civiccast-brief_1.1.0_amd64.deb` | Applications, or `civiccast-brief desk` |
+
+The browser desk is at `http://127.0.0.1:8765/`. Mac and Ubuntu packages include their Python runtime and application dependencies. See the [Mac guide](macos-operator.md) and [Ubuntu guide](ubuntu-operator.md) for credentials, model requirements, user data, scheduling and removal. Intel Macs, ARM Linux and Ubuntu 22.04 are outside the verified native targets.
+
+The following detailed Setup/script instructions describe Windows:
+
+1. Download the [signed CivicCastBrief-Setup-1.1.0.exe](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/CivicCastBrief-Setup-1.1.0.exe).
+2. Run Setup. Its digital signature names Scott Converse. You can compare the file's SHA-256 with the [release checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/SHA256SUMS.txt).
 3. Open **CivicCast Brief desk** from the Start menu.
 
-The [pinned 1.0.0 script ZIP](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/civiccast-brief-install-v1.0.0.zip) includes `install.cmd`. Unpack it and double-click the command.
-Both installers fetch the version in the [v1.0.0 release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0). The Setup uninstaller removes the program and shortcut.
-It keeps `Documents\CivicCast Brief`, including your desk database and city files.
+For the optional Windows script installer, use the versioned archive and instructions on the release page. A source checkout's `install.cmd` runs its accompanying installer. The Setup uninstaller removes the program and shortcut; it keeps `Documents\CivicCast Brief`, including the desk database and city files.
 
 Setup checks Windows Smart App Control before it installs. If enforcement is on, Setup stops
 and explains that Windows would block the Python runtime it needs.
@@ -236,7 +246,8 @@ lists every action.
 - **Models**: which writing model each task uses, per body.
 - **Voices**: the voice engine, the engine to retry with if it fails, and each host's voice. It
   saves `voices.json` in the city folder, which the weekly run uses when it makes the audio.
-- **Weekly job**: (on a station) the last run, the next run, a queued publish and **Run now**.
+- **Weekly job**: the last/next run, queued work and **Run now**. Its **Latest weekly summary** separates newly published desk items, waiting evidence/audio, held items and failures needing attention. Items processed earlier stay separate; this is not proof of a successful public deployment.
+- **Newsletter**: the local masthead, editor introduction, selected published stories, lead ordering, mobile preview, controlled local test, scheduling and optional approved sponsorship.
 
 ### Signing in
 
@@ -301,16 +312,16 @@ when each city's test run ended OK and at least one item waits in that city's It
 
 The **Every week** step sets one weekly schedule (day, time and time zone) for every city, and
 whether to diarize the speakers' voices. Saving turns each city's schedule on and writes its
-`weekly.json`. It also offers one Windows scheduled task, `CivicCast Brief weekly`:
+`weekly.json`. It also offers a current-user OS job: Task Scheduler on Windows, launchd on Mac, or a systemd user timer on Ubuntu. Native Terminal commands are `schedule install`, `schedule status` and `schedule remove` through the installed launcher. These jobs run while the signed-in session and machine are available; newsletter sending uses a separate Worker schedule. The Windows task is named `CivicCast Brief weekly`:
 
-- **Set up the Windows task** registers it for the current Windows user, with no administrator
+- **Set up the weekly task** registers it for the current Windows user, with no administrator
   rights and no stored password. It runs `civiccast_brief.review run-due --cities DIR` every hour
   and at sign-in, with "start when available", so each city's weekly job runs even with the desk
   closed. If a city's job is already running, the task waits for the next hour instead of starting
   a second copy.
 - **No password is stored**, so the task runs only while that user is signed in to Windows. After
   a reboot it runs at the next sign-in, and catches up a week that was missed while the PC was off.
-- **Remove the Windows task** stops that; the weekly job then runs only while the desk is open.
+- **Remove the weekly task** stops that; the weekly job then runs only while the desk is open.
 
 Each city's next run is shown on the page. The task's state, next run, last run and last result
 are shown too.
@@ -329,6 +340,22 @@ are shown too.
 - Visits are counted with Cloudflare Web Analytics, which sets no cookies.
 
 ---
+
+### Your first weekly newsletter
+
+Start with a published/exported local article or episode and a working **Website** base URL. Open the city desk's **Newsletter** page. Enter your masthead, subject and introduction, check **Include** for the selected reporting, and set **Reading order (1 = lead)**. Save and open the mobile-friendly preview. Story and evidence links are retained; arbitrary replacement story text is not accepted.
+
+For a library or another editorial-only publisher, leave funding disabled. To include commercial support, explicitly enable funding, set the locally priced rate-card placement and booking contact, and approve a dated sponsor. The email labels it **Paid sponsorship**. The publisher handles its own invoice/payment link and receives its own revenue; Brief does not bill or contact sponsors.
+
+**Send test to self** currently sends only to a loopback SMTP capture and the exact configured `NEWSLETTER_TEST_TO` address. It does not directly deliver to an external mailbox. [The detailed newsletter guide](publisher-newsletter.md#what-send-test-to-self-actually-does) gives working local capture instructions. Inspect the actual received MIME/HTML.
+
+Once hosting and the separate consent/delivery Worker are configured, schedule the saved edition. Scheduled content is frozen. Export/build and deploy the archive/feed. The individual issue page can become public immediately on export/deployment, before delivery; the archive listing and sender wait for the due time. Only independently confirmed newsletter readers receive it; episode-alert consent is not transferred.
+
+### Weekly outcomes, corrections and withdrawal
+
+Read **Latest weekly summary** after each run. **Newly published on the desk** is distinct from **Waiting for evidence or audio**, **Held for review** and **Needs attention**. Earlier processed items are not new publications. Follow the run output for the cause; an old published article may remain available even when the new roundup fails.
+
+To withdraw an item, unpublish it in the desk and run the normal publisher's rebuild/deploy. Check the old story URL, search and feeds afterward. Removing the last story should leave a working empty home page and remove that story's reader entry. A local desk change does not remove a cached public copy until the updated output is delivered. Do not delete official source records merely to hide a published item.
 
 ## 4. Technical users
 
@@ -505,6 +532,7 @@ The engines are:
 | `lfm3` | this PC, through `llama-tts` (llama.cpp) | male S1, female S2 |
 | `dia2` | a separate Windows PC with an NVIDIA GPU, over ssh | two reference clips, one per host |
 | `chatterbox` | the same GPU PC, over ssh | built-in S1 and a reference clip for S2 |
+| `system` | macOS `say` or Ubuntu `espeak-ng`, offline | system voices; normal FFmpeg finishing |
 | `fake` | tests only | tones, not speech |
 
 The weekly runs on the live sites call `--audio-engine gemini --audio-fallback-engine lfm3`.
@@ -645,10 +673,7 @@ captions and makes audio, and sends the files back. Station and PC share one tok
 
 ### Email sign-up and podcast directories
 
-The email sign-up is a Cloudflare Worker in `worker/signup` (TypeScript, double opt-in). The
-podcast feed follows the Apple Podcasts and Spotify formats. Neither is connected to a real
-sending account or directory listing yet; setup steps are in [email-signup.md](email-signup.md)
-and [podcast-directories.md](podcast-directories.md).
+The subscription Worker supports episode alerts and a separately confirmed editor-curated newsletter. Installing the desk does not configure the publisher's hosted sender or enroll readers. The desktop test sender is local capture only. [Email deployment](email-signup.md) and [newsletter operation](publisher-newsletter.md) describe actual setup and the distinction between a saved schedule, local receipt, hosted trigger and external inbox receipt. Podcast directory submission is separate from generating a compatible feed; see [podcast directories](podcast-directories.md).
 
 ### Tests
 
@@ -938,5 +963,4 @@ sequenceDiagram
 - **Checks before people.** Claims are checked against the transcript and documents before an
   editor sees them, so the editor's time goes to what failed.
 - **A static site.** The public site is plain files: cheap to host, fast, and nothing to attack.
-- **Windows first.** Capture, voice and the desk run on an ordinary Windows PC. A cloud server is
-  optional and takes only the parts that do not need a home connection or a local voice engine.
+- **One application, native operator packaging.** Windows, Apple Silicon Mac and Ubuntu launch the same application with platform credential stores and user schedules. Model providers, optional voice hardware and hosted subscription delivery remain separately configured.

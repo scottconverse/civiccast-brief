@@ -1,3 +1,7 @@
 # The vendored report-local-news skill is pinned by SHA-256 of its files; keep the
 # bytes the pin records, independent of the machine's line-ending setting.
 report-local-news/** text eol=lf
+ops/macos/** text eol=lf
+installer/linux/** text eol=lf
+ops/native/** text eol=lf
+ops/native/case/*.webm -text

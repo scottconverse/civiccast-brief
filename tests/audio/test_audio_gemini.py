@@ -406,9 +406,7 @@ def test_a_400_with_a_top_level_message_is_reported(tmp_path: Path) -> None:
 
 def test_no_key_in_env_or_the_store_is_a_config_error(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv(GEMINI_API_KEY_ENV, raising=False)
-    monkeypatch.setattr(
-        "civiccast_brief.audio.engines.read_windows_credential", lambda target: None
-    )
+    monkeypatch.setattr("civiccast_brief.audio.engines.read_credential", lambda target: None)
     with pytest.raises(ConfigError, match="no Gemini API key"):
         GeminiTTS(GeminiConfig()).render(list(LINES), tmp_path / "voice.wav")
 
@@ -416,7 +414,7 @@ def test_no_key_in_env_or_the_store_is_a_config_error(tmp_path: Path, monkeypatc
 def test_the_env_var_wins_over_the_store(monkeypatch) -> None:
     monkeypatch.setenv(GEMINI_API_KEY_ENV, "from-env")
     monkeypatch.setattr(
-        "civiccast_brief.audio.engines.read_windows_credential", lambda target: "from-store"
+        "civiccast_brief.audio.engines.read_credential", lambda target: "from-store"
     )
     assert gemini_api_key() == "from-env"
 
@@ -429,7 +427,7 @@ def test_the_store_is_used_when_the_env_var_is_unset(monkeypatch) -> None:
         seen.append(target)
         return "from-store"
 
-    monkeypatch.setattr("civiccast_brief.audio.engines.read_windows_credential", reader)
+    monkeypatch.setattr("civiccast_brief.audio.engines.read_credential", reader)
     assert gemini_api_key() == "from-store"
     assert seen == ["CivicCastBrief/gemini-api"]
 

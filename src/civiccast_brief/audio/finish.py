@@ -285,16 +285,20 @@ def master_for_mp3(program: Path, work: Path, out_mp3: Path) -> tuple[Path, Path
 
 
 def parse_ebur128_summary(text: str) -> Loudness:
-    integrated = _INTEGRATED.search(text)
-    lra = _LRA.search(text)
-    peak = _TRUE_PEAK.search(text)
-    if integrated is None or lra is None or peak is None:
-        raise FinishError("could not read the ebur128 summary from ffmpeg")
-    return Loudness(
-        integrated_lufs=float(integrated.group(1)),
-        true_peak_dbtp=float(peak.group(1)),
-        lra=float(lra.group(1)),
-    )
+    # ffmpeg can print an empty filter's summary while configuring the graph,
+    # before printing the processed program's result. Read the final complete
+    # summary as one block; never mix an earlier filter's values with later ones.
+    for block in reversed(text.split("Summary:")[1:]):
+        integrated = _INTEGRATED.search(block)
+        lra = _LRA.search(block)
+        peak = _TRUE_PEAK.search(block)
+        if integrated is not None and lra is not None and peak is not None:
+            return Loudness(
+                integrated_lufs=float(integrated.group(1)),
+                true_peak_dbtp=float(peak.group(1)),
+                lra=float(lra.group(1)),
+            )
+    raise FinishError("could not read the ebur128 summary from ffmpeg")
 
 
 def measure_loudness(path: Path) -> Loudness:

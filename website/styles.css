@@ -358,3 +358,32 @@ footer a { color: var(--muted); }
   .arch { padding: 16px; }
   .btn { width: 100%; justify-content: center; }
 }
+/* Publisher edition and release downloads */
+.newsletter { background: var(--surface); border-top: 1px solid var(--rule); }
+.newsletter .intro { margin-bottom: 22px; }
+.newsletter .text-link { margin-top: 24px; }
+.text-link { display: inline-block; font-weight: 600; text-underline-offset: 4px; }
+.edition-workflow { background: var(--paper); padding: 32px; border: 1px solid var(--rule); border-radius: 16px; box-shadow: var(--shadow); }
+.workflow-label { font: 700 28px/1.2 var(--display); padding-bottom: 20px; border-bottom: 3px solid var(--docket); }
+.edition-workflow ol { list-style: none; counter-reset: edition; }
+.edition-workflow li { counter-increment: edition; padding: 20px 0 20px 42px; border-bottom: 1px solid var(--rule); position: relative; }
+.edition-workflow li::before { content: counter(edition, decimal-leading-zero); position: absolute; left: 0; top: 23px; font: 500 13px/1.5 var(--mono); color: var(--docket); }
+.edition-workflow b, .edition-workflow span { display: block; }
+.edition-workflow span { color: var(--muted); font-size: 14px; margin-top: 4px; }
+.workflow-note { font-size: 12px; color: var(--muted); margin-top: 18px; }
+.funding-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; margin-top: 56px; }
+.funding-grid article { border-top: 1px solid var(--rule); padding-top: 28px; }
+.funding-grid h3 { margin: 12px 0; }
+.funding-grid p { color: var(--muted); }
+.downloads .card { display: flex; flex-direction: column; align-items: flex-start; }
+.downloads .card p { flex: 1; margin-bottom: 24px; }
+.downloads .btn { width: 100%; padding-inline: 12px; font-size: 14px; white-space: normal; text-align: center; }
+.downloads .text-link { margin-top: 18px; font-size: 14px; }
+.download-note { font-size: 14px; color: var(--muted); margin-top: 24px; max-width: 76em; }
+.onboarding { margin-top: 64px; }
+:focus-visible { outline: 3px solid var(--docket); outline-offset: 5px; }
+@media (max-width: 760px) {
+  .funding-grid { grid-template-columns: 1fr; gap: 28px; margin-top: 36px; }
+  .edition-workflow { padding: 24px; }
+  .hero h1 { font-size: clamp(42px, 9vw, 64px); }
+}

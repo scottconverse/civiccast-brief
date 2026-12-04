@@ -5,7 +5,7 @@
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 <p class="muted">One schedule for every city. Each city finds its week's meetings and writes each
-brief when it is due. The desk keeps running its own schedule while it is open; the Windows task
+brief when it is due. The desk keeps running its own schedule while it is open; the weekly task
 below is what makes the weekly job run with the desk closed and after a reboot.</p>
 
 <form method="post" action="/setup/weekly">
@@ -32,15 +32,16 @@ below is what makes the weekly job run with the desk closed and after a reboot.<
   </div>
 </form>
 
-<h2>The Windows task</h2>
-<p class="muted">One task, <code>CivicCast Brief weekly</code>, runs every city in turn every hour,
-and at sign-in. It runs as you, with no administrator rights and no stored password, so it only
-runs while you are signed in to Windows. It runs on battery too. After a reboot it runs at your
-next sign-in, and catches
-up a week that passed while the PC was off. When a city's job is already running, the task waits
-for the next hour rather than start a second copy.</p>
+<h2>The weekly task</h2>
+<p class="muted">The current user's weekly task checks every city hourly and at sign-in,
+including a week missed while the computer was off. It runs with the desk closed while you
+are signed in, without storing a login password. A city already running will not start twice.
+{% if native_platform == 'darwin' %}This Mac uses a launchd user agent.
+{% elif native_platform == 'linux' %}Ubuntu uses a systemd user timer; an unlocked desktop secret
+store is needed for saved service credentials.
+{% else %}Windows uses Task Scheduler, including on battery.{% endif %}</p>
 {% if task_error %}
-<p class="notice error" role="alert">Could not read the Windows task: {{ task_error }}</p>
+<p class="notice error" role="alert">Could not read the weekly task: {{ task_error }}</p>
 {% elif task and task.installed %}
 <dl class="facts">
   <dt>State</dt><dd>{{ task.state or "—" }}</dd>
@@ -58,14 +59,14 @@ for the next hour rather than start a second copy.</p>
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="action" value="install">
     {% if replace_ready %}<input type="hidden" name="replace" value="1">{% endif %}
-    <button type="submit" class="primary" data-busy="Setting up the Windows task…">Set up the Windows task</button>
+    <button type="submit" class="primary" data-busy="Setting up the weekly task…">Set up the weekly task</button>
   </form>
   <form method="post" action="/setup/weekly">
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="action" value="remove">
     {% if replace_ready %}<input type="hidden" name="replace" value="1">{% endif %}
-    <button type="submit" data-busy="Removing the Windows task…"
-            data-confirm="Remove the Windows task? The weekly job will then run only while the desk is open.">Remove the Windows task</button>
+    <button type="submit" data-busy="Removing the weekly task…"
+            data-confirm="Remove the weekly task? The weekly job will then run only while the desk is open.">Remove the weekly task</button>
   </form>
 </div>
 
@@ -89,7 +90,7 @@ for the next hour rather than start a second copy.</p>
 <div class="next">
   <a href="/setup/test">&larr; Back</a>
   {% if setup_next_ready %}<a href="/setup/done">Next: Everything works &rarr;</a>
-  {% else %}<span class="muted">Finished when the Windows task is set up and every city's
+  {% else %}<span class="muted">Finished when the weekly task is set up and every city's
     schedule is on.</span>{% endif %}
 </div>
 {% endblock %}
