@@ -1904,4 +1904,3 @@ def serve(app: FastAPI, port: int = DEFAULT_PORT) -> None:
     import uvicorn
 
     uvicorn.run(app, host=BIND_HOST, port=port, log_level="warning")
-

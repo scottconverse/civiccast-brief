@@ -8,6 +8,7 @@ DeepSeek v4.1 flash, thinking at low effort, a 32000-token output cap.
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.request
 from collections.abc import Iterable
@@ -76,15 +77,44 @@ def read_stream(
     return text, receipt
 
 
+def _resource_limit(
+    explicit: int | None, name: str, default: int, minimum: int, maximum: int
+) -> int:
+    """Explicit per-call settings take precedence over optional process-scoped limits."""
+    if explicit is not None:
+        return explicit
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    # Validate without echoing a potentially mistaken secret supplied as an env value.
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 6:
+        raise ModelError(f"{name} must be an integer from {minimum} to {maximum}.")
+    value = int(raw)
+    if not minimum <= value <= maximum:
+        raise ModelError(f"{name} must be an integer from {minimum} to {maximum}.")
+    return value
+
+
 def chat(
     prompt: str,
     *,
     url: str = DEFAULT_URL,
     model: str = DEFAULT_MODEL,
-    output_cap: int = DEFAULT_OUTPUT_CAP,
-    context: int = DEFAULT_CONTEXT,
+    output_cap: int | None = None,
+    context: int | None = None,
 ) -> tuple[str, Receipt]:
-    """Send one user message to the model and return (answer text, receipt)."""
+    """Send one user message; optional env limits apply only to omitted resource arguments.
+
+    CIVICCAST_LLM_CONTEXT_TOKENS (1024..131072) and CIVICCAST_LLM_OUTPUT_CAP
+    (128..32000) scope small local-model runs without changing the normal defaults,
+    selected model, provider, or LOW thinking effort. Explicit arguments win.
+    """
+    context = _resource_limit(
+        context, "CIVICCAST_LLM_CONTEXT_TOKENS", DEFAULT_CONTEXT, 1024, 131072
+    )
+    output_cap = _resource_limit(
+        output_cap, "CIVICCAST_LLM_OUTPUT_CAP", DEFAULT_OUTPUT_CAP, 128, 32000
+    )
     body = json.dumps(
         {
             "model": model,

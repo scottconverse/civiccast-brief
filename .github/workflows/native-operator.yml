@@ -8,10 +8,14 @@ permissions:
 jobs:
   macos:
     runs-on: macos-15
-    timeout-minutes: 35
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci --prefix worker/signup
       - name: Build native Apple Silicon package
         run: |
           mkdir -p "$RUNNER_TEMP/final" "$RUNNER_TEMP/evidence"
@@ -25,30 +29,51 @@ jobs:
         if: always() && steps.install.outcome == 'success'
         run: |
           export PATH="/Applications/CivicCast Brief.app/Contents/Resources/tools:$PATH"
+          export PYTHONDONTWRITEBYTECODE=1
           py='/Applications/CivicCast Brief.app/Contents/Resources/runtime/bin/python3.12'
           status=0
           "$py" ops/native/launch-acceptance.py --out "$RUNNER_TEMP/evidence/launcher" || status=1
           "$py" ops/native/acceptance.py --out "$RUNNER_TEMP/evidence/operator" --source ops/native/meeting-source --published-source ops/native/published-source --credentials > "$RUNNER_TEMP/evidence/operator.log" 2>&1 || status=1
           "$py" ops/native/scheduler-acceptance.py --out "$RUNNER_TEMP/evidence/scheduler.json" || status=1
           "$py" ops/native/transcribe-acceptance.py --out "$RUNNER_TEMP/evidence/transcription" || status=1
-          "$py" ops/native/full-meeting-acceptance.py --out "$RUNNER_TEMP/evidence/full-meeting" || status=1
-          codesign --verify --deep --strict '/Applications/CivicCast Brief.app' > "$RUNNER_TEMP/evidence/codesign.txt" 2>&1 || status=1
+          export PYTHON="$py"
+          if bash ops/native/provision-ollama.sh qwen3.5:2b > "$RUNNER_TEMP/evidence/ollama-provision.log" 2>&1; then
+            source "$RUNNER_TEMP/civiccast-ollama/environment.sh"
+            trap 'bash "$RUNNER_TEMP/civiccast-ollama/stop-owned-ollama.sh" > "$RUNNER_TEMP/evidence/ollama-cleanup.log" 2>&1' EXIT
+            "$py" ops/native/full-meeting-acceptance.py --model qwen3.5:2b --out "$RUNNER_TEMP/evidence/full-meeting" > "$RUNNER_TEMP/evidence/full-meeting.log" 2>&1 || status=1
+            if [ -d "$RUNNER_TEMP/evidence/full-meeting/published-source" ]; then
+              "$py" ops/native/scheduled-newsletter.py --source "$RUNNER_TEMP/evidence/full-meeting/published-source" --out "$RUNNER_TEMP/evidence/scheduled-newsletter" --city denver > "$RUNNER_TEMP/evidence/scheduled-newsletter.log" 2>&1 || status=1
+            fi
+            mkdir -p "$RUNNER_TEMP/evidence/ollama"
+            cp "$RUNNER_TEMP/civiccast-ollama/"*.json "$RUNNER_TEMP/evidence/ollama/"
+          else
+            status=1
+          fi
+          codesign --verify --deep --strict --verbose=4 '/Applications/CivicCast Brief.app' > "$RUNNER_TEMP/evidence/codesign.txt" 2>&1 || status=1
           spctl --assess --type install "$RUNNER_TEMP/final/CivicCast-Brief-macOS-arm64.pkg" > "$RUNNER_TEMP/evidence/gatekeeper.txt" 2>&1 || true
           exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: macOS-arm64
-          path: |
-            ${{ runner.temp }}/final/
-            ${{ runner.temp }}/evidence/
+          path: ${{ runner.temp }}/final/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ github.job }}-evidence
+          path: ${{ runner.temp }}/evidence/
           retention-days: 30
   ubuntu22:
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci --prefix worker/signup
       - name: Build and clean install Ubuntu package
         run: |
           mkdir -p "$RUNNER_TEMP/final" "$RUNNER_TEMP/evidence"
@@ -62,12 +87,19 @@ jobs:
         if: always()
         with:
           name: Ubuntu-22.04-amd64
-          path: |
-            ${{ runner.temp }}/final/
-            ${{ runner.temp }}/evidence/
+          path: ${{ runner.temp }}/final/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ github.job }}-evidence
+          path: ${{ runner.temp }}/evidence/
           retention-days: 30
   ubuntu24:
     needs: ubuntu22
+    if: always() && needs.ubuntu22.result != 'cancelled'
+    env:
+      NATIVE_FULL_FLOW: "0"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -80,7 +112,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/evidence"
           sudo apt-get update -qq
-          sudo apt-get install -y "$RUNNER_TEMP/package/final/"*.deb > "$RUNNER_TEMP/evidence/install.log" 2>&1
+          sudo apt-get install -y "$RUNNER_TEMP/package/"*.deb > "$RUNNER_TEMP/evidence/install.log" 2>&1
           /opt/civiccast-brief/python/bin/python3.12 installer/linux/accept-installed.py > "$RUNNER_TEMP/evidence/install-acceptance.log" 2>&1
       - name: Native operator acceptance
         run: bash ops/native/linux-acceptance.sh

@@ -46,6 +46,20 @@ def _quoted(value):
     )
 
 
+def _tool_path_environment():
+    """Capture this operator's tools without depending on a login shell in systemd."""
+    current = os.environ.get("PATH", "")
+    entries = ["/opt/civiccast-brief/bin", str(Path.home() / ".local/bin")]
+    entries.extend(current.split(":"))
+    entries.extend(("/usr/local/bin", "/usr/bin", "/bin"))
+    value = "PATH=" + ":".join(dict.fromkeys(entry for entry in entries if entry))
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise ValueError("The scheduled tool PATH cannot contain control characters")
+    # Environment= performs specifier expansion, but no dollar expansion. It uses
+    # systemd string quoting, not shell quoting; retain a literal $ once.
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+
 def install(python, cities_dir, runner=_run):
     """Catch up hourly and after login; the desk retains each city's weekly due time."""
     # Probe before creating configuration: a headless account may have no user bus.
@@ -64,7 +78,7 @@ def install(python, cities_dir, runner=_run):
     service = (
         "[Unit]\nDescription=CivicCast Brief weekly city runs\n"
         "[Service]\nType=oneshot\nUMask=0077\n"
-        "Environment=PATH=/opt/civiccast-brief/bin:/usr/local/bin:/usr/bin:/bin\n"
+        f"Environment={_tool_path_environment()}\n"
         f"ExecStart={command}\nTimeoutStartSec=infinity\n"
     )
     timer = (

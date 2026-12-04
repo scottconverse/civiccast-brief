@@ -26,6 +26,8 @@ def main():
             json.dumps({"slug": "native-acceptance", "name": "Native acceptance"})
         )
         override = None
+        service_override = None
+        scheduled_log = Path(folder) / "scheduled-command.log"
         try:
             weekly_task.install(sys.executable, cities)
             if sys.platform == "linux":
@@ -36,6 +38,13 @@ def main():
                 )
                 override.parent.mkdir(parents=True)
                 override.write_text("[Timer]\nOnActiveSec=2s\n")
+                service_override = (
+                    override.parent.parent / "civiccast-brief-weekly.service.d/acceptance.conf"
+                )
+                service_override.parent.mkdir(parents=True)
+                service_override.write_text(
+                    f"[Service]\nStandardOutput=append:{scheduled_log}\nStandardError=append:{scheduled_log}\n"
+                )
                 subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
                 subprocess.run(
                     ["systemctl", "--user", "restart", "civiccast-brief-weekly.timer"], check=True
@@ -45,7 +54,11 @@ def main():
                 evidence["trigger"] = "real launchd RunAtLoad"
             for _ in range(60):
                 status = weekly_task.status()
-                if status.last_result == 0:
+                captured = (
+                    scheduled_log.exists()
+                    and "native-acceptance: schedule off" in scheduled_log.read_text()
+                )
+                if status.last_result == 0 and (sys.platform != "linux" or captured):
                     break
                 time.sleep(0.5)
             else:
@@ -54,18 +67,7 @@ def main():
                 )
             evidence["completed"] = asdict(status)
             if sys.platform == "linux":
-                evidence["output"] = subprocess.check_output(
-                    [
-                        "journalctl",
-                        "--user",
-                        "-u",
-                        "civiccast-brief-weekly.service",
-                        "--no-pager",
-                        "-n",
-                        "20",
-                    ],
-                    text=True,
-                )
+                evidence["output"] = scheduled_log.read_text()
             else:
                 evidence["output"] = (
                     Path.home() / "Library/Logs/CivicCast Brief/weekly.log"
@@ -76,6 +78,8 @@ def main():
             if override:
                 override.unlink(missing_ok=True)
                 override.parent.rmdir()
+                service_override.unlink(missing_ok=True)
+                service_override.parent.rmdir()
                 subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
         assert not weekly_task.status().installed
         evidence["cleanup"] = "test schedule removed"

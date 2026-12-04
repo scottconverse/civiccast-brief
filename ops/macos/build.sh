@@ -8,7 +8,7 @@ out="$(cd "$out" && pwd)"
 test "$(uname -s)" = Darwin
 test "$(uname -m)" = arm64
 stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
+trap 'chmod -R u+w "$stage"; rm -rf "$stage"' EXIT
 app="$stage/root/Applications/CivicCast Brief.app"
 resources="$app/Contents/Resources"
 mkdir -p "$resources" "$app/Contents/MacOS" "$stage/wheels"
@@ -49,6 +49,7 @@ fi
 cp "$repo/ops/macos/civiccast-brief" "$app/Contents/MacOS/civiccast-brief"
 cp "$repo/ops/macos/Info.plist" "$app/Contents/Info.plist"
 cp "$repo/LICENSE" "$resources/LICENSE"
+cp "$repo/NOTICE" "$resources/NOTICE"
 git -C "$repo" rev-parse HEAD > "$resources/CANDIDATE.txt"
 chmod +x "$app/Contents/MacOS/civiccast-brief"
 # Ad-hoc signing makes modified Mach-O images executable on Apple Silicon.
@@ -57,8 +58,12 @@ find "$resources" -type f -print0 | while IFS= read -r -d '' item; do
   if file "$item" | grep -q 'Mach-O'; then codesign --force --sign - "$item"; fi
 done
 codesign --force --deep --sign - "$app"
-codesign --verify --deep --strict "$app"
 "$app/Contents/MacOS/civiccast-brief" --version
+# Protect the resource seal from Python cache writes and accidental runtime edits,
+# including when invoking the bundled interpreter directly. Cache/tool/model data
+# belongs in the operator's writable data folders, outside this app.
+chmod -R a-w "$app"
+codesign --verify --deep --strict --verbose=4 "$app"
 pkgbuild --root "$stage/root" --identifier org.civiccastbrief.operator --version 1.0.0 --install-location / "$out/CivicCast-Brief-macOS-arm64.pkg"
 ditto -c -k --keepParent "$app" "$out/CivicCast-Brief-macOS-arm64.app.zip"
 cd "$out"

@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 resources="$(cd "$(dirname "$0")/../Resources" && pwd)"
-export PATH="$resources/tools:$resources/runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="$resources/tools:$resources/runtime/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
 if [ "${1:-}" = "--version" ]; then
   exec "$resources/runtime/bin/python3.12" -c 'from importlib.metadata import version; print("CivicCast Brief " + version("civiccast-brief"))'
 fi
