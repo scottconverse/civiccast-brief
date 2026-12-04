@@ -9,7 +9,7 @@ Download the `.deb` and `SHA256SUMS` from the candidate handover, compare the SH
 then install from Downloads:
 
 ```sh
-sha256sum civiccast-brief_*_amd64.deb
+sha256sum --check SHA256SUMS
 sudo apt install ./civiccast-brief_*_amd64.deb
 ```
 
