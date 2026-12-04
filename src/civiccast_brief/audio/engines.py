@@ -63,7 +63,7 @@ import httpx
 from civiccast_brief.audio.errors import ConfigError, EngineError
 from civiccast_brief.audio.ffmpeg import probe_duration, run_ffmpeg
 from civiccast_brief.audio.lines import Line
-from civiccast_brief.record.credentials import read_windows_credential
+from civiccast_brief.record.credentials import read_credential
 from civiccast_brief.speech.windows_process import hidden_process_kwargs
 
 Timing = Literal["exact", "measured", "approximate"]
@@ -749,7 +749,7 @@ def gemini_api_key(environ: Mapping[str, str] | None = None) -> str:
     from_env = (env.get(GEMINI_API_KEY_ENV) or "").strip()
     if from_env:
         return from_env
-    saved = (read_windows_credential(GEMINI_API_KEY_TARGET) or "").strip()
+    saved = (read_credential(GEMINI_API_KEY_TARGET) or "").strip()
     if saved:
         return saved
     raise ConfigError(
