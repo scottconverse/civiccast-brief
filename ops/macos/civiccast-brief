@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+resources="$(cd "$(dirname "$0")/../Resources" && pwd)"
+export PATH="$resources/tools:$resources/runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+if [ "${1:-}" = "--version" ]; then
+  exec "$resources/runtime/bin/python3.12" -c 'from importlib.metadata import version; print("CivicCast Brief " + version("civiccast-brief"))'
+fi
+if [ "$#" -eq 0 ]; then
+  mkdir -p "$HOME/Library/Logs/CivicCast Brief"
+  exec "$resources/runtime/bin/python3.12" -m civiccast_brief.native desk >> "$HOME/Library/Logs/CivicCast Brief/desk.log" 2>&1
+fi
+exec "$resources/runtime/bin/python3.12" -m civiccast_brief.native "$@"
