@@ -89,8 +89,16 @@ def snapshot_script_attempt(out: Path, work: Path, name: str) -> None:
             shutil.copyfile(source, target / filename)
 
 
-def downstream(out: Path, work: Path, roster: Path, documents: Path, model: str,
-               *, reuse_checked_article: bool = False, script_resume: dict | None = None) -> dict:
+def downstream(
+    out: Path,
+    work: Path,
+    roster: Path,
+    documents: Path,
+    model: str,
+    *,
+    reuse_checked_article: bool = False,
+    script_resume: dict | None = None,
+) -> dict:
     """Use public commands and the real desk gate; never mark unchecked content passed."""
     from civiccast_brief.review.export import export_published
     from civiccast_brief.review.newsletter import catalog
@@ -145,15 +153,33 @@ def downstream(out: Path, work: Path, roster: Path, documents: Path, model: str,
             break
         # The third write is authorized only for a distinct new named failure.
         # This cap includes actual attempts from the original same-OS artifact.
-        if index == 2 and not (script_resume or {}).get("editor_guidance_changed_approach") and (len(script_history) < 2 or not distinct_repair_failure(
-            script_history[-2].read_text(encoding="utf-8"),
-            script_history[-1].read_text(encoding="utf-8"),
-        )):
+        if (
+            index == 2
+            and not (script_resume or {}).get("editor_guidance_changed_approach")
+            and (
+                len(script_history) < 2
+                or not distinct_repair_failure(
+                    script_history[-2].read_text(encoding="utf-8"),
+                    script_history[-1].read_text(encoding="utf-8"),
+                )
+            )
+        ):
             break
         name = "script-write" if index == 0 else f"script-repair-{index + 1}"
-        arguments = ["write", "--recap", recap, "--roster", roster,
-                     "--model", model, "--out", work / "script.txt"]
-        feedback = (script_resume or {}).get("feedback_override") if index == attempts_before else None
+        arguments = [
+            "write",
+            "--recap",
+            recap,
+            "--roster",
+            roster,
+            "--model",
+            model,
+            "--out",
+            work / "script.txt",
+        ]
+        feedback = (
+            (script_resume or {}).get("feedback_override") if index == attempts_before else None
+        )
         feedback = feedback or (script_history[-1] if script_history else None)
         if feedback:
             arguments += ["--feedback", feedback]
@@ -162,22 +188,49 @@ def downstream(out: Path, work: Path, roster: Path, documents: Path, model: str,
         if script_ok:
             check_name = f"{name}-check"
             check_report = out / f"{check_name}-report.txt"
-            script_ok = run(check_name, "script", [
-                "check", "--recap", recap, "--roster", roster,
-                "--script", work / "script.json", "--model-check", "--model", model,
-                "--report", check_report,
-            ])
+            script_ok = run(
+                check_name,
+                "script",
+                [
+                    "check",
+                    "--recap",
+                    recap,
+                    "--roster",
+                    roster,
+                    "--script",
+                    work / "script.json",
+                    "--model-check",
+                    "--model",
+                    model,
+                    "--report",
+                    check_report,
+                ],
+            )
             if check_report.exists():
                 failure_report = check_report
         snapshot_script_attempt(out, work, name)
-        attempts.append({"attempt": index + 1, "write_stage": name, "passed": script_ok,
-                         "feedback": str(feedback) if feedback else None})
+        attempts.append(
+            {
+                "attempt": index + 1,
+                "write_stage": name,
+                "passed": script_ok,
+                "feedback": str(feedback) if feedback else None,
+            }
+        )
         if not script_ok:
             script_history.append(failure_report)
-    (out / "script-attempt-manifest.json").write_text(json.dumps({
-        "prior_actual_writes": attempts_before, "new_attempts": attempts,
-        "maximum_total_writes": 3, "checked_prior_script_reused": bool((script_resume or {}).get("checked")),
-    }, indent=2) + "\n")
+    (out / "script-attempt-manifest.json").write_text(
+        json.dumps(
+            {
+                "prior_actual_writes": attempts_before,
+                "new_attempts": attempts,
+                "maximum_total_writes": 3,
+                "checked_prior_script_reused": bool((script_resume or {}).get("checked")),
+            },
+            indent=2,
+        )
+        + "\n"
+    )
     audio_ok = script_ok and run(
         "audio",
         "audio",
@@ -301,15 +354,19 @@ def resume_same_os(out: Path, prior: Path, model: str) -> int:
 
     original = json.loads((prior / "full-meeting-summary.json").read_text())
     expected = "macos-" if platform.system() == "Darwin" else "linux-"
-    if platform.system() not in ("Darwin", "Linux") or not original["platform"].lower().startswith(expected):
+    if platform.system() not in ("Darwin", "Linux") or not original["platform"].lower().startswith(
+        expected
+    ):
         raise ValueError("Resume requires the same native operating system")
     if original["architecture"] != platform.machine():
         raise ValueError("Resume requires the same native architecture")
     if original["pipeline_returncode"] != 0 or original["explicit_test_model"] != model:
         raise ValueError("Resume requires the successful original authorized model pipeline")
     stages = {s["stage"]: s for s in original["downstream"]["stages"]}
-    if any(stages.get(name, {}).get("returncode") != 0 for name in
-           ("article-write", "article-check", "article-stage")):
+    if any(
+        stages.get(name, {}).get("returncode") != 0
+        for name in ("article-write", "article-check", "article-stage")
+    ):
         raise ValueError("Resume requires the genuinely written, checked and staged article")
     work = out / "meeting"
     if work.exists():
@@ -320,12 +377,23 @@ def resume_same_os(out: Path, prior: Path, model: str) -> int:
     caption = prior / "meeting/raw" / f"{CLIP}.captions.vtt"
     raw = caption.read_bytes()
     cues = parse_vtt(raw.decode())
-    if (len(cues) != 315 or abs(cues[-1]["end_ms"] / 1000 - 704.857) > 0.01
-            or hashlib.sha256(raw).hexdigest() != original["capture"]["sha256"]):
+    if (
+        len(cues) != 315
+        or abs(cues[-1]["end_ms"] / 1000 - 704.857) > 0.01
+        or hashlib.sha256(raw).hexdigest() != original["capture"]["sha256"]
+    ):
         raise ValueError("Original complete caption capture does not match its provenance")
-    files = ["official-documents.json", "official-minutes-roster.json", "official-minutes.pdf",
-             "meeting/recap.json", "meeting/transcript.json", "meeting/speakers.json",
-             "meeting/verify-report.json", "meeting/article.json", f"meeting/raw/{CLIP}.captions.vtt"]
+    files = [
+        "official-documents.json",
+        "official-minutes-roster.json",
+        "official-minutes.pdf",
+        "meeting/recap.json",
+        "meeting/transcript.json",
+        "meeting/speakers.json",
+        "meeting/verify-report.json",
+        "meeting/article.json",
+        f"meeting/raw/{CLIP}.captions.vtt",
+    ]
     manifest = {}
     for name in files:
         src, dst = prior / name, out / name
@@ -337,21 +405,32 @@ def resume_same_os(out: Path, prior: Path, model: str) -> int:
     # They are evidence only, never script input or a model response replay.
     saved = out / "prior-attempt-evidence"
     saved.mkdir()
-    for src in [*prior.glob("*.log"), *prior.glob("*.txt"), prior / "full-meeting-summary.json",
-                prior / "downstream-stages.json", prior / "meeting/script.txt",
-                prior / "meeting/script.json"]:
+    for src in [
+        *prior.glob("*.log"),
+        *prior.glob("*.txt"),
+        prior / "full-meeting-summary.json",
+        prior / "downstream-stages.json",
+        prior / "meeting/script.txt",
+        prior / "meeting/script.json",
+    ]:
         if src.is_file():
             shutil.copyfile(src, saved / src.name)
     original_stages = original["downstream"]["stages"]
-    writes = [index for index, stage in enumerate(original_stages)
-              if stage.get("command", [None] * 4)[2:4] == ["civiccast_brief.script", "write"]]
+    writes = [
+        index
+        for index, stage in enumerate(original_stages)
+        if stage.get("command", [None] * 4)[2:4] == ["civiccast_brief.script", "write"]
+    ]
     history = []
     checked = False
     for position, index in enumerate(writes):
         stage = original_stages[index]
         stop = writes[position + 1] if position + 1 < len(writes) else len(original_stages)
-        checks = [s for s in original_stages[index + 1:stop]
-                  if s.get("command", [None] * 4)[2:4] == ["civiccast_brief.script", "check"]]
+        checks = [
+            s
+            for s in original_stages[index + 1 : stop]
+            if s.get("command", [None] * 4)[2:4] == ["civiccast_brief.script", "check"]
+        ]
         checked = bool(checks and checks[-1]["returncode"] == 0)
         if checked:
             continue
@@ -367,7 +446,9 @@ def resume_same_os(out: Path, prior: Path, model: str) -> int:
     if checked:
         for filename in ("script.txt", "script.json"):
             shutil.copyfile(prior / "meeting" / filename, work / filename)
-            manifest[f"meeting/{filename}"] = hashlib.sha256((work / filename).read_bytes()).hexdigest()
+            manifest[f"meeting/{filename}"] = hashlib.sha256(
+                (work / filename).read_bytes()
+            ).hexdigest()
     script_resume = {"attempts_before": len(writes), "history": history, "checked": checked}
     if not checked and len(writes) == 2:
         # Scott authorized a changed editor approach after diagnosis of length-driven
@@ -375,26 +456,48 @@ def resume_same_os(out: Path, prior: Path, model: str) -> int:
         if not history:
             raise ValueError("Editor repair requires the actual prior failed checker output")
         guidance = out / "editor-guidance-and-failed-check.txt"
-        guidance.write_text(EDITOR_RECOVERY_GUIDANCE + "\n" + history[-1].read_text(encoding="utf-8"),
-                            encoding="utf-8")
+        guidance.write_text(
+            EDITOR_RECOVERY_GUIDANCE + "\n" + history[-1].read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
         script_resume.update(editor_guidance_changed_approach=True, feedback_override=guidance)
         manifest[guidance.name] = hashlib.sha256(guidance.read_bytes()).hexdigest()
-    provenance = {"reuse": "Same-OS genuine verified recap/article; fresh script inference required",
-                  "prior_source": str(prior), "prior_platform": original["platform"],
-                  "prior_model": original["explicit_test_model"], "copied_sha256": manifest,
-                  "prior_actual_script_writes": len(writes), "prior_checked_script": checked}
-    provenance["editor_guidance_changed_approach"] = script_resume.get("editor_guidance_changed_approach", False)
+    provenance = {
+        "reuse": "Same-OS genuine verified recap/article; fresh script inference required",
+        "prior_source": str(prior),
+        "prior_platform": original["platform"],
+        "prior_model": original["explicit_test_model"],
+        "copied_sha256": manifest,
+        "prior_actual_script_writes": len(writes),
+        "prior_checked_script": checked,
+    }
+    provenance["editor_guidance_changed_approach"] = script_resume.get(
+        "editor_guidance_changed_approach", False
+    )
     (out / "resumed-evidence.json").write_text(json.dumps(provenance, indent=2) + "\n")
-    result = downstream(out, work, out / "official-minutes-roster.json",
-                        out / "official-documents.json", model, reuse_checked_article=True,
-                        script_resume=script_resume)
-    summary = {"status": "local_meeting_flow_passed_newsletter_delivery_open" if result["passed"]
-               else "blocked_downstream_quality_or_runtime_gate",
-               "full_end_to_end_passed": False, "platform": platform.platform(),
-               "architecture": platform.machine(), "explicit_test_model": model,
-               "pipeline_returncode": 0, "capture": original["capture"],
-               "reused_evidence": provenance, "downstream": result,
-               "open_outcomes": ["Fresh-story scheduled newsletter receipt"]}
+    result = downstream(
+        out,
+        work,
+        out / "official-minutes-roster.json",
+        out / "official-documents.json",
+        model,
+        reuse_checked_article=True,
+        script_resume=script_resume,
+    )
+    summary = {
+        "status": "local_meeting_flow_passed_newsletter_delivery_open"
+        if result["passed"]
+        else "blocked_downstream_quality_or_runtime_gate",
+        "full_end_to_end_passed": False,
+        "platform": platform.platform(),
+        "architecture": platform.machine(),
+        "explicit_test_model": model,
+        "pipeline_returncode": 0,
+        "capture": original["capture"],
+        "reused_evidence": provenance,
+        "downstream": result,
+        "open_outcomes": ["Fresh-story scheduled newsletter receipt"],
+    }
     (out / "full-meeting-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
     return 0 if result["passed"] else 1
@@ -406,8 +509,11 @@ def main():
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--resume-from", type=Path,
-                        help="Same-OS genuine prior full-meeting artifact; fresh script inference")
+    parser.add_argument(
+        "--resume-from",
+        type=Path,
+        help="Same-OS genuine prior full-meeting artifact; fresh script inference",
+    )
     parser.add_argument(
         "--model",
         default=os.environ.get("NATIVE_TEST_MODEL"),
