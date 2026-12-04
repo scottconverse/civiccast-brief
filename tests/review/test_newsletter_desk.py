@@ -147,6 +147,7 @@ def test_local_newsletter_export_leaves_normal_site_output_buildable(tmp_path):
         assert exported.status_code == 200 and "newsletter-export" in exported.text
         assert (tmp_path / "newsletter-export/newsletter/index.html").exists()
         assert (tmp_path / "newsletter-export/assets/sponsorship.js").exists()
+        assert (tmp_path / "newsletter-export/assets/archive.js").is_file()
         out = tmp_path / "site/out"
         assert not out.exists()  # The desk must not preempt normal site folder ownership.
         build_site(source, out, "https://example.org", publisher_db=store.path)

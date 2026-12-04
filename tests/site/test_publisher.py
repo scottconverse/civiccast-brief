@@ -60,6 +60,10 @@ def test_normal_build_exports_scheduled_edition_rate_card_and_optional_placement
     build_site(source, out, BASE_URL, now=NOW, publisher_db=db)
     home = (out / "index.html").read_text(encoding="utf-8")
     assert 'href="/newsletter/"' in home
+    archive_index = (out / "newsletter/index.html").read_text(encoding="utf-8")
+    assert f'data-publish-at="{edition["publish_at"]}" hidden' in archive_index
+    assert "../assets/archive.js" in archive_index
+    assert (out / "assets/archive.js").is_file()
     assert "Local Books" in home and "Paid sponsorship" in home
     assert "hidden data-sponsor-start=" in home
     assert "/assets/sponsorship.js" in home

@@ -33,3 +33,9 @@ Ruff check passed for `evidence/publisher-newsletter/acceptance.py`. No full tes
 - No production deployment, publication, sponsor contact, payment, real subscriber email, release, merge or push occurs.
 
 Scott's test rule: after a fix, run only named failed tests and changed-file tests. The coordinator runs the full suite once at the end, with another full run only after fixing a new final-suite failure. Long jobs run with a log; inspect summary and failures only. This acceptance script does not run the full suite.
+
+## Scheduled archive listing correction
+
+The initial exporter omitted future edition links from the archive index. That left the archive listing stale after scheduled delivery until another build, despite the public edition page existing. Reproduced with `test_future_archive_entry_can_appear_without_another_export` before fixing it. Future edition links are now exported hidden with their publication timestamp. A self-hosted `assets/archive.js` reveals them on initial load or at the scheduled time without changing the static file. Already due entries remain visible, invalid dates stay hidden, and a no-JavaScript fallback explicitly identifies scheduled editions and dates. Both the normal builder and standalone newsletter export include the asset. Newsletter email/article rendering is unchanged; existing SMTP and reader parity evidence remains applicable.
+
+Named affected checks: `tests/review/test_newsletter.py`, `tests/review/test_newsletter_desk.py`, and `tests/site/test_publisher.py`. Deterministic Node fake-clock coverage verifies hidden-before-due, automatic reveal at due, and later reload visibility. The coordinator also performed actual headless Chrome DOM acceptance, retained at `C:/dev/civiccast-brief-scratch/archive-clock-acceptance-20261203/result.json`, without a static rebuild. Final full-suite ownership remains with the coordinator.

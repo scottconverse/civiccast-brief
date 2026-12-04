@@ -345,7 +345,7 @@ class NewsletterStore:
         """Explicit local publish step; pages go public now, delivery waits until due.
 
         Stable pages for future editions prevent archive links from depending on a
-        later static rebuild. Only due editions appear in the archive index.
+        later static rebuild. Archive entries reveal themselves at their scheduled time without a rebuild.
         """
         now = now or _now()
         out = Path(out_dir) / "newsletter"
@@ -391,13 +391,25 @@ class NewsletterStore:
         (out / "issues.json").write_text(
             json.dumps({"version": 1, "city": city, "issues": entries}, indent=2), encoding="utf-8"
         )
+        assets = Path(out_dir) / "assets"
+        assets.mkdir(parents=True, exist_ok=True)
+        archive_script = Path(__file__).parents[1] / "site" / "static" / "archive.js"
+        (assets / "archive.js").write_bytes(archive_script.read_bytes())
+        rows = []
+        fallback = []
+        for entry in entries:
+            date = escape(entry["publish_at"], quote=True)
+            link = f'<a href="{escape(entry["url"], quote=True)}">{escape(entry["subject"])}</a>'
+            hidden = " hidden" if _date(entry["publish_at"]) > now else ""
+            rows.append(f'<p data-publish-at="{date}"{hidden}>{link} — {date}</p>')
+            if hidden:
+                fallback.append(
+                    f"<p>Scheduled edition: {link} — available in the archive at {date}.</p>"
+                )
         (out / "index.html").write_text(
-            '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Weekly newsletter archive</title><h1>Weekly newsletter archive</h1>'
-            + "".join(
-                f'<p><a href="{escape(i["url"], quote=True)}">{escape(i["subject"])}</a> â€” {escape(i["publish_at"][:10])}</p>'
-                for i in entries
-                if _date(i["publish_at"]) <= now
-            )
+            '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Weekly newsletter archive</title><script src="../assets/archive.js" defer></script><h1>Weekly newsletter archive</h1>'
+            + "".join(rows)
+            + ("<noscript>" + "".join(fallback) + "</noscript>" if fallback else "")
             + (newsletter_signup(city, signup_url) if signup_url else "")
             + "</html>",
             encoding="utf-8",

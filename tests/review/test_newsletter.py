@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -116,7 +117,7 @@ def test_schedule_freezes_content_and_due_archive(setup, tmp_path):
     assert future[0]["id"] == saved["id"]
     assert (tmp_path / "public" / "newsletter" / saved["id"] / "index.html").is_file()
     index = (tmp_path / "public" / "newsletter" / "index.html").read_text(encoding="utf-8")
-    assert saved["id"] not in index
+    assert f'data-publish-at="{due.isoformat()}" hidden' in index
     entries = store.export_archive(tmp_path / "public", "example", now=due)
     assert entries[0]["id"] == saved["id"]
     archive = tmp_path / "public" / "newsletter" / saved["id"] / "index.html"
@@ -221,3 +222,46 @@ def test_sponsor_expiry_and_invoice_url_validation(setup):
     assert "Local Shop" in render_issue(saved, now=NOW - timedelta(days=2))["html"]
     with pytest.raises(ReviewError, match="http"):
         issue(setup, funding_enabled=True, sponsor={**sponsor, "invoice_url": "javascript:bad"})
+
+
+def test_future_archive_entry_can_appear_without_another_export(setup, tmp_path):
+    store, _ = setup
+    saved = issue(setup)
+    due = NOW + timedelta(hours=1)
+    store.schedule(saved["id"], due.isoformat(), now=NOW)
+    store.export_archive(tmp_path / "public", "example", now=NOW)
+    index = (tmp_path / "public" / "newsletter" / "index.html").read_text(encoding="utf-8")
+    assert f'data-publish-at="{due.isoformat()}" hidden' in index
+    assert saved["id"] in index
+    assert '<script src="../assets/archive.js" defer></script>' in index
+    assert (tmp_path / "public" / "assets" / "archive.js").is_file()
+
+
+def test_archive_script_reveals_at_due_time_and_after_reload():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node needed for deterministic browser script execution")
+    source = (
+        Path(__file__).parents[2] / "src" / "civiccast_brief" / "site" / "static" / "archive.js"
+    )
+    script = r"""
+const fs = require('fs');
+let now = Date.parse('2026-12-03T00:00:00Z');
+Date.now = () => now;
+const due = now + 60000;
+const row = {dataset: {publishAt: new Date(due).toISOString()}, hidden: true};
+const invalid = {dataset: {publishAt: 'invalid'}, hidden: false};
+global.document = {querySelectorAll: () => [row, invalid]};
+let timers = [];
+global.setTimeout = (fn, delay) => {timers.push([fn, delay]);};
+const code = fs.readFileSync(process.argv[1], 'utf8');
+eval(code);
+if (!row.hidden || !invalid.hidden || timers.length !== 1 || timers[0][1] !== 60000) throw Error('future edition visible');
+now = due;
+timers.shift()[0]();
+if (row.hidden || timers.length) throw Error('edition did not reveal at due time');
+row.hidden = true;
+eval(code);
+if (row.hidden) throw Error('edition stayed hidden after a later reload');
+"""
+    subprocess.run([node, "-e", script, str(source)], check=True, timeout=10)
