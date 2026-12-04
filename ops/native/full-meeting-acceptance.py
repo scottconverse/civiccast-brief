@@ -125,6 +125,47 @@ def downstream(out: Path, work: Path, roster: Path, documents: Path, model: str)
                 out / "script-check-report.txt",
             ],
         )
+    if not script_ok:
+        # One ordinary editor repair using the actual failed report, never a gate waiver.
+        feedback = out / "script-check-report.txt"
+        if not feedback.is_file():
+            feedback = out / "script-write.log"
+        script_ok = run(
+            "script-repair",
+            "script",
+            [
+                "write",
+                "--recap",
+                recap,
+                "--roster",
+                roster,
+                "--model",
+                model,
+                "--feedback",
+                feedback,
+                "--out",
+                work / "script.txt",
+            ],
+        )
+        if script_ok:
+            script_ok = run(
+                "script-recheck",
+                "script",
+                [
+                    "check",
+                    "--recap",
+                    recap,
+                    "--roster",
+                    roster,
+                    "--script",
+                    work / "script.json",
+                    "--model-check",
+                    "--model",
+                    model,
+                    "--report",
+                    out / "script-recheck-report.txt",
+                ],
+            )
     audio_ok = script_ok and run(
         "audio",
         "audio",
@@ -417,6 +458,16 @@ def main():
             "writer at local Ollama. This clean native machine has no reachable Ollama service. "
             "No writer/judge credentials or alternative provider were supplied. Recap, article, "
             "script and audio generation remain unverified; this outcome is OPEN."
+        )
+    elif (
+        code == 0
+        and complete_capture
+        and not json.loads((work / "recap.json").read_text()).get("claims")
+    ):
+        summary["status"] = "blocked_no_verified_claims"
+        summary["blocker"] = (
+            "The actual model completed, but every proposed claim failed source verification. "
+            "No article/script generation, approval or newsletter may proceed from an empty recap."
         )
     elif code == 0 and complete_capture and documents.exists() and args.model:
         try:
