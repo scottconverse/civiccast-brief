@@ -14,17 +14,22 @@ import smtplib
 import sqlite3
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from html import escape
 from pathlib import Path
 from urllib.parse import urlparse
 
 from civiccast_brief.review.store import ReviewError
+from civiccast_brief.site.build import with_own_name_fixes
 from civiccast_brief.site.model import load_site_input
 from civiccast_brief.site.urls import Urls, timestamp_link
 
 UNSUBSCRIBE_PLACEHOLDER = "{{unsubscribe_url}}"
+# Keep the delivery handoff within worker/signup/src/newsletter.ts's parser limits.
+DELIVERY_DAYS = 7
+DELIVERY_MAX_ISSUES = 100
+DELIVERY_MAX_CHARS = 2_000_000
 
 
 def _now() -> datetime:
@@ -50,7 +55,7 @@ def _url(value: str) -> str:
 
 def catalog(source_dir: str | Path, base_url: str) -> list[dict]:
     """Read the publisher's trusted approved site input, not editor-supplied story text."""
-    site = load_site_input(Path(source_dir))
+    site = with_own_name_fixes(load_site_input(Path(source_dir)))
     urls = Urls.from_base(base_url)
     result = []
     for item in sorted([*site.episodes, *site.stories], key=lambda x: x.published, reverse=True):
@@ -370,7 +375,7 @@ class NewsletterStore:
             issue.pop("attention", None)
             if _date(issue["publish_at"]) <= now:
                 issue["status"] = "published"
-                self._put(issue)
+            self._put(issue)
             rendered = render_issue(issue, now=now)
             folder = out / issue["id"]
             folder.mkdir(exist_ok=True)
@@ -389,7 +394,7 @@ class NewsletterStore:
                 }
             )
         (out / "issues.json").write_text(
-            json.dumps({"version": 1, "city": city, "issues": entries}, indent=2), encoding="utf-8"
+            self._delivery_feed(entries, city, now), encoding="utf-8", newline="\n"
         )
         assets = Path(out_dir) / "assets"
         assets.mkdir(parents=True, exist_ok=True)
@@ -415,6 +420,38 @@ class NewsletterStore:
             encoding="utf-8",
         )
         return entries
+
+    def _delivery_feed(self, entries: list[dict], city: str, now: datetime) -> str:
+        """Keep the complete archive, but hand only deliverable editions to the worker."""
+        selected: list[dict] = []
+
+        def encode(items: list[dict]) -> str:
+            # ASCII JSON gives the same character count in Python and the worker.
+            return json.dumps({"version": 1, "city": city, "issues": items}, indent=2)
+
+        cutoff = now - timedelta(days=DELIVERY_DAYS)
+        for entry in sorted(entries, key=lambda e: (_date(e["publish_at"]), e["id"])):
+            if _date(entry["publish_at"]) < cutoff:
+                continue
+            reason = ""
+            if any(
+                len(entry[key].encode("utf-16-le")) // 2 > limit
+                for key, limit in (("subject", 200), ("html", 200_000), ("text", 100_000))
+            ):
+                reason = "Edition exceeds email delivery limits. Create a shorter edition."
+            elif (
+                len(selected) >= DELIVERY_MAX_ISSUES
+                or len(encode([*selected, entry])) > DELIVERY_MAX_CHARS
+            ):
+                reason = "Delivery feed capacity reached. Export again closer to delivery."
+            if reason:
+                issue = self.get(entry["id"])
+                issue["attention"] = reason
+                self._put(issue)
+                self.export_excluded.append((entry["id"], reason))
+            else:
+                selected.append(entry)
+        return encode(selected)
 
 
 def newsletter_signup(city: str, signup_url: str) -> str:
