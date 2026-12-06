@@ -57,9 +57,12 @@ def test_drops_the_question_and_reactions_a_drop_leaves_behind():
         ScriptLine("CHAPTER", "Ordinance again", ("c02",)),
     ]
     repaired, dropped = drop_unsupported(RECAP, lines)
+    # "The Thompson bonds failed." is the real error (an unnamed person). "Bonds" is a chapter
+    # heading, so it is not a name error; it is dropped in the orphan pass below, once its only
+    # cited speech line is gone (the question and the second empty chapter go with it).
     assert [d.text for d in dropped] == [
-        "Bonds",
         "The Thompson bonds failed.",
+        "Bonds",
         "What did the speaker say about the bonds?",
         "Ordinance again",
     ]

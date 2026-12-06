@@ -91,3 +91,22 @@ def test_one_speaker_is_a_person_not_a_number():
     # The script prompt tells the writer to say "one speaker" for "a speaker".
     assert number_atoms("One speaker said the pool should stay open.") == frozenset()
     assert number_atoms("one speaker asked") == frozenset()
+
+
+def test_one_as_an_indefinite_pronoun_is_not_a_number():
+    # Lafayette, Dec 2026: "One item clarified staffing", "one member had nothing",
+    # "one struggled with one hundred eighty days", "presented one for".
+    assert number_atoms("One item clarified staffing.") == frozenset()
+    assert number_atoms("In reports, one member had nothing tonight.") == frozenset()
+    assert number_atoms("one struggled with one hundred eighty days") == {"180"}
+    assert number_atoms("Two resolutions followed, presented one for a retailer") == {"2"}
+
+
+def test_a_decimal_that_leads_with_point_is_zero_point():
+    # Lafayette, Dec 2026: "point eight seven dedicated and point three shared back".
+    assert number_atoms("point eight seven dedicated") == {"0.87"}
+    assert number_atoms("point three shared back") == {"0.3"}
+    assert number_atoms("three point eight seven percent, with point eight seven dedicated") == {
+        "3.87",
+        "0.87",
+    }

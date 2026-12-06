@@ -39,6 +39,15 @@ PROGRAM = "civiccast-speech"
 DIARIZE_MODEL_ENV = "CIVICCAST_SPEECH_PYANNOTE_MODEL"
 DEFAULT_DIARIZE_MODEL = "pyannote/speaker-diarization-3.1"
 
+#: Where the pinned diarization models live: a Hugging Face cache (``hub/models--pyannote--...``).
+#: The model loader reads ``HF_HOME``; when it is not set the pinned folder is used, and
+#: ``CIVICCAST_MODELS_HF_HOME`` overrides the folder for a machine that keeps it elsewhere.
+MODELS_HF_HOME_ENV = "CIVICCAST_MODELS_HF_HOME"
+DEFAULT_MODELS_HF_HOME = Path(r"C:\dev\civiccast-brief-models\hf")
+MODELS_RELEASE_URL = (
+    "https://github.com/scottconverse/civiccast-brief/releases/tag/deps-models-20261205"
+)
+
 
 def _is_whistle_wav(path: Path) -> bool:
     """True when the file is already the 16 kHz mono 16-bit WAV Whistle reads."""
@@ -119,6 +128,18 @@ def _diarize_fail(message: str) -> int:
 def diarize(audio: Path, out: Path) -> int:
     """Write the speaker turns of ``audio`` to ``out``. Loads the model from the cache only."""
     os.environ["HF_HUB_OFFLINE"] = "1"
+    # The model loader reads HF_HOME. Leave an explicit HF_HOME alone; otherwise point it at
+    # the pinned models folder so the offline load finds pyannote/speaker-diarization-3.1.
+    models_home = Path(os.environ.get(MODELS_HF_HOME_ENV) or DEFAULT_MODELS_HF_HOME)
+    hf_home = os.environ.get("HF_HOME") or str(models_home)
+    os.environ["HF_HOME"] = hf_home
+    if not Path(hf_home).is_dir():
+        return _diarize_fail(
+            f"the diarization models folder is missing: {hf_home}. Download the models from "
+            f"{MODELS_RELEASE_URL}, unzip them into {models_home} (a Hugging Face cache: it "
+            f"holds hub/models--pyannote--...), or unzip them elsewhere and set HF_HOME (or "
+            f"{MODELS_HF_HOME_ENV}) to that folder, then run again"
+        )
     model = os.environ.get(DIARIZE_MODEL_ENV, DEFAULT_DIARIZE_MODEL)
     if not audio.exists():
         return _diarize_fail(f"no audio file: {audio}")
