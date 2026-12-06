@@ -96,6 +96,18 @@ def challenged(status: int, text: str) -> bool:
     return status in (403, 429, 503) and any(word in lowered for word in _CHALLENGE)
 
 
+def _navigation_block(nav: Any, page: Any) -> str:
+    """The challenge the page's own navigation hit, or "" when it opened normally."""
+    try:
+        status = int(getattr(nav, "status", 0) or 0)
+        text = page.content()
+    except Exception:  # noqa: BLE001 - a page that cannot be read names no block
+        return ""
+    if challenged(status, text):
+        return f"the site stopped Chrome with a challenge page (HTTP {status})"
+    return ""
+
+
 def kind_of_file(content: bytes) -> str:
     """The content type of a downloaded file, which a download does not report."""
     if content.startswith(b"%PDF"):
@@ -163,12 +175,19 @@ class Chrome:
 
         page = self._open()
         self._wait_turn()
+        nav = None
         try:
             with page.expect_response(lambda r: part in r.url, timeout=TIMEOUT_MS) as caught:
-                page.goto(url, wait_until="domcontentloaded")
+                nav = page.goto(url, wait_until="domcontentloaded")
             response = caught.value
             text = response.text()
         except Error as exc:
+            # A blocked or challenged navigation never asks for the list, so waiting for it
+            # times out. Name the block (Louisville's Laserfiche folder answered Cloudflare's
+            # "Attention Required" 403 on Dec 3 2026) instead of a misleading 60-second timeout.
+            blocked = _navigation_block(nav, page)
+            if blocked:
+                raise FetchError(f"{url}: {blocked}") from exc
             raise FetchError(f"{url} did not open in Chrome: {exc}") from exc
         if challenged(response.status, text):
             raise FetchError(f"{url}: the site stopped Chrome with a challenge page")

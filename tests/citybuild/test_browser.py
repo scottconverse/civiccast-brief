@@ -137,3 +137,64 @@ def test_unattended_chrome_has_no_window(monkeypatch):
     browser.Chrome()._open()
     assert launched == [{"channel": "chrome", "headless": True}]
     assert not sent
+
+
+class _PwError(Exception):
+    pass
+
+
+class _Nav:
+    status = 403
+
+
+class _Caught:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        raise _PwError('Timeout 60000ms exceeded while waiting for event "response"')
+
+
+class _ListingPage:
+    def __init__(self, html: str) -> None:
+        self._html = html
+
+    def goto(self, _url, wait_until=None):
+        return _Nav()
+
+    def expect_response(self, _predicate, timeout=None):
+        return _Caught()
+
+    def content(self):
+        return self._html
+
+
+def _pw(monkeypatch):
+    sync_api = types.ModuleType("playwright.sync_api")
+    sync_api.Error = _PwError
+    monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", sync_api)
+
+
+def test_a_blocked_page_names_the_challenge_not_a_sixty_second_timeout(monkeypatch):
+    """Louisville, Dec 3 2026: Cloudflare answered the Laserfiche folder with 403, so the
+    listing request never came and the reader reported only a timeout."""
+    _pw(monkeypatch)
+    monkeypatch.setattr(browser, "PAUSE_S", 0)
+    chrome = browser.Chrome()
+    chrome._page = _ListingPage("<html><title>Attention Required! | Cloudflare</title></html>")
+    with pytest.raises(browser.FetchError, match=r"challenge page \(HTTP 403\)"):
+        chrome.open_and_catch(
+            "https://laserfiche.example/WebLink/Browse.aspx?id=1", "/GetFolderListing2"
+        )
+
+
+def test_a_page_that_never_lists_is_still_a_timeout(monkeypatch):
+    _pw(monkeypatch)
+    monkeypatch.setattr(browser, "PAUSE_S", 0)
+    chrome = browser.Chrome()
+    chrome._page = _ListingPage("<html><title>Folder</title></html>")
+    with pytest.raises(browser.FetchError, match="did not open in Chrome"):
+        chrome.open_and_catch(
+            "https://laserfiche.example/WebLink/Browse.aspx?id=1", "/GetFolderListing2"
+        )

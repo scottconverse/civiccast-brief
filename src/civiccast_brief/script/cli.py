@@ -73,6 +73,23 @@ def _write(args: argparse.Namespace) -> int:
     try:
         try:
             lines = write_script(recap, _writer(args, recap), feedback=feedback, roster=roster)
+        except llm.ModelCutOff:
+            # A long answer can run past the output cap, which leaves no script at all. Ask once
+            # more for a shorter one (Longmont Library, Dec 3 2026: "no script was written").
+            print(
+                "the model answer hit the output cap; asking once more for a shorter script",
+                file=sys.stderr,
+            )
+            shorter = (
+                "The previous answer was cut off at the output limit. Write the script "
+                "again, shorter: 850 to 950 spoken words, and keep every line short.\n"
+            )
+            lines = write_script(
+                recap,
+                _writer(args, recap),
+                feedback=(shorter + feedback).strip(),
+                roster=roster,
+            )
         except llm.ModelError as exc:
             # The model sometimes answers with nothing at all. One more ask is worth it: an
             # empty answer is not the story failing a check, it is no answer.

@@ -5,6 +5,7 @@ from civiccast_brief.meeting import recap as R
 from civiccast_brief.meeting.roster import EXAMPLE_ROSTER, load_roster
 from civiccast_brief.meeting.speakers import Turn
 from civiccast_brief.meeting.transcript import Segment
+from civiccast_brief.script import llm
 
 ROSTER = load_roster(EXAMPLE_ROSTER)
 
@@ -40,6 +41,35 @@ def test_incomplete_window_is_retried_and_recovered_from_checkpoint(tmp_path):
 
     pipeline._drafts(**kwargs, complete=corrected)
     assert len(prompts) == 1 and "corrected second meeting item" in prompts[0]
+
+
+def test_an_unreachable_model_server_is_named_not_reported_as_an_incomplete_recap(tmp_path):
+    """Nederland, Dec 6 2026: Ollama was down and every window said only "recap coverage
+    incomplete", which points at the draft instead of the server."""
+    segments = [seg(0, "First meeting item.")]
+    kwargs = {
+        "out": tmp_path,
+        "cut": R.windows(segments),
+        "segments": segments,
+        "turns": [],
+        "roster": ROSTER,
+        "agenda_text": "",
+        "title": "Meeting",
+        "meeting_date": "2026-12-01",
+        "model": "test",
+        "reuse": False,
+        "log": lambda line: None,
+        "video_id": "meeting",
+    }
+
+    def unreachable(prompt):
+        raise llm.ModelUnreachable(
+            "model server unreachable at http://127.0.0.1:11434/api/chat "
+            "(ollama, model test): refused"
+        )
+
+    with pytest.raises(llm.ModelUnreachable, match=r"127\.0\.0\.1:11434.*ollama"):
+        pipeline._drafts(**kwargs, complete=unreachable)
 
 
 def seg(start, text, turn=False, speaker=None):

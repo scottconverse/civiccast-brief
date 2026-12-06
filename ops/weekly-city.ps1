@@ -11,7 +11,17 @@
 # Nothing reaches the site unless it is published on the desk.
 # The log of each run is in live\logs.
 
-param([Parameter(Mandatory)][string]$City, [Parameter(Mandatory)][string]$Here, [string]$Repo = 'C:\dev\civiccast-brief')
+param(
+    [Parameter(Mandatory)][string]$City,
+    [Parameter(Mandatory)][string]$Here,
+    [string]$Repo = 'C:\dev\civiccast-brief',
+    # Re-run these video ids (the software's `weekly run --redo`); the rest of the run, the
+    # upload and the deploy are the same as a normal run.
+    [string[]]$Redo = @(),
+    # The date range the redo needs. Without one, the dates come from weekly-state.json.
+    [string]$First = '',
+    [string]$Last = ''
+)
 # Exit codes are checked by hand; a line a tool writes to stderr is not a failure.
 $ErrorActionPreference = 'Continue'
 $Python = Join-Path $Repo '.venv\Scripts\python.exe'
@@ -30,10 +40,46 @@ function Say([string]$text) { $line = "$(Get-Date -Format 's') $text"; Add-Conte
 $started = Get-Date
 $site = Join-Path $Here 'live\site'
 Say "weekly run started"
-& $Python -m civiccast_brief.weekly run --city cities\$City --work runs\weekly --db desk.db --days 14 `
-    --episodes live\episodes --media live\media --site-out $site `
-    --base-url https://$City.civiccastbrief.org --media-base-url https://media.civiccastbrief.org/$City --audio-engine gemini --audio-fallback-engine lfm3 --diarize `
-    *>&1 | ForEach-Object { Add-Content -Path $log -Value "$_" -Encoding utf8 }
+$runArgs = @(
+    '-m', 'civiccast_brief.weekly', 'run',
+    '--city', "cities\$City", '--work', 'runs\weekly', '--db', 'desk.db',
+    '--episodes', 'live\episodes', '--media', 'live\media', '--site-out', $site,
+    '--base-url', "https://$City.civiccastbrief.org",
+    '--media-base-url', "https://media.civiccastbrief.org/$City",
+    '--audio-engine', 'gemini', '--audio-fallback-engine', 'lfm3', '--diarize'
+)
+# A redo needs a date range that holds the meeting. Take it from the state file, or from
+# -First/-Last when the meeting is older than the state file's entries.
+$range = @('--days', '14')
+if ($Redo.Count -gt 0) {
+    $firstDay = $First
+    $lastDay = $Last
+    if (-not $firstDay -or -not $lastDay) {
+        $days = @()
+        $statePath = Join-Path $Here 'runs\weekly\weekly-state.json'
+        if (Test-Path $statePath) {
+            $state = Get-Content -Path $statePath -Raw -Encoding utf8 | ConvertFrom-Json
+            foreach ($video in $Redo) {
+                $key = $video.ToLower()
+                $match = $state.meetings.PSObject.Properties |
+                    Where-Object { $_.Name.ToLower() -eq "youtube:$key" -or $_.Name.ToLower().EndsWith(":$key") } |
+                    Select-Object -First 1
+                if ($match -and $match.Value.day) { $days += [datetime]$match.Value.day }
+            }
+        }
+        if ($days.Count -eq $Redo.Count) {
+            $firstDay = ($days | Sort-Object | Select-Object -First 1).ToString('yyyy-MM-dd')
+            $lastDay = ($days | Sort-Object | Select-Object -Last 1).ToString('yyyy-MM-dd')
+        }
+    }
+    if ($firstDay -and $lastDay) {
+        $range = @('--first', $firstDay, '--last', $lastDay)
+        Say "redo $($Redo -join ', '): $firstDay to $lastDay"
+    }
+    foreach ($video in $Redo) { $runArgs += @('--redo', $video) }
+}
+$runArgs += $range
+& $Python @runArgs *>&1 | ForEach-Object { Add-Content -Path $log -Value "$_" -Encoding utf8 }
 $runCode = $LASTEXITCODE
 Say "weekly run exit code $runCode"
 

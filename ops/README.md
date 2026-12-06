@@ -20,6 +20,10 @@ The desk, runs and live folders are data, not code, and are not in this reposito
   meetings, make the episodes, build the site, upload new media to R2 (bucket
   `civiccast-brief-media`), and deploy the site to Cloudflare Pages (`civiccast-brief-<city>`).
   It runs the week with `--diarize --audio-engine gemini --audio-fallback-engine lfm3`.
+  Add `-Redo <video id>[,<video id>]` to re-run named meetings with the software's
+  `weekly run --redo`; the same upload and deploy follow. The date range comes from
+  `runs\weekly\weekly-state.json`, or pass `-First` and `-Last` (`yyyy-MM-dd`) for an older
+  meeting.
 - `publish-city.ps1 -City <city> -Here <working folder> [-Repo <checkout>]` — rebuild and deploy one
   city's site from what is already published, without a weekly run. It uses the same
   `--audio-engine gemini --audio-fallback-engine lfm3`; add no `--diarize` because it runs no
