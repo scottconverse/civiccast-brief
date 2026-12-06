@@ -29,6 +29,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--roster", type=Path, help="the body roster used to check the written script")
     s.add_argument("--recheck", action="store_true", help="retry an unchanged failed draft")
     s.add_argument(
+        "--redo",
+        action="store_true",
+        help="replace the content of the meeting's existing item instead of skipping it",
+    )
+    s.add_argument(
         "--require-published", action="store_true", help="report a script check failure as an error"
     )
     s.add_argument(
@@ -76,6 +81,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 roster_path=args.roster,
                 recheck=args.recheck,
                 require_published=args.require_published,
+                redo=args.redo,
             )
             print(f"{'rechecked' if args.recheck else 'staged'} item {item}")
             return 0

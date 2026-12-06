@@ -195,6 +195,7 @@ def _run(args: argparse.Namespace, listers: Listers | None = None) -> int:
         worker=args.worker,
         review_only=args.review_only,
         transcribe_youtube=args.transcribe_youtube,
+        redo=tuple(args.redo or ()),
     )
     if listers is not None:
         return _week(
@@ -327,6 +328,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=_youtube_id,
         metavar="VIDEO_ID",
         help="run only this YouTube meeting and locally transcribe if both caption paths fail",
+    )
+    run.add_argument(
+        "--redo",
+        type=_youtube_id,
+        action="append",
+        default=[],
+        metavar="VIDEO_ID",
+        help="run this meeting again even if it is done, replacing its desk items' content "
+        "(repeatable)",
     )
     run.add_argument(
         "--time-budget-hours",

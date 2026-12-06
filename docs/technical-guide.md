@@ -26,6 +26,12 @@ A bounded weekly run uses `--time-budget-hours` with default 6 and `0` for none.
 
 `python -m civiccast_brief.weekly run --city cities/yourcity --work runs/weekly --db desk.db --limit 1 --review-only`
 
+## Redo a meeting
+
+`--redo VIDEO_ID` (repeatable) runs that meeting again even when `weekly-state.json` marks it done, and replaces the content of the episode and article items it already has instead of skipping them. The item ids and the episode's page URL stay the same. The earlier run folder is kept as `<name>.before-redo-<timestamp>`, and the run then follows the normal path: checks, auto-publish unless `--review-only`, the article, audio and the site build. A passing item is published again; a held item stays held unless it passes and had been published before. Other meetings' state is left alone.
+
+`python -m civiccast_brief.weekly run --city cities/lafayette --work runs/weekly --db desk.db --first 2026-12-01 --last 2026-12-01 --redo TaMlpIthfec`
+
 `python -m civiccast_brief.site live-check --cities cities.json`
 
 Resume and failure evidence lives in `weekly-state.json`, dated logs under `live/logs`, `verify-report.json`, `script-report.txt` and the matching desk item. Keep `weekly-state.json` in the work folder. For a local rebuild, supply your existing site and media paths to `civiccast_brief.weekly publish`. The `publish-city.ps1` wrapper also deploys, so use a staging copy for recovery tests. [Operations](../ops/README.md) · [Staging](staging.md) Compare local and public feed by episode link and inspect the episode page and audio enclosure. The story and episode have separate publication checks. Inspect both when comparing the restored output.

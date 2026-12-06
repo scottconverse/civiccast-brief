@@ -160,6 +160,9 @@ class Settings:
     review_only: bool = False
     #: Explicit caption recovery for one YouTube video in a local operator run.
     transcribe_youtube: str | None = None
+    #: Video ids to run again: each is run even when the state says it is done, and the desk
+    #: items it already has have their content replaced with this run's.
+    redo: tuple[str, ...] = ()
 
 
 def slug(text: str) -> str:
@@ -168,6 +171,16 @@ def slug(text: str) -> str:
 
 def folder_for(meeting: Found) -> str:
     return f"{meeting.day.isoformat()}-{slug(meeting.body)}-{slug(meeting.video)}"
+
+
+def _set_aside_for_redo(folder: Path) -> Path | None:
+    """Move a meeting's earlier run folder aside, never deleting it. Returns the new path."""
+    if not folder.exists():
+        return None
+    stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    aside = folder.with_name(f"{folder.name}.before-redo-{stamp}")
+    folder.rename(aside)
+    return aside
 
 
 #: A meeting names its body by type ("City Council Special Meeting"); the roster names the body.
@@ -320,6 +333,25 @@ def _on_desk(settings: Settings, folder: Path, kind: str) -> DeskItem | None:
         )
 
 
+def _redo_line(settings: Settings, meeting: Found) -> str:
+    """``redo <id>: replaced item N (episode) and M (article): <status>`` for the log."""
+    with ReviewStore(settings.db) as store:
+        episode = store.item_for(meeting.video, "episode")
+        article = store.item_for(meeting.video, "article")
+
+    def part(item: DeskItem | None, kind: str) -> str:
+        return f"item {item.id} ({kind})" if item is not None else f"no {kind} item"
+
+    statuses = "; ".join(
+        f"{kind} {item.status if item is not None else 'absent'}"
+        for kind, item in (("episode", episode), ("article", article))
+    )
+    return (
+        f"redo {meeting.video}: replaced {part(episode, 'episode')} and "
+        f"{part(article, 'article')}: {statuses}"
+    )
+
+
 def _stage_mode(settings: Settings) -> list[str]:
     """Manual runs request review; automatic runs report a failed publication check."""
     return ["--review-only"] if settings.review_only else ["--require-published"]
@@ -338,11 +370,13 @@ def _stage_episode(
     steps: Steps, settings: Settings, folder: Path, script_json: Path, body: str = ""
 ) -> None:
     prior = _on_desk(settings, folder, "episode")
-    if prior is not None and not _failed_stage(prior, settings):
+    redo = bool(settings.redo)
+    if prior is not None and not redo and not _failed_stage(prior, settings):
         return
     roster = _sitting_roster(settings.city, body, folder)
     roster_arg = ["--roster", str(roster)] if roster is not None else []
-    recheck = ["--recheck"] if prior is not None else []
+    retry = ["--recheck"] if prior is not None and not redo else []
+    replace = ["--redo"] if redo else []
     _call(
         steps.episode,
         [
@@ -354,7 +388,8 @@ def _stage_episode(
             "--script",
             str(script_json),
             *roster_arg,
-            *recheck,
+            *retry,
+            *replace,
             *_stage_mode(settings),
         ],
         "episode stage",
@@ -371,7 +406,8 @@ def _article(steps: Steps, settings: Settings, folder: Path) -> str:
     docs = ["--documents", str(documents)] if documents.is_file() else []
     article = out.with_suffix(".json")
     prior = _on_desk(settings, folder, "article")
-    if prior is None:
+    redo = bool(settings.redo)
+    if prior is None or redo:
         article.unlink(missing_ok=True)
         # The story is written the TownReporter way: Scott's report-local-news skill, run
         # as an agent in its own folder, with the record supplied and no web search.
@@ -392,7 +428,8 @@ def _article(steps: Steps, settings: Settings, folder: Path) -> str:
             str(article),
             *city,
             *docs,
-            *(["--recheck"] if prior is not None else []),
+            *(["--recheck"] if prior is not None and not redo else []),
+            *(["--redo"] if redo else []),
             *_stage_mode(settings),
         ],
         "article stage",
@@ -442,6 +479,9 @@ def _recap_retry_key(argv: list[str], evidence: list[Path]) -> str:
 def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[str, Any]) -> None:
     """Run one meeting's steps, skipping the ones ``entry`` says are done. Updates ``entry``."""
     folder = settings.work / folder_for(meeting)
+    if settings.redo:
+        # A redo starts from a fresh run folder: the earlier one is kept beside it.
+        _set_aside_for_redo(folder)
     if meeting.official_record is not None:
         previous = entry.get("folder")
         if previous and Path(previous).resolve() != folder.resolve():
@@ -1341,7 +1381,16 @@ def run_week(
     report = Report()
     started = clock()
     selected = list(meetings)
-    if limit is not None:
+    redo = set(settings.redo)
+    if redo:
+        # A redo runs only the meeting(s) named, even when the state says they are done.
+        selected = [meeting for meeting in meetings if meeting.video in redo]
+        for video in sorted(redo - {meeting.video for meeting in selected}):
+            report.add(
+                f"redo {video}: no meeting with that video id in this city and date range",
+                failed=True,
+            )
+    elif limit is not None:
         runnable = [
             meeting
             for meeting in meetings
@@ -1357,9 +1406,10 @@ def run_week(
         # Look up without creating: a meeting the budget or the ended task leaves untried is
         # left out of the state, like a meeting --limit never tried, so the next run picks it up.
         entry = state.data["meetings"].get(meeting.key)
+        redoing = meeting.video in redo
         # A meeting run before keeps its run, even when it would not be run now: its episode
-        # and story are on the desk and are built from that run's folder.
-        if entry is not None and entry.get("status") == "done":
+        # and story are on the desk and are built from that run's folder. A redo runs it again.
+        if not redoing and entry is not None and entry.get("status") == "done":
             if meeting.official_record is not None and entry.get("day") != meeting.day.isoformat():
                 report.add(
                     f"{meeting.key}: completed run has a different date from its official record",
@@ -1369,7 +1419,7 @@ def run_week(
             entry.update(title=meeting.title, week=last.isoformat())
             report.add(f"{meeting.day} {meeting.title}: done in an earlier run")
             continue
-        if meeting.reason:
+        if meeting.reason and not redoing:
             entry = state.meeting(meeting.key)
             entry.update(title=meeting.title, week=last.isoformat())
             entry.update(status="not run", error=meeting.reason)
@@ -1380,13 +1430,18 @@ def run_week(
             report.add(STOPPED_LINE, failed=True)
             state.save()
             return report
-        if time_budget_s is not None and clock() - started >= time_budget_s:
+        if time_budget_s is not None and not redoing and clock() - started >= time_budget_s:
             report.add(
                 f"{meeting.day} {meeting.title}: not started: the run's "
                 f"{time_budget_s / 3600:g}-hour time budget is used; it runs next week"
             )
             continue
-        entry = state.meeting(meeting.key)
+        if redoing:
+            # The redo records itself as this meeting's run, fresh: everything is done again.
+            entry = {}
+            state.data["meetings"][meeting.key] = entry
+        else:
+            entry = state.meeting(meeting.key)
         entry.update(title=meeting.title, week=last.isoformat())
         try:
             run_meeting(steps, settings, meeting, entry)
@@ -1410,9 +1465,13 @@ def run_week(
         counted += 1
         _record(state, entry, "")
         report.add(f"{meeting.day} {meeting.title}: done")
+        if redoing:
+            report.add(_redo_line(settings, meeting))
         for line in [*entry.get("documents", []), *entry.get("roster", [])]:
             report.add(f"{meeting.day} {meeting.title}: {line}")
-    if limit is not None:
+    if redo:
+        report.add("roundup: skipped (redo)")
+    elif limit is not None:
         report.add("roundup: skipped (--limit)")
     else:
         line = run_roundup(steps, settings, state, last)

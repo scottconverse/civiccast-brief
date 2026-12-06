@@ -95,6 +95,11 @@ def _meeting_id(recap: Recap, data: dict[str, Any]) -> str:
     return str(data["video_id"])
 
 
+def _item_exists(db: Path, meeting_id: str, kind: str) -> bool:
+    with ReviewStore(db) as store:
+        return store.item_for(meeting_id, kind) is not None
+
+
 def stage(
     db: Path,
     meeting_dir: Path,
@@ -104,15 +109,20 @@ def stage(
     roster_path: Path | None = None,
     recheck: bool = False,
     require_published: bool = False,
+    redo: bool = False,
 ) -> int:
     """Add the meeting to the desk. Returns the new item id.
 
     The script is checked against the recap again. A script that passes is published at once;
     one that fails is held in review. With ``auto_publish=False`` a passing script waits in
-    review too. ``recheck`` retries an unchanged failed draft already on the desk.
+    review too. ``recheck`` retries an unchanged failed draft already on the desk. ``redo``
+    replaces the content of an existing item for this meeting and settles it as above; with
+    no item there, it adds one as a normal run does.
     """
     if not auto_publish and (recheck or require_published):
         raise EpisodeError("a review-only episode cannot require publication or retry auto-publish")
+    if recheck and redo:
+        raise EpisodeError("a redo cannot also be a recheck")
     recap, data = _meeting(meeting_dir)
     script = load_script(script_json)
     if roster_path is None:
@@ -144,6 +154,20 @@ def stage(
                 script=script_content,
                 passed=passed,
                 report=note,
+            )
+    elif redo and db.is_file() and _item_exists(db, meeting_id, "episode"):
+        with ReviewStore(db) as store:
+            item = store.replace_staged(
+                meeting_id,
+                kind="episode",
+                passed=passed,
+                report=note,
+                title=str(data.get("title") or f"{named_bodies(recap)} {recap.meeting_date}"),
+                body=named_bodies(recap),
+                speakers=voice_map(meeting_dir),
+                recap=recap_content,
+                script=script_content,
+                auto_publish=auto_publish,
             )
     else:
         item = stage_item(
