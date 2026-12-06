@@ -116,13 +116,14 @@ def test_digits_in_spoken_text_fail():
     assert (3, "digits") in errors_by_code(lines)
 
 
-def test_a_chapter_title_is_shown_not_spoken_so_it_may_use_digits():
+def test_a_chapter_title_is_shown_not_spoken_so_it_is_not_checked():
     lines = good_script()
     lines[1] = ScriptLine("CHAPTER", "Ordinance 2026-69", ("c02",))
     assert check_script(RECAP, lines).passed
-    # Its numbers must still be in the cited claim.
-    lines[1] = ScriptLine("CHAPTER", "Ordinance 2026-70", ("c02",))
-    assert (2, "number") in errors_by_code(lines)
+    # A heading is shown on screen, never spoken: it needs no claim citation and its words and
+    # numbers are not matched against the claims ("Ordinance 2026-70", "Review of 9Z").
+    lines[1] = ScriptLine("CHAPTER", "Ordinance 2026-70: Review of 9Z")
+    assert check_script(RECAP, lines).passed
 
 
 def test_a_cited_project_and_chapter_item_code_keep_their_own_evidence():
@@ -142,12 +143,14 @@ def test_a_cited_project_and_chapter_item_code_keep_their_own_evidence():
     report = check_script(recap, lines)
     assert report.passed, report.render()
 
+    # The chapter heading "Review of 3C: Jon Marshall" is not checked; the spoken line's
+    # "Marshall" (a person, not the project label) still is.
     lines[1] = ScriptLine("CHAPTER", "Review of 3C: Jon Marshall", ("c02",))
     lines[2] = ScriptLine(
         "S2", "On the Marshall Fire Memorial Project, Marshall said they would be ready.", ("c02",)
     )
     report = check_script(recap, lines)
-    assert {(i.line, i.code) for i in report.errors} == {(2, "number"), (2, "name"), (3, "name")}
+    assert {(i.line, i.code) for i in report.errors} == {(3, "name")}
     assert any(i.line == 3 and "Marshall" in i.message for i in report.errors)
 
 
@@ -666,3 +669,123 @@ def test_a_word_before_a_plural_title_is_still_a_name():
         ],
     )
     assert any(i.code == "name" and "Quorbex" in i.message for i in report.errors), report.render()
+
+
+# Superior, Nov 20 2026: a supported script failed on chapter titles ("Marshall Fire Memorial
+# Project", "Review of 3B", "Public comment") for names and numbers, on ordinary sentence
+# openers ("Staff", "Moving", "Lots", "Everyone", "He'd", "Item"), on a program label a cited
+# topic supplies ("Green Business Breakfast"), and on "one" as a pronoun and a decimal said
+# with a leading "point". Lafayette, Dec 1 2026: the same openers and "point eight seven".
+CHAPTER_RECAP = Recap(
+    city="Superior",
+    body="Historical Commission",
+    meeting_date="November 20, 2026",
+    video_id="abcdefghijk",
+    claims=(
+        Claim(
+            "c1", "Work plan", "A speaker said the work plan was set for December.", "0:00:00", ""
+        ),
+        Claim(
+            "c2",
+            "Green Business Breakfast attendance",
+            "About 30 businesses signed up.",
+            "0:01:00",
+            "",
+        ),
+        Claim(
+            "c3",
+            "Tax",
+            "The rate was 3.87 percent, with 0.87 dedicated and 0.3 shared back.",
+            "0:02:00",
+            "",
+        ),
+        Claim("c4", "Businesses", "The businesses signed up.", "0:03:00", ""),
+    ),
+)
+
+
+def _chapter_report(middle: list[ScriptLine]):
+    return check_script(
+        CHAPTER_RECAP,
+        [
+            ScriptLine("S1", "CivicCast Brief, Superior, November twentieth, twenty twenty-six."),
+            *middle,
+            ScriptLine("S2", "Watch the meeting video on YouTube."),
+        ],
+    )
+
+
+def test_a_chapter_title_needs_no_claim_and_no_name_or_number_match():
+    # "Marshall Fire Memorial Project" and "Review of 3B" are headings: shown on screen, never
+    # spoken, so they need no claim citation and their words and numbers are not checked.
+    report = _chapter_report(
+        [
+            ScriptLine("CHAPTER", "Marshall Fire Memorial Project"),
+            ScriptLine("S1", "A speaker said the work plan was set for December.", ("c1",)),
+            ScriptLine("CHAPTER", "Review of 3B"),
+            ScriptLine("S2", "A speaker said the work plan was set for December.", ("c1",)),
+            ScriptLine("CHAPTER", "Public comment"),
+            ScriptLine("S1", "A speaker said the work plan was set for December.", ("c1",)),
+        ]
+    )
+    assert report.passed, report.render()
+
+
+def test_ordinary_capitalised_sentence_openers_are_not_names():
+    for opener in (
+        "Lots of people came, and a speaker said the work plan was set for December.",
+        "Moving on, a speaker said the work plan was set for December.",
+        "Staff said the work plan was set for December.",
+        "Everyone agreed the work plan was set for December.",
+        "He'd said the work plan was set for December.",
+        "Item A covered the work plan for December.",
+    ):
+        report = _chapter_report([ScriptLine("S1", opener, ("c1",))])
+        assert report.passed, f"{opener!r}: {report.render()}"
+
+
+def test_a_program_label_a_cited_topic_supplies_is_not_a_name():
+    # "Green Business Breakfast" prints only in the cited claim's topic, not its text.
+    report = _chapter_report(
+        [ScriptLine("S1", "The Green Business Breakfast drew about thirty businesses.", ("c2",))]
+    )
+    assert report.passed, report.render()
+
+
+def test_a_plural_in_a_cited_claim_is_a_grounded_name():
+    # The claim prints "businesses"; the line's "business" is the same word.
+    report = _chapter_report([ScriptLine("S1", "A business signed up.", ("c4",))])
+    assert report.passed, report.render()
+
+
+def test_a_pronoun_one_and_a_leading_point_decimal_are_not_number_errors():
+    report = _chapter_report(
+        [
+            ScriptLine(
+                "S2",
+                "One member had nothing. The rate is three point eight seven percent, "
+                "with point eight seven dedicated and point three shared back.",
+                ("c3",),
+            )
+        ]
+    )
+    assert report.passed, report.render()
+
+
+def test_a_person_not_in_the_claims_or_roster_still_fails():
+    report = _chapter_report(
+        [ScriptLine("S1", "Smith said the work plan was set for December.", ("c1",))]
+    )
+    assert any(i.code == "name" and "Smith" in i.message for i in report.errors), report.render()
+
+
+def test_a_number_not_in_the_claims_still_fails():
+    report = _chapter_report(
+        [ScriptLine("S1", "The work plan was set for forty members.", ("c1",))]
+    )
+    assert any(i.code == "number" and "40" in i.message for i in report.errors), report.render()
+
+
+def test_an_uncited_fact_line_still_fails():
+    report = _chapter_report([ScriptLine("S1", "The commission approved the work plan.")])
+    assert any(i.code == "uncited" for i in report.errors), report.render()

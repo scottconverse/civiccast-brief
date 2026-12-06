@@ -110,6 +110,29 @@ _ONE_NOT_NUMBER_AFTER = frozenset(
         *("of", "another", "more", "thing", "things", "day", "way", "side", "sides", "by", "at"),
         "after",
         "speaker",  # the script prompt says "one speaker" for "a speaker"
+        # "one" as the indefinite pronoun, not a count (Lafayette, Dec 2026: "One struggled
+        # with one hundred eighty days", "one member had nothing", "one councilor said",
+        # "presented one for", "One item clarified staffing").
+        *(
+            "item",
+            "items",
+            "member",
+            "members",
+            "councilor",
+            "councilors",
+            "councilmember",
+            "councilmembers",
+            "commissioner",
+            "commissioners",
+            "resident",
+            "residents",
+            "struggled",
+            "presented",
+            "for",
+            "had",
+            "said",
+            "asked",
+        ),
     }
 )
 # A word between two numbers that joins them, and the text it becomes.
@@ -354,6 +377,18 @@ def spoken_to_digits(text: str) -> str:
     position = 0
     index = 0
     while index < len(tokens):
+        # A decimal that leads with "point" ("point eight seven dedicated", "point three
+        # shared back") is 0.87 and 0.3, not 87 and 3: the "point" carries no digits before it.
+        if tokens[index].lower == "point":
+            right = _right_side(tokens, text, index)
+            if right is not None:
+                right_text, next_index = right
+                start = tokens[index].start
+                pieces.append(text[position:start])
+                pieces.append(f"0.{right_text}")
+                position = tokens[next_index - 1].end
+                index = next_index
+                continue
         found = _number_at(tokens, text, index)
         if found is None:
             index += 1

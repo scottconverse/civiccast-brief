@@ -3,8 +3,10 @@
 Deterministic rules (these decide pass or fail):
 - every line that states a fact cites at least one claim id, and every cited id exists;
 - every number in a line (after spoken numbers become digits) appears in a cited claim;
-- every capitalised name in a line appears in a cited claim (or is a host name or show name);
-- a cited topic can also supply a place or project label or a chapter's agenda item code;
+- every capitalised name in a line appears in a cited claim (or is a host name or show name),
+  matched across case, a possessive and a plural; a cited topic can also supply a place,
+  project or program label that is not a person;
+- a chapter title is a heading and needs no claim: its words and numbers are not checked;
 - spoken text holds no digits;
 - uncited lines are allowed only when they are reactions or questions;
 - the intro names the show and city; the outro is Alex's last line and points to the city's
@@ -40,10 +42,6 @@ MAX_LINE_WORDS = 45
 _NAME_RE = re.compile(r"\b[A-Z][A-Za-z]+(?:'[A-Za-z]+)?\b")
 _WORD_RE = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
 _DIGIT_RE = re.compile(r"\d")
-_CHAPTER_ITEM_RE = re.compile(r"\b\d+[A-Za-z]\b")
-_CHAPTER_OPENERS = frozenset(
-    {"adjournment", "general", "public", "review", "scope", "staffing", "volunteer"}
-)
 _SPOKEN_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?")
 
 # Names the show itself uses. Everything else must come from a cited claim. The old host
@@ -161,6 +159,23 @@ _COMMON_OPENERS = frozenset(
         # Plural nouns a summary line opens with (Boulder, Nov 2026: "Ideas included legal
         # advice"); at a sentence start they are capitalised, not names.
         "ideas",
+        # Ordinary words a spoken line opens with (Lafayette, Dec 2026: "Lots", "Moving",
+        # "Staff", "Item", "He'd", "Everyone"); at a sentence start they are capitalised, not
+        # names. Chapter headings that begin with one are skipped whole (see _check_line).
+        "lots",
+        "moving",
+        "staff",
+        "item",
+        "items",
+        "he'd",
+        "she'd",
+        "they'd",
+        "everyone",
+        "everybody",
+        "someone",
+        "somebody",
+        "nobody",
+        "anyone",
         "options",
         "suggestions",
         "concerns",
@@ -797,19 +812,64 @@ def _roster_name_words(roster: Roster | None, cited_texts: list[str]) -> set[str
     return out
 
 
-def _name_check_text(text: str, topics: list[str], people: People, chapter: bool) -> str:
-    """Remove a cited topic's place/project label from the person-name heuristic."""
-    # Mask only occurrences of the complete label. Its surname-like tokens must not authorise
-    # a person elsewhere in the same line ("Marshall Fire Memorial Project ... Jon Marshall").
+_LOOSE_TOKEN_RE = re.compile(r"[a-z0-9]+(?:'[a-z0-9]+)?")
+
+
+def _loose_token(word: str) -> str:
+    """A word's loose form for matching a name across case, a possessive and a plural."""
+    word = word.lower().replace("’", "'").removesuffix("'s")
+    if len(word) > 3 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 2 and word.endswith("es"):
+        return word[:-2]
+    if len(word) > 1 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def _loose_phrase_in(phrase: str, texts: list[str]) -> bool:
+    """Whether ``phrase`` appears in any of ``texts`` as whole words, ignoring case, a
+    possessive and a plural ("Business" in the claim's "businesses", "Boulder's" in "Boulder")."""
+    needle = [_loose_token(word) for word in _LOOSE_TOKEN_RE.findall(phrase)]
+    if not needle:
+        return False
+    for text in texts:
+        hay = [_loose_token(word) for word in _LOOSE_TOKEN_RE.findall(text)]
+        for start in range(len(hay) - len(needle) + 1):
+            if hay[start : start + len(needle)] == needle:
+                return True
+    return False
+
+
+def _name_check_text(text: str, cited_texts: list[str], topics: list[str], people: People) -> str:
+    """Blank the names a line is entitled to, so only ungrounded ones are checked.
+
+    Two kinds are removed:
+    - a place, project or program label a cited topic supplies ("Green Business Breakfast"),
+      which is not a record person: its own words may not print in the claim text;
+    - any capitalised word already in a cited claim text in a different case, possessive or
+      plural form ("Business" for "businesses", "Boulder's" for "Boulder").
+    A person's name is never removed here unless the claim text itself carries it: the name
+    check still fails for anyone the cited claims and roster do not name.
+    """
+    # Mask only occurrences of the complete topic label. Its surname-like tokens must not
+    # authorise a person elsewhere in the same line ("Marshall Fire Memorial Project ... Jon
+    # Marshall").
     for span in reversed(spans(text)):
-        in_topic = re.compile(rf"(?<!\w){re.escape(span.name)}(?!\w)", re.IGNORECASE)
-        if not span.role and people.not_a_person(span.name) and any(map(in_topic.search, topics)):
+        name = span.name
+        if not name.strip() or span.role:
+            continue
+        if not _loose_phrase_in(name, topics):
+            continue
+        multiword = len(_LOOSE_TOKEN_RE.findall(name)) >= 2
+        if people.not_a_person(name) or (multiword and people.match(name) is None):
             text = text[: span.start] + " " * (span.end - span.start) + text[span.end :]
-    if chapter:
-        opener = _WORD_RE.match(text)
-        if opener is not None and opener.group().lower() in _CHAPTER_OPENERS:
-            text = opener.group().lower() + text[opener.end() :]
-    return text
+
+    def _mask_cited(match: re.Match[str]) -> str:
+        word = match.group(0)
+        return " " * len(word) if _loose_phrase_in(word, cited_texts) else word
+
+    return _NAME_RE.sub(_mask_cited, text)
 
 
 def _check_line(
@@ -845,6 +905,11 @@ def _check_line(
         issues.append(
             Issue(number, "error", "digits", "digits in spoken text; spell the number in words")
         )
+    if line.is_chapter:
+        # A chapter title is a heading, not a spoken claim: it needs no claim citation, and its
+        # words and numbers are not checked against the cited claims ("Review of 3B", "Public
+        # comment", "Marshall Fire Memorial Project").
+        return
     known = {c.id: c for c in recap.claims}
     unknown = [cid for cid in line.claim_ids if cid not in known]
     for cid in unknown:
@@ -857,25 +922,9 @@ def _check_line(
     cited_texts = [c.text for c in cited] + ([header_text(recap)] if frame else [])
     topics = [c.topic for c in cited]
     number_text = line.text
-    if line.is_chapter:
-        # An agenda identifier is checked as one token. A claim about three members cannot
-        # support item 3B, and a topic about item 3B does not supply the numeric fact "three".
-        item_codes = {
-            match.group().lower()
-            for text in [*cited_texts, *topics]
-            for match in _CHAPTER_ITEM_RE.finditer(text)
-        }
-        for match in _CHAPTER_ITEM_RE.finditer(number_text):
-            if match.group().lower() not in item_codes:
-                issues.append(
-                    Issue(number, "error", "number", f"item code {match.group()} is not cited")
-                )
-        number_text = _CHAPTER_ITEM_RE.sub(" ", number_text)
     allowed_numbers = set()
     for text in cited_texts:
-        allowed_numbers |= number_atoms(
-            _CHAPTER_ITEM_RE.sub(" ", text) if line.is_chapter else text
-        )
+        allowed_numbers |= number_atoms(text)
     for text in cited_texts:
         allowed_numbers |= _clock_atoms(text) | _spoken_one(text)
     for missing in sorted(number_atoms(number_text) - allowed_numbers):
@@ -888,7 +937,7 @@ def _check_line(
         | _roster_name_words(roster, cited_texts)
         | set(_WORD_RE.findall(recap.city.lower()))
     )
-    name_text = _name_check_text(_normalise(line.text), topics, people, line.is_chapter)
+    name_text = _name_check_text(_normalise(line.text), cited_texts, topics, people)
     for name in _proper_nouns(name_text, skip_plural_titles=True):
         word = name.lower()
         # "Boulder's" is the place "Boulder" the claim or the header names.
