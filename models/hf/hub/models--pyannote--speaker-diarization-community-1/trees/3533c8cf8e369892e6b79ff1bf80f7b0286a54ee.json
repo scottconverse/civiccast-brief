@@ -1,0 +1,60 @@
+{
+ "format_version": 1,
+ "files": {
+  ".gitattributes": {
+   "size": 1571,
+   "blob_id": "7c39301dc01fe65e09b2432a27a18b4ee3e74a37"
+  },
+  "README.md": {
+   "size": 9978,
+   "blob_id": "8356d6634d7b1074581dd36e2225887ec809326e"
+  },
+  "config.yaml": {
+   "size": 444,
+   "blob_id": "4022db43960736338378fdb6b5a85cfdae198910"
+  },
+  "diarization.gif": {
+   "size": 861445,
+   "blob_id": "114f825e4f8e854ed9ebbf06fd75feaa68d16b88",
+   "lfs_sha256": "0d925ad38995d89009260e493b0ae2e684c3e1397f495265ed841c45c4f73a35",
+   "lfs_size": 861445,
+   "xet_hash": "7093b22f016432a2d9f368c084a4850bccd34753788e3a05022694bb43d36df9"
+  },
+  "embedding/README.md": {
+   "size": 938,
+   "blob_id": "d71f943e00016652680bef1e6c49fbc842e0d4c4"
+  },
+  "embedding/pytorch_model.bin": {
+   "size": 26646242,
+   "blob_id": "6347697826a1958253dd195fa296d8d97b8f6280",
+   "lfs_sha256": "6f10ff60898a1d185fa22e1d11e0bfa8a92efec811f11bca48cb8cafebefd929",
+   "lfs_size": 26646242,
+   "xet_hash": "8e01252ffc8647a760bccc5645cc7b01a7163b349662138cf7eaf31186bd93fd"
+  },
+  "plda/README.md": {
+   "size": 220,
+   "blob_id": "5c01ad2e673203fe32a82d7a140eb817db9930b7"
+  },
+  "plda/plda.npz": {
+   "size": 133852,
+   "blob_id": "e61936ef2108eccdff801c440d5e3f6c6995aba4",
+   "lfs_sha256": "9b77bcd840692710dd3496f62ecfeed8d8e5f002fd991b785079b244eab7d255",
+   "lfs_size": 133852,
+   "xet_hash": "e5f31c78169dc3916a8aac05d8daa83705d7659515c5b34780edf09c3e5b9594"
+  },
+  "plda/xvec_transform.npz": {
+   "size": 134376,
+   "blob_id": "b8079f30a35a68fe7d996bd7abc2170338ba6767",
+   "lfs_sha256": "325f1ce8e48f7e55e9c8aa47e05d2766b7c48c4b25b8de8dd751e7a4cc5fbe8f",
+   "lfs_size": 134376,
+   "xet_hash": "ca221eb0b091a589b70a6d1bfaa6009aa0b368846413ff5462a74ba68f45bd40"
+  },
+  "segmentation/pytorch_model.bin": {
+   "size": 5906507,
+   "blob_id": "e3b91de5a5374fc40b556f9cc51317d280b4ea79",
+   "lfs_sha256": "7ad24338d844fb95985486eb1a464e32d229f6d7a03c9abe60f978bacf3f816e",
+   "lfs_size": 5906507,
+   "xet_hash": "47a51635bb4c3d8883ffdc4161f58fbde61f76742184f35f62e43796764717e3"
+  }
+ }
+}
