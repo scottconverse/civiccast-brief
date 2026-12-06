@@ -36,7 +36,12 @@ from civiccast_brief.script.recap import (
     named_place,
     video_destination,
 )
-from civiccast_brief.script.writer import SPEAKERS, ScriptLine, strip_old_disclaimer
+from civiccast_brief.script.writer import (
+    ROUNDUP_ID,
+    SPEAKERS,
+    ScriptLine,
+    strip_old_disclaimer,
+)
 
 MAX_LINE_WORDS = 45
 _NAME_RE = re.compile(r"\b[A-Z][A-Za-z]+(?:'[A-Za-z]+)?\b")
@@ -515,8 +520,16 @@ def _is_reaction(text: str) -> bool:
 
 def header_text(recap: Recap) -> str:
     """The recap header: city, body and date. They come from the roster and the video title,
-    not from the model, so the intro and outro may say them without citing a claim."""
-    return f"{named_place(recap)} meeting, {recap.meeting_date}"
+    not from the model, so the intro and outro may say them without citing a claim.
+
+    A roundup's header dates one meeting per entry; the number of meetings is therefore the
+    header's own count, so the intro may say "covers four meetings" (Longmont, Dec 3 2026)."""
+    text = f"{named_place(recap)} meeting, {recap.meeting_date}"
+    if recap.video_id == ROUNDUP_ID:
+        count = len([part for part in recap.meeting_date.split(" and ") if part.strip()])
+        if count > 1:
+            text += f", {count} meetings"
+    return text
 
 
 def misnamed_bodies(recap: Recap) -> list[str]:
@@ -925,6 +938,10 @@ def _check_line(
     allowed_numbers = set()
     for text in cited_texts:
         allowed_numbers |= number_atoms(text)
+    # A claim's own topic is part of the claim: "2027 policy statement" is the claim's label
+    # even when its text says only "the annual policy statement" (Boulder, Dec 3 2026).
+    for claim in cited:
+        allowed_numbers |= number_atoms(claim.topic)
     for text in cited_texts:
         allowed_numbers |= _clock_atoms(text) | _spoken_one(text)
     for missing in sorted(number_atoms(number_text) - allowed_numbers):

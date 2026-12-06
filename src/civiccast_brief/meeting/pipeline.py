@@ -585,8 +585,14 @@ def _drafts(
         )
         try:
             draft: WindowDraft = draft_window(call, prompt, window.index)
+        except llm.ModelUnreachable:
+            # No server answered. That is not an incomplete draft to retry later: name it.
+            raise
         except (llm.ModelError, ModelCallError, OSError) as exc:
-            draft = WindowDraft(window.index, [], "", "", f"model call failed: {exc}")
+            message = str(exc)
+            if not message.startswith("model call failed"):
+                message = f"model call failed: {message}"
+            draft = WindowDraft(window.index, [], "", "", message)
         (answers / f"window-{window.index:02d}{suffix}.txt").write_text(
             draft.answer, encoding="utf-8"
         )

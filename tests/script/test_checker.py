@@ -1,6 +1,12 @@
 from dataclasses import replace
 
-from civiccast_brief.script.checker import _named_voters, _partial_vote, check_script, model_check
+from civiccast_brief.script.checker import (
+    CheckReport,
+    _named_voters,
+    _partial_vote,
+    check_script,
+    model_check,
+)
 from civiccast_brief.script.recap import Claim, Recap
 from civiccast_brief.script.writer import ScriptLine
 
@@ -789,3 +795,176 @@ def test_a_number_not_in_the_claims_still_fails():
 def test_an_uncited_fact_line_still_fails():
     report = _chapter_report([ScriptLine("S1", "The commission approved the work plan.")])
     assert any(i.code == "uncited" for i in report.errors), report.render()
+
+
+# --- Weekly roundups, Dec 3 2026: Longmont and Boulder runs ------------------------------
+
+ROUNDUP_CLAIMS = (
+    Claim(
+        "m1-c01",
+        "Shock Art artists",
+        "An unidentified speaker said they had 10 artists this year.",
+        "0:00:00",
+        "",
+    ),
+    Claim(
+        "m1-c02",
+        "Ordinance 8781 vote",
+        "Ordinance 8781 was adopted unanimously.",
+        "0:01:00",
+        "",
+    ),
+    Claim(
+        "m1-c03",
+        "Consent agenda",
+        "The item was not called up and was allowed to proceed.",
+        "0:02:00",
+        "",
+    ),
+    Claim(
+        "m1-c04",
+        "Glenn Huntington Bandshell criteria",
+        "An unidentified speaker said the council would consider the criteria.",
+        "0:03:00",
+        "",
+    ),
+)
+
+
+def _roundup_report(intro: str, middle: ScriptLine) -> CheckReport:
+    recap = Recap(
+        city="Longmont",
+        body="City Council and Museum Advisory Board",
+        meeting_date="November 16, 2026 and November 19, 2026",
+        video_id="roundup",
+        claims=ROUNDUP_CLAIMS,
+    )
+    return check_script(
+        recap,
+        [
+            ScriptLine("S1", intro),
+            middle,
+            ScriptLine("S2", "Watch the meeting recordings on YouTube."),
+        ],
+    )
+
+
+def test_a_roundup_intro_may_count_the_meetings_in_its_header():
+    """Longmont, Dec 3 2026: "covers four meetings" is the header's own count."""
+    report = _roundup_report(
+        "CivicCast Brief covers two meetings from November sixteenth through November "
+        "nineteenth, twenty twenty-six.",
+        ScriptLine("S2", "Right."),
+    )
+    assert not [issue for issue in report.errors if issue.code == "number"], report.render()
+
+
+def test_a_roundup_intro_with_the_wrong_count_still_fails():
+    report = _roundup_report(
+        "CivicCast Brief covers three meetings from November sixteenth through November "
+        "nineteenth, twenty twenty-six.",
+        ScriptLine("S2", "Right."),
+    )
+    assert any(issue.code == "number" and "3" in issue.message for issue in report.errors), (
+        report.render()
+    )
+
+
+def test_a_number_in_a_cited_claim_topic_is_supported():
+    """Boulder, Dec 3 2026: the claim's text says "the annual policy statement"; its topic
+    says "2027 policy statement"."""
+    recap = Recap(
+        city="Boulder",
+        body="City Council",
+        meeting_date="November 19, 2026",
+        video_id="roundup",
+        claims=(
+            Claim(
+                "m2-c246",
+                "November 19, 2026: 2027 policy statement",
+                "An unidentified speaker said the purpose of the annual policy statement "
+                "was to guide the city's advocacy.",
+                "4:09:09",
+                "",
+            ),
+        ),
+    )
+    report = check_script(
+        recap,
+        [
+            ScriptLine("S1", "CivicCast Brief, Boulder, November nineteenth, twenty twenty-six."),
+            ScriptLine(
+                "S2",
+                "On the twenty twenty-seven policy statement, a speaker said it guides advocacy.",
+                ("m2-c246",),
+            ),
+            ScriptLine("S2", "Watch the meeting recordings on YouTube."),
+        ],
+    )
+    assert not [issue for issue in report.errors if issue.code == "number"], report.render()
+
+
+def test_a_number_in_neither_the_claim_nor_its_topic_still_fails():
+    report = _roundup_report(
+        "CivicCast Brief covers two meetings, twenty twenty-six.",
+        ScriptLine(
+            "S2",
+            "On the twenty twenty-eight policy statement, a speaker said it guides advocacy.",
+            ("m1-c01",),
+        ),
+    )
+    assert any(issue.code == "number" and "2028" in issue.message for issue in report.errors), (
+        report.render()
+    )
+
+
+def test_a_program_label_in_a_cited_topic_is_not_a_person_name():
+    """Longmont, Dec 3 2026: "On Shock Art" (the claim's topic names the program)."""
+    report = _roundup_report(
+        "CivicCast Brief covers two meetings, twenty twenty-six.",
+        ScriptLine(
+            "S2",
+            "On Shock Art, one speaker said they had ten artists this year.",
+            ("m1-c01",),
+        ),
+    )
+    assert not [issue for issue in report.errors if issue.code == "name"], report.render()
+
+
+def test_a_spoken_ordinance_number_matches_the_claim_digits():
+    """Boulder, Dec 3 2026: "Ordinance eighty-seven eighty-one" is the claim's 8781."""
+    report = _roundup_report(
+        "CivicCast Brief covers two meetings, twenty twenty-six.",
+        ScriptLine(
+            "S2",
+            "On Ordinance eighty-seven eighty-one, a speaker said it was adopted.",
+            ("m1-c02",),
+        ),
+    )
+    assert not [issue for issue in report.errors if issue.code == "number"], report.render()
+
+
+def test_one_as_an_article_before_item_is_not_a_number():
+    """Boulder, Dec 3 2026: "One item was not called up"."""
+    report = _roundup_report(
+        "CivicCast Brief covers two meetings, twenty twenty-six.",
+        ScriptLine(
+            "S2",
+            "One item was not called up and was allowed to proceed.",
+            ("m1-c03",),
+        ),
+    )
+    assert not [issue for issue in report.errors if issue.code == "number"], report.render()
+
+
+def test_a_place_name_in_a_cited_topic_is_not_a_person_name():
+    """Boulder, Dec 3 2026: "the Glenn Huntington Bandshell" is the claim's topic."""
+    report = _roundup_report(
+        "CivicCast Brief covers two meetings, twenty twenty-six.",
+        ScriptLine(
+            "S2",
+            "On the Glenn Huntington Bandshell, the council heard the criteria.",
+            ("m1-c04",),
+        ),
+    )
+    assert not [issue for issue in report.errors if issue.code == "name"], report.render()

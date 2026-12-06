@@ -85,6 +85,63 @@ def test_a_title_that_fails_its_check_is_not_used(tmp_path: Path) -> None:
     assert checked_title_headline(recap, tmp_path, article.headline) == article.headline
 
 
+def test_a_title_backed_by_another_claim_list_is_not_the_story_headline(tmp_path: Path) -> None:
+    """Boulder, Dec 3 2026: the title was checked against the meetings' recaps (c01), but the
+    roundup story is checked against its merged story claims (m1-c01). The title cannot back
+    a headline its own evidence does not hold, so the lead story's headline is kept."""
+    from civiccast_brief.article.__main__ import main
+    from civiccast_brief.article.writer import save_article
+    from civiccast_brief.script.recap import save_recap
+
+    code = _story(
+        "Superior adopts the fire code",
+        ["The council adopted the fire code."],
+        "The council approved the consent agenda.",
+    )
+    resignation = _story(
+        "Superior council member resigns",
+        ["A council member resigned, citing job conflicts."],
+        "The council approved a park contract.",
+    )
+    story_paths = []
+    for number, story in enumerate((code, resignation), 1):
+        folder = tmp_path / f"story{number}"
+        folder.mkdir()
+        save_recap(story.recap, folder / "story-recap.json")
+        path, _md = save_article(story.recap, story.article, folder / "article.json")
+        story_paths.append(path)
+    # The title was written against this meeting recap, where the claim id is "c01".
+    base = Recap(
+        "Superior",
+        "Town Council",
+        "September 28, 2026",
+        "roundup",
+        (
+            Claim(
+                "c01",
+                "",
+                "A council member resigned, citing job conflicts.",
+                "0:01:00",
+                "A council member resigned, citing job conflicts.",
+            ),
+        ),
+    )
+    save_recap(base, tmp_path / "recap.json")
+    (tmp_path / "title.json").write_text(
+        json.dumps({"title": "Council member resigns citing job conflicts", "claim_ids": ["c01"]})
+        + "\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "roundup" / "article"
+    argv = ["from-stories", "--recap", str(tmp_path / "recap.json"), "--out", str(out)]
+    for path in story_paths:
+        argv += ["--story", str(path)]
+    assert main(argv) == 0
+    headline = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))["headline"]
+    assert headline != "Council member resigns citing job conflicts"
+    assert headline in {code.article.headline, resignation.article.headline}
+
+
 def test_an_empty_week_cannot_make_a_roundup() -> None:
     try:
         build([])

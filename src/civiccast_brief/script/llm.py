@@ -8,7 +8,9 @@ DeepSeek v4.1 flash, thinking at low effort, a 32000-token output cap.
 from __future__ import annotations
 
 import json
+import socket
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -28,6 +30,22 @@ class ModelError(RuntimeError):
 
 class ModelCutOff(ModelError):
     """The answer hit the output cap and is incomplete."""
+
+
+class ModelUnreachable(ModelError):
+    """No model server answered: Ollama is not running or the address is wrong.
+
+    Kept apart from the other model errors so a meeting run can name the real cause instead of
+    reporting the empty draft as "recap coverage incomplete" (Nederland, Dec 6 2026)."""
+
+
+def _is_unreachable(exc: BaseException) -> bool:
+    """Whether a urllib error means the server cannot be reached (not a slow or bad answer)."""
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, (ConnectionRefusedError, ConnectionResetError, socket.gaierror)):
+        return True
+    text = str(reason).lower()
+    return "refused" in text or "unreachable" in text or "no connection could be made" in text
 
 
 @dataclass(frozen=True)
@@ -99,5 +117,15 @@ def chat(
     try:
         with urllib.request.urlopen(request, timeout=READ_TIMEOUT_S) as response:
             return read_stream(response, started=started)
+    except urllib.error.URLError as exc:
+        if _is_unreachable(exc):
+            raise ModelUnreachable(
+                f"model server unreachable at {url} (ollama, model {model}): {exc.reason}"
+            ) from exc
+        raise ModelError(f"model call failed: {exc}") from exc
     except (OSError, ValueError) as exc:
+        if _is_unreachable(exc):
+            raise ModelUnreachable(
+                f"model server unreachable at {url} (ollama, model {model}): {exc}"
+            ) from exc
         raise ModelError(f"model call failed: {exc}") from exc

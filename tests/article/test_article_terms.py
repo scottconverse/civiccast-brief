@@ -135,6 +135,35 @@ ERIE_AGENDA = (
 )
 
 
+def test_a_word_the_cited_claims_use_is_not_rewritten_as_a_garbled_term() -> None:
+    """Boulder, Dec 3 2026: the headline's "Landmark application certificate" is in the
+    claims; the record's "Landscape Alteration Certificate" must not replace it."""
+    record = load_record(
+        {
+            "d1p1": Page(
+                "Landscape Alteration Certificate was filed. Senior Landscape Architect spoke."
+            )
+        }
+    )
+    text = "Landmark application certificate wins unanimous approval."
+    claims = ["The landmark application certificate was approved unanimously."]
+    new, changes = repair_text(text, record, known=claims)
+    assert new == text and changes == []
+    # Without the claims the same near spellings still repair a real ASR garble.
+    plain, _ = repair_text(text, record)
+    assert "Landscape" in plain
+
+
+def test_protected_claim_words_do_not_stop_a_real_garble_repair() -> None:
+    new, changes = repair_text(
+        "The art purchase covers three Nouvel.",
+        record(),
+        known=["The art purchase covers three swings."],
+    )
+    assert "Nouvel" not in new and "Noblewins" in new
+    assert changes
+
+
 def test_a_middle_initial_does_not_split_the_sentence_that_states_the_act() -> None:
     from civiccast_brief.article.terms import Record
     from civiccast_brief.article.writer import PERSONAL_ACTS

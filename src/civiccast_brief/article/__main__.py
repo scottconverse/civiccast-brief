@@ -249,18 +249,26 @@ def _pages(args: argparse.Namespace) -> dict[str, DocPage] | None:
 
 
 def _repair(
-    article, people: People, record=None, *, quiet: bool = False, add_seat_names: bool = True
+    article,
+    people: People,
+    record=None,
+    recap=None,
+    *,
+    quiet: bool = False,
+    add_seat_names: bool = True,
 ):
     """Print the record's spelling in place of each mangled name, and a role for a name the
     record does not hold. A garbled resolution number or item name takes the record's form.
 
+    ``recap`` supplies the cited claims; a word they use is not rewritten as a garbled term.
     ``add_seat_names=False`` (the skill story path) never adds a roster name to a sentence
     that named only the seat; the seat stays as written."""
     article, changes = repair_article(article, people, add_seat_names=add_seat_names)
     if changes and not quiet:
         for change in changes:
             print(f"name check: {change}", file=sys.stderr)
-    article, terms = repair_terms(article, record)
+    known = [text for claim in recap.claims for text in (claim.text, claim.topic)] if recap else []
+    article, terms = repair_terms(article, record, known)
     if terms and not quiet:
         for change in terms:
             print(f"term check: {change}", file=sys.stderr)
@@ -286,7 +294,7 @@ def _write(args: argparse.Namespace) -> int:
             speakers=speakers,
             people=people,
         )
-        article = _repair(article, people, record)
+        article = _repair(article, people, record, recap)
         report = check_article(recap, article, windows, pages, speakers, people, record)
         # Every draft is kept: a rewrite can be shorter and worse, and the first draft may
         # pass once its unsupported paragraphs are dropped.
@@ -305,7 +313,7 @@ def _write(args: argparse.Namespace) -> int:
                 speakers=speakers,
                 people=people,
             )
-            article = _repair(article, people, record)
+            article = _repair(article, people, record, recap)
             candidates.append(article)
             report = check_article(recap, article, windows, pages, speakers, people, record)
             routine = lead_is_routine(recap, article)
@@ -327,7 +335,7 @@ def _write(args: argparse.Namespace) -> int:
                 speakers=speakers,
                 people=people,
             )
-            article = _repair(article, people, record)
+            article = _repair(article, people, record, recap)
             candidates.append(article)
             report = check_article(recap, article, windows, pages, speakers, people, record)
         if report.passed and story_too_short(recap, article):
@@ -344,7 +352,7 @@ def _write(args: argparse.Namespace) -> int:
                 speakers=speakers,
                 people=people,
             )
-            article = _repair(article, people, record)
+            article = _repair(article, people, record, recap)
             report = check_article(recap, article, windows, pages, speakers, people, record)
     except (models.ModelCallError, ArticleFormatError) as exc:
         print(f"write failed: {exc}", file=sys.stderr)
@@ -388,7 +396,7 @@ def _write(args: argparse.Namespace) -> int:
             except (models.ModelCallError, ArticleFormatError) as exc:
                 print(f"the longer rewrite failed: {exc}", file=sys.stderr)
             else:
-                longer = _repair(longer, people, record)
+                longer = _repair(longer, people, record, recap)
                 longer_report = check_article(
                     recap, longer, windows, pages, speakers, people, record
                 )
@@ -419,7 +427,7 @@ def _write(args: argparse.Namespace) -> int:
             except (models.ModelCallError, ArticleFormatError) as exc:
                 print(f"the money rewrite failed: {exc}", file=sys.stderr)
             else:
-                fuller = _repair(fuller, people, record)
+                fuller = _repair(fuller, people, record, recap)
                 fuller_report = check_article(
                     recap, fuller, windows, pages, speakers, people, record
                 )
@@ -560,7 +568,7 @@ def _skill(args: argparse.Namespace) -> int:
         # captions-only names are replaced with a role, and a record name takes the record's
         # spelling; the sentence and its facts stay. A seat-only mention is never filled in
         # from the roster here: the roster may be stale after an election.
-        article = _repair(article, people, record, add_seat_names=False)
+        article = _repair(article, people, record, evidence_recap, add_seat_names=False)
         report = check_article(
             evidence_recap, article, windows, pages, speakers, people, record, skill_evidence=True
         )
@@ -703,11 +711,6 @@ def _from_stories(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         print(f"roundup failed: {exc}", file=sys.stderr)
         return 1
-    # The roundup's own checked title (title.json) is its headline; without one it keeps the
-    # lead story's headline.
-    headline = roundup_mod.checked_title_headline(base, args.recap.parent, article.headline)
-    if headline != article.headline:
-        article = replace(article, headline=headline)
     merged = replace(
         merged,
         city=base.city,
@@ -717,6 +720,13 @@ def _from_stories(args: argparse.Namespace) -> int:
         video_id=ROUNDUP_ID,
         media_url=None,
     )
+    # The roundup's own checked title (title.json) is its headline only when the story's own
+    # evidence backs it: the article is checked against the merged story claims, not the
+    # meetings' recaps the title was written from (Boulder, Dec 3 2026). Without a title that
+    # passes, the lead story's headline is kept.
+    headline = roundup_mod.checked_title_headline(merged, args.recap.parent, article.headline)
+    if headline != article.headline:
+        article = replace(article, headline=headline)
     evidence = args.recap.with_name("story-recap.json")
     save_recap(merged, evidence)
     json_path, md_path = save_article(merged, article, args.out, None, None)
@@ -828,9 +838,11 @@ def _stage(args: argparse.Namespace) -> int:
     pages = _pages(args)
     record = load_record(_record_pages(args, recap))
     people = _people(args, recap, pages)
+    evidence = _evidence_recap(args, recap)
     # An older saved story may print a caption's spelling. Staging is the last chance to fix it.
-    # A skill-written story keeps the skill path's rule: the seat is not named from the roster.
-    article = _repair(article, people, record, add_seat_names=not _skill_evidence(args))
+    # A skill-written story keeps the skill path's rule: the seat is not named from the roster,
+    # and its own claims are the words the term repair must not rewrite.
+    article = _repair(article, people, record, evidence, add_seat_names=not _skill_evidence(args))
     article, moved = merge_announcements(article, recap.video_id == ROUNDUP_ID)
     for line in moved:
         print(f"structure: {line}", file=sys.stderr)
@@ -840,7 +852,6 @@ def _stage(args: argparse.Namespace) -> int:
     article, shortened = limit_interviews(article)
     for line in shortened:
         print(f"structure: {line}", file=sys.stderr)
-    evidence = _evidence_recap(args, recap)
     report = check_article(
         evidence,
         article,

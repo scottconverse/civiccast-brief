@@ -16,6 +16,7 @@ follow a name back to the claims, the captions and the documents.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from functools import cached_property
@@ -498,7 +499,9 @@ def _near_word(word: str, record: Record) -> str | None:
     return best[1] if len(set(close)) == 1 else None
 
 
-def _garbled_item(text: str, record: Record) -> list[tuple[int, int, str]]:
+def _garbled_item(
+    text: str, record: Record, protected: frozenset[str] = frozenset()
+) -> list[tuple[int, int, str]]:
     """(start, end, replacement) for each item phrase whose first word is an ASR garble.
 
     "Nouvel wind swings" has the record's own head words ("wind", "swings"); the record names
@@ -506,6 +509,10 @@ def _garbled_item(text: str, record: Record) -> list[tuple[int, int, str]]:
     replaced by the record's word. A phrase with no record word to put there is left alone: it
     is ordinary prose (a sentence's first word), and the checks for names and numbers report a
     real garble.
+
+    A word the meeting's claims use is not a garble, even when a record phrase is close to it:
+    Boulder's "Landmark application certificate" is in the claims, and the record's
+    "Landscape Alteration Certificate" must not replace it (Dec 3 2026).
     """
     out: list[tuple[int, int, str]] = []
     for match in _ITEM_SPAN.finditer(text):
@@ -514,6 +521,8 @@ def _garbled_item(text: str, record: Record) -> list[tuple[int, int, str]]:
         if not words:
             continue
         first = words[0]
+        if _singular(first.lower()) in protected:
+            continue
         if len(first) < 5 or first.lower() in _STOP or first.lower() in _MONTHS:
             continue
         if "'" in first or "’" in first:
@@ -574,10 +583,16 @@ def _replace_generic(kind: str, at_sentence_start: bool) -> str:
     return f"{article} {kind.lower()}"
 
 
-def repair_text(text: str, record: Record | None) -> tuple[str, list[str]]:
-    """Print the record's resolution number and item name; drop a term with no record match."""
+def repair_text(
+    text: str, record: Record | None, known: Iterable[str] = ()
+) -> tuple[str, list[str]]:
+    """Print the record's resolution number and item name; drop a term with no record match.
+
+    ``known`` is the text the story is checked against (its cited claims): a word it uses is
+    not an ASR garble, so the record's near spelling does not replace it."""
     if record is None:
         return text, []
+    protected = frozenset(_singular(token) for part in known for token in _tokens(part))
     changes: list[str] = []
 
     def garbled(match: re.Match[str]) -> str:
@@ -627,7 +642,7 @@ def repair_text(text: str, record: Record | None) -> tuple[str, list[str]]:
 
     text = _NUMBER_STANDALONE.sub(lone, text)
 
-    garbles = _garbled_item(text, record)
+    garbles = _garbled_item(text, record, protected)
     for start, end, replacement in reversed(garbles):
         changes.append(f"term {text[start:end]!r} -> {replacement!r}")
         text = text[:start] + replacement + text[end:]
@@ -694,14 +709,18 @@ def term_issues(text: str, record: Record | None) -> list[tuple[str, str]]:
     return out
 
 
-def repair_terms(article: Any, record: Record | None) -> tuple[Any, list[str]]:
-    """Repair every record term in a story, in place of :class:`Article` (same shape)."""
+def repair_terms(
+    article: Any, record: Record | None, known: Iterable[str] = ()
+) -> tuple[Any, list[str]]:
+    """Repair every record term in a story, in place of :class:`Article` (same shape).
+
+    ``known`` is the cited claims' text: a word it uses is not rewritten as a garble."""
     if record is None:
         return article, []
     changes: list[str] = []
 
     def fix(text: str) -> str:
-        new, lines = repair_text(text, record)
+        new, lines = repair_text(text, record, known)
         changes.extend(lines)
         return new
 

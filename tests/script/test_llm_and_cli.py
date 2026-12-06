@@ -1,5 +1,6 @@
 import json
 import time
+import urllib.error
 
 import pytest
 
@@ -50,6 +51,32 @@ def test_read_stream_flags_a_cutoff_during_thinking_before_any_answer():
 def test_read_stream_rejects_empty_answer():
     with pytest.raises(llm.ModelError, match="empty"):
         llm.read_stream(ndjson({"done": True, "done_reason": "stop"}), started=time.monotonic())
+
+
+def test_chat_names_an_unreachable_model_server(monkeypatch):
+    """Nederland, Dec 6 2026: Ollama was down and the run reported an incomplete recap."""
+
+    def refuse(*_args, **_kwargs):
+        raise urllib.error.URLError(ConnectionRefusedError(10061, "No connection could be made"))
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", refuse)
+    with pytest.raises(
+        llm.ModelUnreachable,
+        match=r"model server unreachable at http://127\.0\.0\.1:11434/api/chat.*ollama",
+    ):
+        llm.chat("hello")
+
+
+def test_chat_keeps_a_read_timeout_as_a_model_error(monkeypatch):
+    """A slow answer is not an unreachable server; it stays an ordinary model failure."""
+
+    def slow(*_args, **_kwargs):
+        raise urllib.error.URLError(TimeoutError("timed out"))
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", slow)
+    with pytest.raises(llm.ModelError) as caught:
+        llm.chat("hello")
+    assert not isinstance(caught.value, llm.ModelUnreachable)
 
 
 def _fixture_recap(tmp_path):
@@ -164,6 +191,65 @@ def test_cli_write_asks_once_more_when_the_model_answers_nothing(tmp_path, monke
     assert main(["write", "--recap", str(recap_path), "--out", str(out)]) == 0
     assert len(calls) == 2
     assert "asking once more" in capsys.readouterr().err
+
+
+def _short_answer() -> str:
+    return "\n".join(
+        json.dumps(line)
+        for line in [
+            {"speaker": "S1", "text": "CivicCast Brief, Longmont.", "claim_ids": ["c01"]},
+            {"speaker": "S1", "text": "The council voted.", "claim_ids": ["c01"]},
+            {
+                "speaker": "S2",
+                "text": "Watch it on the city's YouTube channel.",
+                "claim_ids": ["c01"],
+            },
+        ]
+    )
+
+
+def test_cli_write_asks_once_more_when_the_answer_hits_the_output_cap(
+    tmp_path, monkeypatch, capsys
+):
+    """Longmont Library, Dec 3 2026: a cut-off answer left no script at all."""
+    from civiccast_brief.script import cli
+
+    recap_path = _fixture_recap(tmp_path)
+    calls = []
+
+    def writer(args, recap):
+        def complete(prompt):
+            calls.append(prompt)
+            if len(calls) == 1:
+                raise llm.ModelCutOff("model answer hit the output cap")
+            return _short_answer()
+
+        return complete
+
+    monkeypatch.setattr(cli, "_writer", writer)
+    out = tmp_path / "script.txt"
+    assert main(["write", "--recap", str(recap_path), "--out", str(out)]) == 0
+    assert len(calls) == 2
+    assert "shorter" in calls[1]
+    assert "output cap" in capsys.readouterr().err
+
+
+def test_cli_write_still_fails_after_a_second_cutoff(tmp_path, monkeypatch, capsys):
+    from civiccast_brief.script import cli
+
+    recap_path = _fixture_recap(tmp_path)
+
+    def writer(args, recap):
+        def complete(prompt):
+            raise llm.ModelCutOff("model answer hit the output cap")
+
+        return complete
+
+    monkeypatch.setattr(cli, "_writer", writer)
+    out = tmp_path / "script.txt"
+    assert main(["write", "--recap", str(recap_path), "--out", str(out)]) == 1
+    assert not out.exists()
+    assert "output cap" in capsys.readouterr().err
 
 
 def test_cli_write_drops_a_chapter_mark_with_no_line_in_it(tmp_path, monkeypatch, capsys):
