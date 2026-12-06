@@ -806,9 +806,17 @@ def _check(args: argparse.Namespace) -> int:
     return 0 if report.passed else 1
 
 
+def _item_exists(db: Path, meeting_id: str, kind: str) -> bool:
+    with ReviewStore(db) as store:
+        return store.item_for(meeting_id, kind) is not None
+
+
 def _stage(args: argparse.Namespace) -> int:
     if args.recheck and args.review_only:
         print("stage failed: a review-only article cannot retry auto-publish", file=sys.stderr)
+        return 1
+    if args.recheck and args.redo:
+        print("stage failed: a redo cannot also be a recheck", file=sys.stderr)
         return 1
     recap = _with_media(args, load_recap(args.recap))
     try:
@@ -856,6 +864,18 @@ def _stage(args: argparse.Namespace) -> int:
                     passed=report.passed,
                     report=report.render(),
                     article=content,
+                )
+        elif args.redo and args.db.is_file() and _item_exists(args.db, meeting_id, "article"):
+            with ReviewStore(args.db) as store:
+                item = store.replace_staged(
+                    meeting_id,
+                    kind="article",
+                    passed=report.passed,
+                    report=report.render(),
+                    title=article.headline,
+                    body=named_bodies(recap),
+                    article=content,
+                    auto_publish=not args.review_only,
                 )
         else:
             item = stage_item(
@@ -948,6 +968,11 @@ def main(argv: list[str] | None = None) -> int:
     stage.add_argument("--documents", type=Path, help="default: documents.json next to the recap")
     stage.add_argument("--roster", type=Path, help="default: the city roster for the recap's body")
     stage.add_argument("--recheck", action="store_true", help="retry an unchanged failed article")
+    stage.add_argument(
+        "--redo",
+        action="store_true",
+        help="replace the content of the meeting's existing article instead of skipping it",
+    )
     stage_mode = stage.add_mutually_exclusive_group()
     stage_mode.add_argument(
         "--review-only",

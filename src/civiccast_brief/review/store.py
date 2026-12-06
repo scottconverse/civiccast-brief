@@ -664,6 +664,104 @@ class ReviewStore:
                 self._publish(conn, item, by="auto-publish (recheck passed)")
             return self._load(conn, item.id)
 
+    def item_for(self, meeting_id: str, kind: str) -> DeskItem | None:
+        """The desk's item of one kind for a meeting, or None."""
+        if kind not in KINDS:
+            raise ReviewError(f"kind must be one of {', '.join(KINDS)}")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM items WHERE kind = ? AND meeting_id = ?",
+                (kind, " ".join(str(meeting_id).split())),
+            ).fetchone()
+        return None if row is None else _row_to_item(row)
+
+    def replace_staged(
+        self,
+        meeting_id: str,
+        *,
+        kind: str,
+        passed: bool,
+        report: str,
+        title: str | None = None,
+        body: str | None = None,
+        speakers: Mapping[str, str] | None = None,
+        recap: str = "",
+        script: str = "",
+        article: Mapping[str, Any] | None = None,
+        auto_publish: bool = True,
+    ) -> DeskItem:
+        """A redo: replace an existing item's content with a new run's, then settle its status.
+
+        The item keeps its id and its place on the desk. The new content, its check result and
+        the report replace the old. A passing item is published (unless ``auto_publish`` is
+        false); a failing one waits in review. A held item stays held, unless its new content
+        passes and the item had been published before (Scott's rule: passing content that was
+        already public goes public again).
+        """
+        if kind not in KINDS:
+            raise ReviewError(f"kind must be one of {', '.join(KINDS)}")
+        meeting_id = " ".join(str(meeting_id).split())
+        with self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM items WHERE kind = ? AND meeting_id = ?", (kind, meeting_id)
+            ).fetchone()
+            if row is None:
+                raise ReviewError(f"no {kind} for meeting {meeting_id!r}")
+            old = _row_to_item(row)
+            published_before = old.status == "published" or bool(
+                conn.execute(
+                    "SELECT 1 FROM history WHERE item_id = ? AND action = 'published' LIMIT 1",
+                    (old.id,),
+                ).fetchone()
+            )
+            if kind == "article":
+                new_values: dict[str, Any] = {
+                    "article": normalize_article(article) if article is not None else old.article
+                }
+            else:
+                new_values = {
+                    "speakers": normalize_speakers(speakers)
+                    if speakers is not None
+                    else old.speakers,
+                    "recap": _text(recap) if recap is not None else old.recap,
+                    "script": _text(script) if script is not None else old.script,
+                }
+            now = _now()
+            conn.execute(
+                "UPDATE items SET title = ?, body = ?, speakers = ?, recap = ?, script = ?,"
+                " article = ?, status = 'review', published_at = NULL, published_hash = NULL,"
+                " published_by = NULL, checks_passed = ?, checks_note = ?, updated_at = ?"
+                " WHERE id = ?",
+                (
+                    old.title if title is None else str(title),
+                    old.body if body is None else " ".join(str(body).split()),
+                    json.dumps(new_values.get("speakers", old.speakers), ensure_ascii=False),
+                    new_values.get("recap", ""),
+                    new_values.get("script", ""),
+                    _canonical(new_values["article"]) if kind == "article" else "",
+                    int(bool(passed)),
+                    str(report),
+                    now,
+                    old.id,
+                ),
+            )
+            self._log(conn, old.id, "redone", "review", str(report))
+            item = self._load(conn, old.id)
+            if passed and auto_publish and (old.status != "held" or published_before):
+                self._publish(conn, item, by="auto-publish (redo passed)")
+            elif old.status == "held":
+                conn.execute(
+                    "UPDATE items SET status = 'held', updated_at = ? WHERE id = ?", (now, old.id)
+                )
+                self._log(
+                    conn,
+                    old.id,
+                    "held",
+                    "held",
+                    "redo: held, not published before",
+                )
+            return self._load(conn, old.id)
+
     def _publish(self, conn: sqlite3.Connection, item: DeskItem, *, by: str) -> None:
         now = _now()
         conn.execute(
