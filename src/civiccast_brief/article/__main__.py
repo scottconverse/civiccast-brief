@@ -476,7 +476,9 @@ def _skill(args: argparse.Namespace) -> int:
     documents_path = args.documents or args.recap.with_name("documents.json")
     data = json.loads(documents_path.read_text(encoding="utf-8")) if documents_path.exists() else {}
     pages = load_documents(documents_path) if documents_path.exists() else None
-    segments = _segments(args, recap) or []
+    brief = str(getattr(args, "brief", "") or "")
+    # A document brief has no video and no transcript: its only record is documents.txt.
+    segments = [] if brief else (_segments(args, recap) or [])
     lines = [
         skill.TranscriptLine(float(getattr(s, "start", 0)), str(getattr(s, "text", "")))
         for s in segments
@@ -485,7 +487,7 @@ def _skill(args: argparse.Namespace) -> int:
     roster = _roster(args, recap)
     people = _people(args, recap, pages)
     record = load_record(_record_pages(args, recap))
-    windows, speakers = _recorded(args, recap)
+    windows, speakers = (None, None) if brief else _recorded(args, recap)
     from civiccast_brief.weekly import rollcall
 
     minutes_votes = votes_text_from(data)
@@ -518,6 +520,24 @@ def _skill(args: argparse.Namespace) -> int:
     work = args.work or args.out.parent / "skill"
     today = args.today or datetime.now().strftime("%A, %b. %d, %Y")
     desk_rules = skill_desk_rules(recap)
+    if brief:
+        desk_rules = "\n".join(
+            [
+                desk_rules,
+                (
+                    "- This meeting has no video. Write only from documents.txt; every paragraph "
+                    "must end its CLAIMS AND SOURCES Source line with the document name and page "
+                    '(for example "agenda, page 3" or "minutes, page 2").'
+                ),
+                (
+                    "- The agenda shows what the body is SCHEDULED to consider. Never say it "
+                    "approved, passed, voted, denied, adopted or decided anything."
+                    if brief == "agenda"
+                    else "- The minutes record what the body decided; give each vote's tally "
+                    "exactly as the minutes print it."
+                ),
+            ]
+        )
     attempts = 0
     feedback = ""
     run = None
@@ -551,6 +571,7 @@ def _skill(args: argparse.Namespace) -> int:
                 model=args.model,
                 feedback=feedback,
                 desk_rules=desk_rules,
+                brief=brief,
             )
         print(
             f"skill run {attempts}: {'ok' if run.ok else run.error} "
@@ -561,6 +582,10 @@ def _skill(args: argparse.Namespace) -> int:
             print(f"skill write failed: {run.error}", file=sys.stderr)
             return 1
         article, story_claims = skill.article_from_skill(run.story, recap, segments, pages)
+        if brief:
+            article = replace(
+                article, brief="From the agenda" if brief == "agenda" else "From the minutes"
+            )
         # Each run restarts the skill's claim ids at s01, so a draft keeps its own recap: the
         # fallback below must judge a draft against the claims it was written with.
         evidence_recap = replace(recap, claims=(*recap.claims, *story_claims))
@@ -570,7 +595,16 @@ def _skill(args: argparse.Namespace) -> int:
         # from the roster here: the roster may be stale after an election.
         article = _repair(article, people, record, evidence_recap, add_seat_names=False)
         report = check_article(
-            evidence_recap, article, windows, pages, speakers, people, record, skill_evidence=True
+            evidence_recap,
+            article,
+            windows,
+            pages,
+            speakers,
+            people,
+            record,
+            skill_evidence=True,
+            document_brief=bool(brief),
+            agenda_only=brief == "agenda",
         )
         candidates.append((article, report, evidence_recap, run.story))
         if report.passed and args.fixture is not None:
@@ -623,6 +657,8 @@ def _skill(args: argparse.Namespace) -> int:
                         people,
                         record,
                         skill_evidence=True,
+                        document_brief=bool(brief),
+                        agenda_only=brief == "agenda",
                     ),
                     candidate_recap,
                     candidate_story,
@@ -802,15 +838,18 @@ def _check(args: argparse.Namespace) -> int:
     pages = _pages(args)
     record = load_record(_record_pages(args, recap))
     evidence = _evidence_recap(args, recap)
+    article = load_article(args.article)
     report = check_article(
         evidence,
-        load_article(args.article),
+        article,
         windows,
         pages,
         speakers,
         _people(args, recap, pages),
         record,
         skill_evidence=_skill_evidence(args),
+        document_brief=bool(article.brief),
+        agenda_only=article.brief == "From the agenda",
     )
     print(report.render())
     return 0 if report.passed else 1
@@ -852,6 +891,8 @@ def _stage(args: argparse.Namespace) -> int:
     article, shortened = limit_interviews(article)
     for line in shortened:
         print(f"structure: {line}", file=sys.stderr)
+    # A document-only brief carries its own label; its checks follow from it.
+    brief = article.brief
     report = check_article(
         evidence,
         article,
@@ -861,6 +902,8 @@ def _stage(args: argparse.Namespace) -> int:
         people,
         record,
         skill_evidence=_skill_evidence(args),
+        document_brief=bool(brief),
+        agenda_only=brief == "From the agenda",
     )
     meeting_id = f"roundup {recap.meeting_date}" if recap.video_id == ROUNDUP_ID else recap.video_id
     try:
@@ -947,6 +990,11 @@ def main(argv: list[str] | None = None) -> int:
     skill_write.add_argument("--work", type=Path, help="the skill run folder")
     skill_write.add_argument("--today", help="today's date, as the desk says it")
     skill_write.add_argument("--model", default="opus", help="the claude CLI model or alias")
+    skill_write.add_argument(
+        "--brief",
+        choices=("agenda", "minutes"),
+        help="write a document-only brief from this meeting's agenda or minutes (no video)",
+    )
     skill_write.add_argument(
         "--fixture", type=Path, help="a golden fixture: one rewrite when a required fact fails"
     )

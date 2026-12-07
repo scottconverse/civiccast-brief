@@ -1,0 +1,136 @@
+"""The weekly run turns a documents-only meeting into a brief only with --document-briefs."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+from pathlib import Path
+
+from civiccast_brief.weekly.find import NO_VIDEO, Found
+from civiccast_brief.weekly.run import STATE_NAME, Settings, Steps, run_week
+
+COUNCIL = "City Council"
+LAST = date(2026, 11, 12)
+DAY = date(2026, 11, 12)
+
+
+def _opt(argv, name):
+    return argv[argv.index(name) + 1]
+
+
+def _documents(kind: str):
+    def fetch():
+        return (
+            {
+                "format": 1,
+                "documents": [
+                    {
+                        "kind": kind,
+                        "url": "https://www.lafayetteco.gov/doc.pdf",
+                        "sha256": "x",
+                        "pages": [{"page": 1, "text": "The agenda lists approval of the minutes."}],
+                    }
+                ],
+            },
+            [f"{kind}: 1 pages"],
+        )
+
+    return fetch
+
+
+def _meeting(kind: str = "agenda") -> Found:
+    return Found(
+        COUNCIL,
+        DAY,
+        "November 12, 2026 Agenda Packet",
+        "civicplus:www.lafayetteco.gov",
+        documents=_documents(kind),
+        reason=NO_VIDEO,
+    )
+
+
+class Fake:
+    def __init__(self):
+        self.calls = []
+
+    def steps(self):
+        return Steps(
+            meeting=self.meeting,
+            script=self.anything,
+            episode=self.anything,
+            article=self.article,
+            review=self.anything,
+            audio=self.anything,
+            site=self.anything,
+        )
+
+    def anything(self, argv):
+        self.calls.append((argv[0], list(argv)))
+        return 0
+
+    def meeting(self, argv):
+        raise AssertionError("a document brief runs no meeting step")
+
+    def article(self, argv):
+        self.calls.append((argv[0], list(argv)))
+        if argv[0] == "skill":
+            out = Path(_opt(argv, "--out"))
+            out.with_suffix(".json").write_text(
+                json.dumps({"headline": "Agenda", "sections": []}), encoding="utf-8"
+            )
+            Path(_opt(argv, "--recap")).with_name("story-recap.json").write_text(
+                "{}", encoding="utf-8"
+            )
+        return 0
+
+
+def _settings(tmp_path) -> Settings:
+    city = tmp_path / "city"
+    city.mkdir()
+    (city / "city.json").write_text(json.dumps({"slug": "lafayette"}), encoding="utf-8")
+    return Settings(
+        city=city, work=tmp_path / "work", db=tmp_path / "desk.db", document_briefs=True
+    )
+
+
+def test_without_the_flag_a_documents_only_meeting_is_still_not_run(tmp_path):
+    fake = Fake()
+    settings = _settings(tmp_path)
+    settings = Settings(city=settings.city, work=settings.work, db=settings.db)
+    report = run_week(settings, [_meeting()], LAST, fake.steps())
+
+    assert any("not run: only the meeting's documents" in line for line in report.lines)
+    assert fake.calls == []
+    state = json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
+    assert state["meetings"][_meeting().key]["status"] == "not run"
+
+
+def test_with_the_flag_an_agenda_meeting_is_written_as_a_brief(tmp_path):
+    fake = Fake()
+    settings = _settings(tmp_path)
+    report = run_week(settings, [_meeting()], LAST, fake.steps())
+
+    skill = next(argv for step, argv in fake.calls if step == "skill")
+    assert _opt(skill, "--brief") == "agenda"
+    assert _opt(skill, "--documents").endswith("documents.json")
+    assert any(step == "stage" for step, _ in fake.calls)
+    assert any("briefed (From the agenda)" in line for line in report.lines)
+
+    folder = next(settings.work.glob("2026-11-12-city-council-*"))
+    assert (folder / "documents.json").is_file()
+    assert (folder / "recap.json").is_file()
+    assert (folder / "transcript.json").is_file()
+    state = json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
+    entry = state["meetings"][_meeting().key]
+    assert entry["status"] == "done"
+    assert entry["brief"] == "agenda"
+
+
+def test_a_meeting_with_minutes_is_a_from_the_minutes_brief(tmp_path):
+    fake = Fake()
+    settings = _settings(tmp_path)
+    report = run_week(settings, [_meeting("minutes")], LAST, fake.steps())
+
+    skill = next(argv for step, argv in fake.calls if step == "skill")
+    assert _opt(skill, "--brief") == "minutes"
+    assert any("briefed (From the minutes)" in line for line in report.lines)
