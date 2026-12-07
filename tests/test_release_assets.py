@@ -104,6 +104,9 @@ def test_the_workflow_tests_installer_candidates_without_publishing_assets():
     assert "Get-AuthenticodeSignature" in text
 
     assert ".github\\scripts\\verify-setup-upgrade.ps1" in text
+    # A dispatch checks out the release tag at the root, so the upgrade check must run from the
+    # workflow commit's own copy at tools\, or a check fix stays invisible until the next tag.
+    assert ".\\tools\\.github\\scripts\\verify-setup-upgrade.ps1 -Candidate" in text
     upgrade = (ROOT / ".github" / "scripts" / "verify-setup-upgrade.ps1").read_text(
         encoding="utf-8"
     )

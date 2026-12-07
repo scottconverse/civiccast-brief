@@ -229,8 +229,11 @@ jobs:
           SIGNED_SHA256: ${{ inputs.signed_sha256 }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A dispatch checks out the release tag at the root; the check itself always comes from
+          # this workflow's own commit (the checkout at tools\), so a fix to the check takes effect
+          # without retagging the release. The candidate Setup.exe is still the published signed one.
           $candidate = Join-Path $env:RUNNER_TEMP "setup\CivicCastBrief-Setup-$env:VERSION.exe"
-          .\.github\scripts\verify-setup-upgrade.ps1 -Candidate $candidate -CandidateSha256 $env:SIGNED_SHA256 -Version $env:VERSION
+          .\tools\.github\scripts\verify-setup-upgrade.ps1 -Candidate $candidate -CandidateSha256 $env:SIGNED_SHA256 -Version $env:VERSION
       - name: The Setup.exe installs, the desk answers, and it uninstalls
         shell: powershell
         env:
