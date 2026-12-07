@@ -71,9 +71,14 @@ function Start-InstalledDesk {
     $listener.Start()
     $port = $listener.LocalEndpoint.Port
     $listener.Stop()
-    # Start-Process joins an argument array without quoting, and the data folder has a space.
+    # The desk opens its databases exclusively, and the fixture hashes below are read while it
+    # runs, so this desk uses a throwaway database and an empty cities folder of its own.
+    $oldDeskRoot = Join-Path $testRoot 'old-desk'
+    $oldCities = Join-Path $oldDeskRoot 'cities'
+    New-Item -ItemType Directory -Force $oldCities | Out-Null
+    # Start-Process joins an argument array without quoting, and the paths can hold a space.
     $deskArgs = '-m civiccast_brief.review serve --db "{0}" --cities "{1}" --port {2}' -f `
-        (Join-Path $dataRoot 'desk.db'), (Join-Path $dataRoot 'cities'), $port
+        (Join-Path $oldDeskRoot 'desk.db'), $oldCities, $port
     $desk = Start-Process -FilePath $installedPython -ArgumentList $deskArgs -WindowStyle Hidden -PassThru
     $base = "http://127.0.0.1:$port/"
     $deadline = (Get-Date).AddSeconds(40)
