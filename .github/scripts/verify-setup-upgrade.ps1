@@ -56,6 +56,58 @@ function Assert-InstalledVersion([string]$Expected) {
     Write-Host "Installed package imports as $actual"
 }
 
+function Get-DeskProcesses {
+    # Same rule stop-desk.ps1 uses: programs whose path is under the installed app's .venv.
+    $venvRoot = (Join-Path $app '.venv') + '\'
+    @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+        $_.ExecutablePath -and
+        $_.ExecutablePath.StartsWith($venvRoot, [System.StringComparison]::OrdinalIgnoreCase)
+    } | Select-Object ProcessId, CreationDate)
+}
+
+function Start-InstalledDesk {
+    # Start a desk from the old installation and leave it running for the upgrade to stop.
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $listener.Stop()
+    Start-Process -FilePath $installedPython -ArgumentList @(
+        '-m', 'civiccast_brief.review', 'serve',
+        '--db', (Join-Path $dataRoot 'desk.db'),
+        '--cities', (Join-Path $dataRoot 'cities'),
+        '--port', "$port"
+    ) -WindowStyle Hidden | Out-Null
+    $base = "http://127.0.0.1:$port/"
+    $deadline = (Get-Date).AddSeconds(40)
+    while ($true) {
+        try {
+            $response = Invoke-WebRequest -UseBasicParsing $base -TimeoutSec 3
+            if ($response.StatusCode -eq 200) { break }
+        } catch { }
+        if ((Get-Date) -ge $deadline) { throw 'The old installed desk did not answer before the upgrade' }
+        Start-Sleep -Milliseconds 500
+    }
+    $processes = Get-DeskProcesses
+    if ($processes.Count -eq 0) { throw 'The old installed desk is not running under app\.venv' }
+    Write-Host "Old installed desk running before the upgrade: PID $($processes.ProcessId -join ', ')"
+    return $processes
+}
+
+function Assert-OldDeskStopped($Processes) {
+    # The new Setup.exe must stop the desk it replaces, before and after the file copy. A PID
+    # alone could be reused, so a match must also share the recorded creation time.
+    $running = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+        $process = $_
+        @($Processes | Where-Object {
+            $_.ProcessId -eq $process.ProcessId -and $_.CreationDate -eq $process.CreationDate
+        }).Count -gt 0
+    })
+    if ($running.Count -gt 0) {
+        throw "The upgrade left the old desk running: PID $($running.ProcessId -join ', ')"
+    }
+    Write-Host "The upgrade stopped the old desk: PID $($Processes.ProcessId -join ', ')"
+}
+
 function Get-FixtureHashes {
     $paths = @((Join-Path $dataRoot 'desk.db'), (Join-Path $fixtureRoot 'desk.db'))
     foreach ($name in @('city.json', 'roster.json', 'sources.json', 'models.json')) {
@@ -91,9 +143,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not seed user data using the installed 0.6.1 desk' }
     & $installedPython -I $fixtureScript probe $dataRoot
     if ($LASTEXITCODE -ne 0) { throw 'The 0.6.1 desk could not read its seeded data' }
+    $oldDesk = Start-InstalledDesk
     $beforeUpgrade = Get-FixtureHashes
 
     Invoke-Setup $Candidate 'Upgrade'
+    Assert-OldDeskStopped $oldDesk
     Assert-InstalledVersion $Version
     Assert-FixtureHashes $beforeUpgrade 'In-place upgrade'
     & $installedPython -I $fixtureScript probe $dataRoot

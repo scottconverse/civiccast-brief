@@ -35,10 +35,10 @@ It keeps its window open for as long as the desk runs: closing that window stops
 `install.ps1` sets up everything below except Chrome, Ollama and the voice engine, for the
 signed-in user, with no administrator rights.
 
-Download and run the signed `CivicCastBrief-Setup-1.1.0.exe` from
-[the release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.0), then open
+Download and run the signed `CivicCastBrief-Setup-1.1.1.exe` from
+[the release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.1), then open
 **CivicCast Brief desk** from the Start menu. For the script installer, unpack
-`civiccast-brief-install-v1.1.0.zip` from the same release and double-click `install.cmd`.
+`civiccast-brief-install-v1.1.1.zip` from the same release and double-click `install.cmd`.
 Both installers download the version named in the release.
 
 With no copy yet, run this in PowerShell instead (it installs the newest code on `main`):
