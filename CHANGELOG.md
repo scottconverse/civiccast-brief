@@ -2,6 +2,51 @@
 
 All notable changes to CivicCast Brief. Versions follow the repository's release tags.
 
+## 1.1.0 — 2026-12-07
+
+### Publishing
+
+- Publishers can assemble a standalone weekly newsletter from published local reporting: choose
+  lead order, add a masthead and introduction, preview the reader HTML, send a controlled test,
+  and schedule delivery to separately confirmed subscribers. Public editions keep their evidence
+  links and form an archive. Optional approved, dated sponsorship adds locally set rates, a
+  booking contact, site placement and the publisher's own invoice or payment link; publishers
+  that take no funding keep the same editorial workflow.
+- Withdrawing the latest story works again through the normal publisher. Each city's weekly desk
+  summary separates current work from earlier publications, and removing an agenda item is no
+  longer ranked as removing an official.
+- The weekly run handles the failures from the Dec 3 runs: a model that cannot be reached is
+  named instead of looking like an empty draft, a roundup's own meeting count counts as header
+  text, a cut-off script answer is asked for once more, a number printed in a claim's topic
+  counts as evidence, a title is checked against the story's evidence, and a Cloudflare
+  challenge page is named at once instead of after a timeout.
+- `weekly run --redo VIDEO_ID` runs a meeting again even when `weekly-state.json` marks it done,
+  keeps the previous run folder, and replaces the content of that meeting's episode and article
+  desk items instead of skipping them. `ops/weekly-city.ps1` takes `-Redo` with `-First` and
+  `-Last`.
+
+### Writing
+
+- `weekly run --document-briefs` writes a short brief for a meeting that has documents but no
+  video, built only from that meeting's own minutes or agenda. Every paragraph must cite a
+  document page, and an agenda-only brief cannot say anything was decided.
+- The diarizer uses the pinned models folder when `HF_HOME` is unset, so a good weekly run no
+  longer fails on an empty model cache.
+- The script checker stops failing good scripts: chapter titles are headings, ordinary
+  capitalised sentence openers are not names, place and program names match cited claims across
+  case, possessive and plural, and "one" as an indefinite pronoun and a leading "point" decimal
+  are not number errors. A person, number or fact still outside the cited claims still fails.
+
+### City sites
+
+- The episode player starts at 1x instead of 1.2x. The speed button still offers 1.2x, 1.5x,
+  1.8x and 2x.
+
+### Operations
+
+- Apply worker migration `0002_newsletter.sql` before deploying the worker revision, and enable
+  each city's newsletter feed explicitly.
+
 ## 1.0.0 — 2026-12-02
 
 ### Windows installer

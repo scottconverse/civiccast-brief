@@ -3,7 +3,7 @@
 CivicCast Brief turns public meetings into reporting residents can check. It reads registered recordings, agendas, packets and minutes when available.
 Readers get a source-linked recap, a cited article and a two-host episode with chapters, a transcript and an RSS feed. Follow a citation to the video timestamp or document page.
 
-[Product website](https://scottconverse.github.io/civiccast-brief/) · [Live Colorado sites](https://civiccastbrief.org/) · [Download signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe) · [User manual](docs/user-manual.md) · [Technical operations](ops/README.md)
+[Product website](https://scottconverse.github.io/civiccast-brief/) · [Live Colorado sites](https://civiccastbrief.org/) · [Download signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/CivicCastBrief-Setup-1.1.0.exe) · [User manual](docs/user-manual.md) · [Technical operations](ops/README.md)
 
 ## Published Townlight shared importer
 
@@ -49,9 +49,9 @@ next run. On one PC, weekly runs take turns for Claude, so there is one Claude r
 
 ## Quick start
 
-On Windows 11, run the [signed Setup executable](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe). It installs for your user and adds **CivicCast Brief desk** to the Start menu.
-To use the script installer, download the [pinned 1.0.0 ZIP](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/civiccast-brief-install-v1.0.0.zip), unpack it and run `install.cmd`.
-The [v1.0.0 release notes](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0) and [SHA-256 checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/SHA256SUMS.txt) cover the tagged downloads.
+On Windows 11, run the [signed Setup executable](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/CivicCastBrief-Setup-1.1.0.exe). It installs for your user and adds **CivicCast Brief desk** to the Start menu.
+To use the script installer, download the [pinned 1.1.0 ZIP](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/civiccast-brief-install-v1.1.0.zip), unpack it and run `install.cmd`.
+The [v1.1.0 release notes](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.0) and [SHA-256 checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/SHA256SUMS.txt) cover the tagged downloads.
 
 Or, with one command (which installs the newest code on `main`):
 
@@ -79,7 +79,7 @@ the PC; an NVIDIA GPU is needed only for the optional Dia2 and Chatterbox engine
 
 ## Project status
 
-Version 1.0.0 has eight public Colorado sites. Each has its own publication history and feed.
+Version 1.1.0 has eight public Colorado sites. Each has its own publication history and feed.
 
 [Longmont](https://longmont.civiccastbrief.org/) · [Boulder](https://boulder.civiccastbrief.org/) · [Louisville](https://louisville.civiccastbrief.org/) · [Lafayette](https://lafayette.civiccastbrief.org/) · [Lyons](https://lyons.civiccastbrief.org/) · [Nederland](https://nederland.civiccastbrief.org/) · [Superior](https://superior.civiccastbrief.org/) · [Erie](https://erie.civiccastbrief.org/)
 
