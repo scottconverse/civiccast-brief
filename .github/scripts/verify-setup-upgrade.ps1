@@ -71,12 +71,10 @@ function Start-InstalledDesk {
     $listener.Start()
     $port = $listener.LocalEndpoint.Port
     $listener.Stop()
-    Start-Process -FilePath $installedPython -ArgumentList @(
-        '-m', 'civiccast_brief.review', 'serve',
-        '--db', (Join-Path $dataRoot 'desk.db'),
-        '--cities', (Join-Path $dataRoot 'cities'),
-        '--port', "$port"
-    ) -WindowStyle Hidden | Out-Null
+    # Start-Process joins an argument array without quoting, and the data folder has a space.
+    $deskArgs = '-m civiccast_brief.review serve --db "{0}" --cities "{1}" --port {2}' -f `
+        (Join-Path $dataRoot 'desk.db'), (Join-Path $dataRoot 'cities'), $port
+    $desk = Start-Process -FilePath $installedPython -ArgumentList $deskArgs -WindowStyle Hidden -PassThru
     $base = "http://127.0.0.1:$port/"
     $deadline = (Get-Date).AddSeconds(40)
     while ($true) {
@@ -84,7 +82,10 @@ function Start-InstalledDesk {
             $response = Invoke-WebRequest -UseBasicParsing $base -TimeoutSec 3
             if ($response.StatusCode -eq 200) { break }
         } catch { }
-        if ((Get-Date) -ge $deadline) { throw 'The old installed desk did not answer before the upgrade' }
+        if ($desk.HasExited) {
+            throw "The old installed desk exited with code $($desk.ExitCode) before the upgrade"
+        }
+        if ((Get-Date) -ge $deadline) { throw "The old installed desk did not answer on port $port before the upgrade" }
         Start-Sleep -Milliseconds 500
     }
     $processes = Get-DeskProcesses
