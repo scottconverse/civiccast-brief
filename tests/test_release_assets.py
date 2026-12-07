@@ -121,6 +121,14 @@ def test_the_workflow_tests_installer_candidates_without_publishing_assets():
     assert upgrade.index("Invoke-Setup $Candidate") < upgrade.index(
         "Assert-OldDeskStopped $oldDesk"
     )
+    # A running desk holds its databases open, so the snapshot is taken before it starts and
+    # compared only after Setup has stopped it. The comparison itself is never skipped.
+    assert upgrade.index("$beforeUpgrade = Get-FixtureHashes") < upgrade.index(
+        "$oldDesk = Start-InstalledDesk"
+    )
+    assert upgrade.index("Assert-OldDeskStopped $oldDesk") < upgrade.index(
+        "Assert-FixtureHashes $beforeUpgrade"
+    )
 
 
 def test_setup_stops_the_running_desk_before_it_replaces_files():
