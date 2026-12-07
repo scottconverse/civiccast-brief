@@ -1,6 +1,6 @@
 # CivicCast Brief user manual
 
-This manual covers **CivicCast Brief 1.0.0**. It has five parts:
+This manual covers **CivicCast Brief 1.1.0**. It has five parts:
 
 1. [New users](#1-new-users): what the program is and your first hour with it.
 2. [How to set up](#2-how-to-set-up): what you need, install, the desk and the setup wizard.
@@ -60,7 +60,7 @@ found and what to do about anything missing.
 
 ### Your first meeting
 
-1. **Install and sign in.** Run the [signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe) for your user. Open
+1. **Install and sign in.** Run the [signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/CivicCastBrief-Setup-1.1.0.exe) for your user. Open
    **CivicCast Brief desk** from the Start menu and create your first local account.
 2. **Check your computer.** Open **This computer**. Resolve any missing tools, then confirm
    your writing and voice selections. The article skill uses Claude Code.
@@ -97,12 +97,12 @@ found and what to do about anything missing.
 
 The installers run for your user and require no administrator rights.
 
-1. Download the [signed CivicCastBrief-Setup-1.0.0.exe](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/CivicCastBrief-Setup-1.0.0.exe).
-2. Run Setup. Its digital signature names Scott Converse. You can compare the file's SHA-256 with the [release checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/SHA256SUMS.txt).
+1. Download the [signed CivicCastBrief-Setup-1.1.0.exe](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/CivicCastBrief-Setup-1.1.0.exe).
+2. Run Setup. Its digital signature names Scott Converse. You can compare the file's SHA-256 with the [release checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/SHA256SUMS.txt).
 3. Open **CivicCast Brief desk** from the Start menu.
 
-The [pinned 1.0.0 script ZIP](https://github.com/scottconverse/civiccast-brief/releases/download/v1.0.0/civiccast-brief-install-v1.0.0.zip) includes `install.cmd`. Unpack it and double-click the command.
-Both installers fetch the version in the [v1.0.0 release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0). The Setup uninstaller removes the program and shortcut.
+The [pinned 1.1.0 script ZIP](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.0/civiccast-brief-install-v1.1.0.zip) includes `install.cmd`. Unpack it and double-click the command.
+Both installers fetch the version in the [v1.1.0 release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.0). The Setup uninstaller removes the program and shortcut.
 It keeps `Documents\CivicCast Brief`, including your desk database and city files.
 
 Setup checks Windows Smart App Control before it installs. If enforcement is on, Setup stops
