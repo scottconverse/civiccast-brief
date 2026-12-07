@@ -753,9 +753,6 @@ def run_roundup(steps: Steps, settings: Settings, state: State, last: date) -> s
             or m.get("week") != key
             or meeting_key in covered
             or m.get("brief")  # a document brief has no audio for the roundup
-            # A done entry with no readable run folder (a partial or copied state) cannot
-            # give the roundup its recap; leave it out instead of failing the whole step.
-            or not (Path(str(m.get("folder") or "")) / "recap.json").is_file()
         ):
             continue
         if (m.get("body", ""), m.get("day", "")) in seen:

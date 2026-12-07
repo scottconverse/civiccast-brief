@@ -13,7 +13,7 @@ import pytest
 
 from civiccast_brief.meeting.capture import CAPTIONS_NOT_YET_REASON
 from civiccast_brief.sources import MeetingCorrection
-from civiccast_brief.weekly.find import Agenda, Found
+from civiccast_brief.weekly.find import NO_VIDEO, Agenda, Found
 from civiccast_brief.weekly.run import (
     STATE_NAME,
     Settings,
@@ -177,6 +177,24 @@ def _city(tmp_path, rosters=(COUNCIL,)):
 def _settings(tmp_path, site=None, **kw):
     return Settings(
         city=_city(tmp_path, **kw), work=tmp_path / "work", db=tmp_path / "desk.db", site=site
+    )
+
+
+def _brief_documents():
+    """A documents-only meeting's fetch: one agenda page, enough for an agenda brief."""
+    return (
+        {
+            "format": 1,
+            "documents": [
+                {
+                    "kind": "agenda",
+                    "url": "https://www.longmontco.gov/agenda.pdf",
+                    "sha256": "x",
+                    "pages": [{"page": 1, "text": "The agenda lists approval of the minutes."}],
+                }
+            ],
+        },
+        ["agenda: 1 pages"],
     )
 
 
@@ -595,6 +613,25 @@ def test_two_meetings_make_a_roundup_with_their_recaps_in_date_order(tmp_path):
     assert _opt(fake.calls[-1][1], "--meeting") == str(settings.work / "2026-11-10-roundup")
     # The site's city goes with the recaps, so a board it shares from another city counts.
     assert _opt(roundup, "--city") == str(settings.city)
+
+
+def test_a_document_brief_is_left_out_of_the_roundup(tmp_path):
+    """A brief has no audio, so the roundup covers only the meetings that were run."""
+    settings = replace(_settings(tmp_path), document_briefs=True)
+    brief = Found(
+        COUNCIL,
+        date(2026, 11, 12),
+        "City Council November 12, 2026",
+        "civicplus:www.longmontco.gov",
+        documents=_brief_documents,
+        reason=NO_VIDEO,
+    )
+    fake = Fake()
+    report = run_week(settings, [COUNCIL_MEETING, brief], LAST, fake.steps())
+
+    assert any("briefed (From the agenda)" in line for line in report.lines)
+    assert "roundup: not made (1 meeting(s) done this week; it needs 2)" in report.lines
+    assert not any(step == "script" and argv[0] == "roundup" for step, argv in fake.calls)
 
 
 def test_publish_builds_each_published_episode_once_with_its_story(tmp_path):
