@@ -110,6 +110,10 @@ function Assert-OldDeskStopped($Processes) {
 }
 
 function Get-FixtureHashes {
+    # A desk holds its database files open exclusively, so their hashes can only be read while no
+    # desk runs: before the old desk starts, and again after the upgrade has stopped it. Starting
+    # the desk opens the databases in WAL mode and reads them, which leaves the files themselves
+    # byte-identical (only -wal/-shm sidecar files appear), so the two hashes compare the same data.
     $paths = @((Join-Path $dataRoot 'desk.db'), (Join-Path $fixtureRoot 'desk.db'))
     foreach ($name in @('city.json', 'roster.json', 'sources.json', 'models.json')) {
         $paths += Join-Path $fixtureRoot "city\$name"
@@ -144,8 +148,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not seed user data using the installed 0.6.1 desk' }
     & $installedPython -I $fixtureScript probe $dataRoot
     if ($LASTEXITCODE -ne 0) { throw 'The 0.6.1 desk could not read its seeded data' }
-    $oldDesk = Start-InstalledDesk
+    # Take the snapshot before the desk starts: while it runs it holds the databases open and
+    # Get-FileHash cannot read them. The same data is compared again once Setup has stopped it.
     $beforeUpgrade = Get-FixtureHashes
+    $oldDesk = Start-InstalledDesk
 
     Invoke-Setup $Candidate 'Upgrade'
     Assert-OldDeskStopped $oldDesk
