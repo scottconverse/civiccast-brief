@@ -49,6 +49,8 @@ def test_episode_page_has_player_recap_chapters_and_transcript(
     assert "<h1" in page and page.count("<h1") == 1
     assert '<audio class="player__audio" controls preload="metadata"' in page
     assert "data-player" in page
+    # The speed button starts at 1x, matching the player's default speed.
+    assert 'data-speed aria-label="Playback speed 1x. Change speed">1x</button>' in page
     assert 'src="https://media.example.com/example-council.mp3"' in page
     # Story: each cited paragraph links to the video at the claim's second, shown as a timecode.
     assert 'class="cite" href="https://www.youtube.com/watch?v=EXAMPLE0001&amp;t=5502s"' in page
