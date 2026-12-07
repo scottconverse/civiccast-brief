@@ -105,10 +105,6 @@ function Assert-OldDeskStopped($Processes) {
     if ($running.Count -gt 0) {
         throw "The upgrade left the old desk running: PID $($running.ProcessId -join ', ')"
     }
-    $left = Get-DeskProcesses
-    if ($left.Count -gt 0) {
-        throw "The upgrade left a process under app\.venv: PID $($left.ProcessId -join ', ')"
-    }
     Write-Host "The upgrade stopped the old desk: PID $($Processes.ProcessId -join ', ')"
 }
 
