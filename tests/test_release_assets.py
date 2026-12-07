@@ -129,7 +129,7 @@ def test_setup_stops_the_running_desk_before_it_replaces_files():
     # change. It uses the same hidden stop-desk.ps1 call as the uninstaller, never a kill by name.
     assert "function PrepareToInstall(var NeedsRestart: Boolean): String;" in iss
     assert "ExtractTemporaryFile('stop-desk.ps1');" in iss
-    assert "Source: \"{#SourceDir}\\stop-desk.ps1\"; Flags: dontcopy" in iss
+    assert 'Source: "{#SourceDir}\\stop-desk.ps1"; Flags: dontcopy' in iss
     assert "-File \"' + ExpandConstant('{tmp}\\stop-desk.ps1')" in iss
     assert "'\" -AppDir \"' + AppFolder + '\"'" in iss
     assert "SW_HIDE" in iss
