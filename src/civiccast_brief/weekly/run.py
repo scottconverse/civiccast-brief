@@ -68,8 +68,9 @@ from civiccast_brief.script.writer import (
 from civiccast_brief.site.build import is_site_output
 from civiccast_brief.site.model import CITY_FILE, ROSTER_FILE, STORIES_DIR
 from civiccast_brief.weekly import rosterfill
+from civiccast_brief.weekly.docbrief import brief_label, write_inputs
 from civiccast_brief.weekly.documents import DOCUMENTS_NAME, write_documents
-from civiccast_brief.weekly.find import Found
+from civiccast_brief.weekly.find import NO_VIDEO, Found
 from civiccast_brief.weekly.worker import AUDIO, CAPTIONS, WorkerFolder, audio_key
 
 Main = Callable[[Sequence[str]], int]
@@ -160,6 +161,8 @@ class Settings:
     review_only: bool = False
     #: Explicit caption recovery for one YouTube video in a local operator run.
     transcribe_youtube: str | None = None
+    #: Write a short brief from the documents of a meeting that has no video (off by default).
+    document_briefs: bool = False
     #: Video ids to run again: each is run even when the state says it is done, and the desk
     #: items it already has have their content replaced with this run's.
     redo: tuple[str, ...] = ()
@@ -650,6 +653,82 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
         raise StepFailed("; ".join(failures))
 
 
+def run_document_brief(
+    steps: Steps, settings: Settings, meeting: Found, entry: dict[str, Any]
+) -> None:
+    """Write and stage a brief from a meeting's documents, with no video and no transcript."""
+    folder = settings.work / folder_for(meeting)
+    folder.mkdir(parents=True, exist_ok=True)
+    entry.update(folder=str(folder), body=meeting.body, day=meeting.day.isoformat())
+    done: list[str] = entry.setdefault("done", [])
+    if "documents" not in done:
+        try:
+            data, lines = meeting.documents()  # type: ignore[misc]
+        except Exception as exc:  # a listed document that will not fetch
+            raise StepFailed(f"the meeting's documents could not be read: {exc}") from exc
+        if not data.get("documents"):
+            entry["documents"] = lines
+            raise StepFailed("the meeting lists documents but none could be read")
+        write_documents(folder, data)
+        entry["documents"] = lines
+        done.append("documents")
+    kind = write_inputs(folder, settings.city, meeting)
+    entry["brief"] = kind
+    if "article" in done:
+        return
+    recap = str(folder / "recap.json")
+    documents = folder / DOCUMENTS_NAME
+    out = folder / "article"
+    prior = _on_desk(settings, folder, "article")
+    redo = bool(settings.redo)
+    if prior is None or redo:
+        out.with_suffix(".json").unlink(missing_ok=True)
+        # The same report-local-news skill and checks a meeting story uses, in document mode.
+        steps.article(
+            [
+                "skill",
+                "--recap",
+                recap,
+                "--out",
+                str(out),
+                "--city",
+                str(settings.city),
+                "--documents",
+                str(documents),
+                "--brief",
+                kind,
+                "--work",
+                str(folder / "skill"),
+            ]
+        )
+    elif not _failed_stage(prior, settings):
+        done.append("article")
+        return
+    if not out.with_suffix(".json").is_file():
+        raise StepFailed("the document brief was not written")
+    _call(
+        steps.article,
+        [
+            "stage",
+            "--db",
+            str(settings.db),
+            "--recap",
+            recap,
+            "--article",
+            str(out.with_suffix(".json")),
+            "--city",
+            str(settings.city),
+            "--documents",
+            str(documents),
+            *(["--recheck"] if prior is not None and not redo else []),
+            *(["--redo"] if redo else []),
+            *_stage_mode(settings),
+        ],
+        "article stage",
+    )
+    done.append("article")
+
+
 def _record(state: State, entry: dict[str, Any], error: str) -> None:
     entry["status"] = "failed" if error else "done"
     entry["error"] = error
@@ -669,7 +748,15 @@ def run_roundup(steps: Steps, settings: Settings, state: State, last: date) -> s
     meetings: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     for meeting_key, m in sorted(state.data["meetings"].items()):
-        if m.get("status") != "done" or m.get("week") != key or meeting_key in covered:
+        if (
+            m.get("status") != "done"
+            or m.get("week") != key
+            or meeting_key in covered
+            or m.get("brief")  # a document brief has no audio for the roundup
+            # A done entry with no readable run folder (a partial or copied state) cannot
+            # give the roundup its recap; leave it out instead of failing the whole step.
+            or not (Path(str(m.get("folder") or "")) / "recap.json").is_file()
+        ):
             continue
         if (m.get("body", ""), m.get("day", "")) in seen:
             continue
@@ -1422,6 +1509,38 @@ def run_week(
         if meeting.reason and not redoing:
             entry = state.meeting(meeting.key)
             entry.update(title=meeting.title, week=last.isoformat())
+            if (
+                settings.document_briefs
+                and meeting.reason == NO_VIDEO
+                and meeting.documents is not None
+            ):
+                if parent_check is not None and not parent_check():
+                    report.add(STOPPED_LINE, failed=True)
+                    state.save()
+                    return report
+                if time_budget_s is not None and clock() - started >= time_budget_s:
+                    report.add(
+                        f"{meeting.day} {meeting.title}: not started: the run's "
+                        f"{time_budget_s / 3600:g}-hour time budget is used; it runs next week"
+                    )
+                    continue
+                try:
+                    run_document_brief(steps, settings, meeting, entry)
+                except StepFailed as exc:
+                    counted += 1
+                    _record(state, entry, str(exc))
+                    report.add(f"{meeting.day} {meeting.title}: brief failed: {exc}", failed=True)
+                    for line in entry.get("documents", []):
+                        report.add(f"{meeting.day} {meeting.title}: {line}")
+                    continue
+                counted += 1
+                _record(state, entry, "")
+                report.add(
+                    f"{meeting.day} {meeting.title}: briefed ({brief_label(entry['brief'])})"
+                )
+                for line in entry.get("documents", []):
+                    report.add(f"{meeting.day} {meeting.title}: {line}")
+                continue
             entry.update(status="not run", error=meeting.reason)
             state.save()
             report.add(f"{meeting.day} {meeting.title}: not run: {meeting.reason}")

@@ -196,6 +196,7 @@ def _run(args: argparse.Namespace, listers: Listers | None = None) -> int:
         review_only=args.review_only,
         transcribe_youtube=args.transcribe_youtube,
         redo=tuple(args.redo or ()),
+        document_briefs=args.document_briefs,
     )
     if listers is not None:
         return _week(
@@ -356,6 +357,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--review-only",
         action="store_true",
         help="stage every item for review; publish nothing",
+    )
+    run.add_argument(
+        "--document-briefs",
+        action="store_true",
+        help="write a short brief from the documents of a meeting that has no video",
     )
     _site_options(run)
     publish = commands.add_parser("publish", help="build the site from what is published now")

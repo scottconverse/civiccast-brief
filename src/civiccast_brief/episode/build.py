@@ -289,6 +289,8 @@ def _article(
                 speakers,
                 people,
                 skill_evidence=evidence is not recap,
+                document_brief=bool(article.brief),
+                agenda_only=article.brief == "From the agenda",
             )
             if not report.passed:
                 raise EpisodeError(f"{article_dir} fails the check:\n{report.render()}")

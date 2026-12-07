@@ -209,6 +209,7 @@ def _article_view(article: Article, video: str | None) -> dict[str, Any]:
     return {
         "headline": article.headline,
         "dek": article.dek,
+        "brief": article.brief,
         "uses_documents": any(p.pages for s in article.sections for p in s.paragraphs),
         "sections": [
             {

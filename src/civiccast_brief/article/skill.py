@@ -617,8 +617,14 @@ def _source_pages(sources: Sequence[str], pages: dict[str, Any] | None) -> tuple
         if not kinds:
             continue
         # "Town of Superior agenda packet ... council minutes, page 24": the page numbers
-        # count the packet, the most specific document the line names.
-        kind = next(k for k in ("packet", "minutes", "agenda") if k in kinds)
+        # count the packet, the most specific document the line names. A line can name a
+        # kind the documents do not hold under that name ("meeting packet" for a packet the
+        # portal files as its agenda), so take the first kind the documents actually hold.
+        present = [k for k in ("packet", "minutes", "agenda") if k in kinds]
+        kind = next(
+            (k for k in present if any(str(page.kind).lower() == k for page in pages.values())),
+            present[0],
+        )
         wanted = [pid for pid, page in pages.items() if str(page.kind).lower() == kind]
         for match in _PAGES_REF.finditer(source):
             for term in _PAGE_TERM.split(match.group(1)):
@@ -732,6 +738,79 @@ class SkillRun:
     version: str = ""
 
 
+def brief_assignment_prompt(input: dict[str, str], brief: str) -> str:
+    """The assignment for a meeting with documents but no video: a written brief only."""
+    what = "agenda" if brief == "agenda" else "minutes"
+    return "\n".join(
+        [
+            (
+                "Your instructions are the file SKILL.md in your working folder. Read ALL of it "
+                "first, every line, then follow it exactly. It is the only rule set for this job. "
+                f"Today is {input['today']} (America/Denver)."
+            ),
+            "",
+            "## The assignment (what the editor's desk hands you)",
+            (
+                f"- Write a short written brief of one meeting from its {what}: "
+                f"{input['title']}, {input['date']}. There is no video and no transcript."
+            ),
+            (
+                "- The meeting's own documents are in this folder: documents.txt (the agenda, the "
+                "packet and the minutes text, page by page) and minutes-votes.txt (every vote the "
+                "official minutes record, with its mover, seconder, tally and page). roster.txt "
+                "gives the members' names and roles in the record's spelling."
+            ),
+            (
+                "- EDITOR SCOPE: SUPPLIED MATERIAL ONLY. Do not run any web search and do not "
+                "fetch any other web page, record, packet or outlet; this overrides any research "
+                "step in SKILL.md. Everything you may use is in this folder. Write only what the "
+                "supplied documents support, and say in the EDITOR FILE what they do not show."
+            ),
+            "",
+            "## The brief (the desk's rules for this job)",
+            (
+                "- Every sentence must rest on a document page. In CLAIMS AND SOURCES, each Claim "
+                "line's Source line names the document kind and the page it comes from, for "
+                'example "Source: agenda, page 3" or "Source: minutes, page 2".'
+            ),
+            (
+                "- The agenda shows what the body is SCHEDULED to consider. Never say the body "
+                "approved, passed, voted, denied, adopted, decided or took any action; write what "
+                "is listed or proposed."
+                if brief == "agenda"
+                else "- The minutes record what the body decided. Give each vote's tally exactly "
+                'as the minutes print it (for example "6-0").'
+            ),
+            "- No interviews and no quotes from people: the documents have no spoken words.",
+            "",
+            "## Output",
+            (
+                "- Write the full deliverable (both blocks, exactly as the skill lays them out) "
+                "to story.txt in your working folder."
+            ),
+            "- Write the script's final run output to audit-final.txt.",
+            (
+                "- Write CHECK-FIRST.txt: AT MOST 3 lines, the items an editor must check before "
+                "publishing that would do the most harm if wrong, most harmful first. Plain "
+                "sentences, one per line. No bullets or numbering. If nothing rises to that "
+                "level, write an empty file."
+            ),
+            (
+                "- Write RUN-NOTES.md: which records you opened, what you could not get and why, "
+                "the final script result line, and your ranking record line. Last line: RUN-DONE."
+            ),
+            "",
+            "## Limits",
+            "- Work only inside your working folder. Do not search the disk.",
+            (
+                "- Never open or print any .env file, any file with .private in its name, "
+                "session.json or auth.json."
+            ),
+            "- No outreach: send no email or message to anyone. No posting anywhere.",
+        ]
+    )
+
+
 def run_skill(
     *,
     folder: Path,
@@ -746,6 +825,7 @@ def run_skill(
     model: str,
     feedback: str = "",
     desk_rules: str = "",
+    brief: str = "",
     runner: AgentRunner | None = None,
     timeout_s: int = RUN_TIMEOUT_S,
 ) -> SkillRun:
@@ -758,23 +838,22 @@ def run_skill(
     (folder / "scripts").mkdir(exist_ok=True)
     for name in REQUIRED_FILES:
         shutil.copyfile(directory / name, folder / name)
-    transcript = format_transcript(title, date, media, segments)
+    transcript = "" if brief else format_transcript(title, date, media, segments)
     (folder / "transcript.txt").write_text(transcript, encoding="utf-8", newline="\n")
     (folder / "documents.txt").write_text(documents, encoding="utf-8", newline="\n")
     (folder / "minutes-votes.txt").write_text(minutes_votes, encoding="utf-8", newline="\n")
     (folder / "roster.txt").write_text(roster, encoding="utf-8", newline="\n")
     first = meeting_stamp(segments[0].start) if segments else "0:00:00"
     last = meeting_stamp(segments[-1].start) if segments else "0:00:00"
-    prompt = assignment_prompt(
-        {
-            "title": title,
-            "date": date,
-            "today": today,
-            "line_count": f"{len(segments):,}",
-            "first_stamp": first,
-            "last_stamp": last,
-        }
-    )
+    input = {
+        "title": title,
+        "date": date,
+        "today": today,
+        "line_count": f"{len(segments):,}",
+        "first_stamp": first,
+        "last_stamp": last,
+    }
+    prompt = brief_assignment_prompt(input, brief) if brief else assignment_prompt(input)
     if desk_rules.strip():
         prompt += "\n## The desk's rules for this story\n" + desk_rules.strip() + "\n"
     if feedback.strip():

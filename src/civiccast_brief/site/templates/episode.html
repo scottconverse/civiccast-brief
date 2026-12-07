@@ -6,10 +6,12 @@
     {% if episode.sample %}
     <p class="notice" role="note"><strong>SAMPLE.</strong> This is a test render for layout and voice checks. It is not a published episode.</p>
     {% endif %}
-    <p class="kicker"><a href="{{ board_href }}">{{ episode.board }}</a> · {{ meeting_date }}</p>
+    <p class="kicker">{% if article and article.brief %}<strong>{{ article.brief }}</strong> · {% endif %}<a href="{{ board_href }}">{{ episode.board }}</a> · {{ meeting_date }}</p>
     <h1 id="episode-title">{{ headline }}</h1>
     {% if dek %}<p class="dek">{{ dek }}</p>{% endif %}
-    {% if episode.board == 'Weekly roundup' %}
+    {% if article and article.brief %}
+    <p class="byline">Written by CivicCast Brief from the meeting's own official documents, {{ meeting_date }}. Each document link opens the page the sentence cites. Published {{ published_date }}.</p>
+    {% elif episode.board == 'Weekly roundup' %}
     <p class="byline">Written by CivicCast Brief from the official meeting videos of the meetings in this roundup, {{ meeting_date }}. Each <span class="cite">0:00:00</span> link names the moment in that meeting. Published {{ published_date }}.</p>
     {% else %}
     <p class="byline">Written by CivicCast Brief from the official meeting video of the {{ episode.meeting_name }}, {{ meeting_date }}{% if article and article.uses_documents %}, and from the meeting documents{% endif %}. Each <span class="cite">0:00:00</span> link opens the video at that moment. Published {{ published_date }}.</p>

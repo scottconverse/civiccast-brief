@@ -257,6 +257,9 @@ class Article:
     dek: str = ""
     votes: tuple[Vote, ...] = ()
     quotes: tuple[Quote, ...] = ()
+    #: "From the agenda" or "From the minutes" on a document-only brief; empty for a story of
+    #: a meeting that has a video.
+    brief: str = ""
 
     @property
     def paragraphs(self) -> tuple[Paragraph, ...]:
@@ -949,6 +952,7 @@ def article_from_dict(data: Any) -> Article:
         sections=tuple(sections),
         votes=tuple(votes),
         quotes=tuple(quotes),
+        brief=_one_line(data.get("brief")),
     )
 
 
@@ -964,6 +968,7 @@ def article_to_dict(article: Article) -> dict[str, Any]:
     return {
         "headline": article.headline,
         "dek": article.dek,
+        **({"brief": article.brief} if article.brief else {}),
         "sections": [
             {
                 "heading": s.heading,
@@ -1177,7 +1182,7 @@ def _check_text(
         if not pages or page_id not in pages:
             issues.append(Issue(where, "unknown_page", f"cites unknown document page {page_id}"))
     cited = [known[c].text for c in claim_ids if c in known]
-    if not cited:
+    if not cited and not (page_ids and pages):
         issues.append(Issue(where, "uncited", "states facts but cites no claim"))
         return
     quoted = [known[c].quote for c in claim_ids if c in known]
@@ -1370,6 +1375,62 @@ def _check_quote(
     )
 
 
+#: The words an agenda-only brief must never use: they say the body decided something when
+#: the agenda only says what it is scheduled to consider. A past-tense outcome verb or a
+#: unanimous tally is the mistake; nouns ("approval of the minutes") and the future ("will
+#: vote") are not.
+_AGENDA_OUTCOME_RE = re.compile(
+    r"\b(?:approved|adopted|passed|denied|rejected|carried|failed|authorized|awarded|"
+    r"granted|enacted|voted|tabled|postponed|seconded|unanimously)\b",
+    re.IGNORECASE,
+)
+
+
+def outcome_issues(article: Article) -> list[Issue]:
+    """Every place an agenda-only brief states an outcome. The agenda never says one did."""
+    issues: list[Issue] = []
+    texts: list[tuple[str, str]] = [("headline", article.headline)]
+    if article.dek:
+        texts.append(("dek", article.dek))
+    number = 0
+    for s_no, section in enumerate(article.sections, 1):
+        if section.heading:
+            texts.append((f"section {s_no} heading", section.heading))
+        for paragraph in section.paragraphs:
+            number += 1
+            texts.append((f"paragraph {number}", paragraph.text))
+    for where, text in texts:
+        match = _AGENDA_OUTCOME_RE.search(text)
+        if match is not None:
+            issues.append(
+                Issue(
+                    where,
+                    "agenda_outcome",
+                    f"an agenda-only brief states an outcome ({match.group(0)!r}); "
+                    "write what the body is scheduled to consider, not what it decided",
+                )
+            )
+    return issues
+
+
+def _page_citation_issues(article: Article) -> list[Issue]:
+    """A document brief cites a document page for every paragraph it prints."""
+    issues: list[Issue] = []
+    number = 0
+    for section in article.sections:
+        for paragraph in section.paragraphs:
+            number += 1
+            if not paragraph.page_ids:
+                issues.append(
+                    Issue(
+                        f"paragraph {number}",
+                        "uncited_page",
+                        "a document brief cites no document page",
+                    )
+                )
+    return issues
+
+
 def check_article(
     recap: Recap,
     article: Article,
@@ -1380,6 +1441,8 @@ def check_article(
     record: Record | None = None,
     *,
     skill_evidence: bool = False,
+    document_brief: bool = False,
+    agenda_only: bool = False,
 ) -> ArticleReport:
     report = ArticleReport(article=article)
     issues = report.issues
@@ -1477,6 +1540,10 @@ def check_article(
         issue = skill_lead_issue(recap, article)
         if issue is not None:
             issues.append(issue)
+    if document_brief:
+        issues.extend(_page_citation_issues(article))
+    if agenda_only:
+        issues.extend(outcome_issues(article))
     return report
 
 
@@ -1858,6 +1925,8 @@ def page_citations(paragraph: Paragraph, pages: dict[str, DocPage] | None) -> li
 
 def note_for(article: Article) -> str:
     """The fixed note: it names the documents when the story cites them."""
+    if article.brief:
+        return "Each paragraph links to the document page it comes from."
     return NOTE_DOCUMENTS if article.cited_pages else NOTE
 
 
@@ -1919,6 +1988,7 @@ def site_article(
     return {
         "headline": article.headline,
         "dek": article.dek,
+        **({"brief": article.brief} if article.brief else {}),
         "sections": [
             {
                 "heading": s.heading,

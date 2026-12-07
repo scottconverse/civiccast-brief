@@ -169,6 +169,8 @@ class Article:
     votes: tuple[ArticleVote, ...]
     quotes: tuple[ArticleQuote, ...]
     topics: tuple[str, ...]
+    #: "From the agenda" or "From the minutes" for a document-only brief; empty otherwise.
+    brief: str = ""
 
 
 @dataclass(frozen=True)
@@ -1056,6 +1058,7 @@ def _article(check: _Checker, data: dict[str, Any], claim_count: int) -> Article
         votes=votes,
         quotes=quotes,
         topics=tuple(t.strip() for t in topics_raw if t.strip())[:12],
+        brief=sub.text(raw, "brief", required=False, limit=60),
     )
 
 
