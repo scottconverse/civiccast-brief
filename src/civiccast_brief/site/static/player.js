@@ -6,7 +6,7 @@
   "use strict";
 
   var SPEEDS = [1, 1.2, 1.5, 1.8, 2];
-  var DEFAULT_SPEED = 1.2;
+  var DEFAULT_SPEED = 1;
   var STORE_KEY = "civiccast-brief:player";
   var VOLUME_KEY = "civiccast-brief:volume";
   var PLAY_PATH = '<path d="M8 5v14l11-7z"/>';
