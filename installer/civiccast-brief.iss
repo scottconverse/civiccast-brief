@@ -3,11 +3,11 @@
 ; The wizard copies the pinned install.ps1, run-install.ps1 and stop-desk.ps1 into
 ; %LOCALAPPDATA%\CivicCastBrief\setup and runs install.ps1 hidden, so the code, Python, the
 ; packages and ffmpeg arrive while the wizard says it is working. Then it adds a Start-menu
-; shortcut to the desk and, when a person is watching, offers to open it. The uninstaller uses
-; stop-desk.ps1 to stop the desk before it deletes the app folder.
+; shortcut to the desk and, when a person is watching, offers to open it. Setup and the
+; uninstaller use stop-desk.ps1 to stop the desk before files are replaced or deleted.
 ;
 ; AppVersion and SourceDir are given by the build:
-;   ISCC.exe /DSourceDir=<folder with install.ps1, run-install.ps1 and stop-desk.ps1> /DAppVersion=1.1.0 /O<out>
+;   ISCC.exe /DSourceDir=<folder with install.ps1, run-install.ps1 and stop-desk.ps1> /DAppVersion=1.1.1 /O<out>
 ;
 ; The folder SourceDir names holds install.ps1 ALONE beside the other scripts: install.ps1 treats
 ; a pyproject.toml beside it as a copy of the source and would install that instead.
@@ -79,6 +79,8 @@ SignedUninstallerDir={#SignedUninstallerDir}
 Source: "{#SourceDir}\install.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\run-install.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\stop-desk.ps1"; DestDir: "{app}"; Flags: ignoreversion
+; A second copy for PrepareToInstall, which runs before the [Files] step and extracts it to {tmp}.
+Source: "{#SourceDir}\stop-desk.ps1"; Flags: dontcopy
 
 [Icons]
 Name: "{userprograms}\CivicCast Brief desk"; Filename: "{localappdata}\CivicCastBrief\app\desk.cmd"
@@ -129,6 +131,30 @@ end;
 function OpenDeskWanted: Boolean;
 begin
   Result := not InstallFailed;
+end;
+
+// A running desk keeps the old code in memory while Setup replaces its files, so an upgrade
+// would serve the old version until the next reboot. Inno copies files after this step, so
+// stop the desk first, with the same script and app folder the uninstaller uses, and fail
+// Setup rather than replace files under a desk that would not stop. After a successful
+// install the scheduled task starts the desk again from the new files.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Args: String;
+  Code: Integer;
+  Ok: Boolean;
+begin
+  Result := '';
+  ExtractTemporaryFile('stop-desk.ps1');
+  Args := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\stop-desk.ps1') +
+    '" -AppDir "' + AppFolder + '"';
+  Ok := Exec('powershell.exe', Args, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if not Ok then
+    Code := -1;
+  Log('stop-desk.ps1 exit code: ' + IntToStr(Code));
+  if (not Ok) or (Code <> 0) then
+    Result := 'CivicCast Brief could not stop the running editor desk.' + #13#10#13#10 +
+      'Close the editor desk and run Setup again. If the desk keeps running, see the Setup log.';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

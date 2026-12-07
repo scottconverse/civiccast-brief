@@ -114,3 +114,26 @@ def test_the_workflow_tests_installer_candidates_without_publishing_assets():
     )
     assert "Assert-FixtureHashes $beforeUpgrade" in upgrade
     assert "Assert-FixtureHashes $beforeUninstall" in upgrade
+    # An upgrade must stop the old desk and prove it, around the candidate Setup.
+    assert upgrade.index("$oldDesk = Start-InstalledDesk") < upgrade.index(
+        "Invoke-Setup $Candidate"
+    )
+    assert upgrade.index("Invoke-Setup $Candidate") < upgrade.index(
+        "Assert-OldDeskStopped $oldDesk"
+    )
+
+
+def test_setup_stops_the_running_desk_before_it_replaces_files():
+    iss = (ROOT / "installer" / "civiccast-brief.iss").read_text(encoding="utf-8")
+    # PrepareToInstall runs before the [Files] step, so the desk is stopped before its files
+    # change. It uses the same hidden stop-desk.ps1 call as the uninstaller, never a kill by name.
+    assert "function PrepareToInstall(var NeedsRestart: Boolean): String;" in iss
+    assert "ExtractTemporaryFile('stop-desk.ps1');" in iss
+    assert "Source: \"{#SourceDir}\\stop-desk.ps1\"; Flags: dontcopy" in iss
+    assert "-File \"' + ExpandConstant('{tmp}\\stop-desk.ps1')" in iss
+    assert "'\" -AppDir \"' + AppFolder + '\"'" in iss
+    assert "SW_HIDE" in iss
+    # A stop that fails fails Setup with a clear message instead of continuing.
+    assert "if (not Ok) or (Code <> 0) then" in iss
+    assert "Result := 'CivicCast Brief could not stop the running editor desk." in iss
+    assert "taskkill" not in iss.lower()

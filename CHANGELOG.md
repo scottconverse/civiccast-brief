@@ -2,6 +2,11 @@
 
 All notable changes to CivicCast Brief. Versions follow the repository's release tags.
 
+## 1.1.1 — 2026-12-07
+
+Upgrading with Setup now stops the running editor desk first, so the desk restarts on the new
+version.
+
 ## 1.1.0 — 2026-12-07
 
 ### Publishing
