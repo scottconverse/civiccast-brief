@@ -76,6 +76,7 @@ function Start-InstalledDesk {
     $oldDeskRoot = Join-Path $testRoot 'old-desk'
     $oldCities = Join-Path $oldDeskRoot 'cities'
     New-Item -ItemType Directory -Force $oldCities | Out-Null
+    Copy-Item -LiteralPath $fixtureRoot -Destination (Join-Path $oldCities 'upgrade-fixture') -Recurse
     # Start-Process joins an argument array without quoting, and the paths can hold a space.
     $deskArgs = '-m civiccast_brief.review serve --db "{0}" --cities "{1}" --port {2}' -f `
         (Join-Path $oldDeskRoot 'desk.db'), $oldCities, $port
