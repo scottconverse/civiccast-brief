@@ -249,17 +249,47 @@ def test_roundup_uses_its_written_title_when_it_passes(tmp_path, meeting, monkey
     )
 
 
-def test_roundup_refuses_a_written_title_with_a_fact_the_claims_lack(
+def test_a_written_title_with_a_fact_the_claims_lack_keeps_the_dated_title(
     tmp_path, meeting, monkeypatch
 ):
+    """A failing title is not a failed episode: the title step and the article stage both keep
+    the fallback, and the episode still builds (Louisville, 26 November 2026)."""
     meeting_dir, audio = meeting
     monkeypatch.setattr(B, "probe_duration", lambda path: 10.0)
     item_dir = _roundup(tmp_path, meeting_dir)
     (meeting_dir / "title.json").write_text(
         json.dumps({"title": "Council passes consent agenda 7-0", "claim_ids": ["m2-c01"]})
     )
-    with pytest.raises(B.EpisodeError, match="number 7 is not in the cited claims"):
-        _assemble(item_dir, meeting_dir, audio)
+    assert _assemble(item_dir, meeting_dir, audio)["headline"] == (
+        "Longmont weekly roundup, Oct. 6 – Oct. 20"
+    )
+
+
+def test_a_title_written_by_an_older_checker_does_not_fail_the_episode(
+    tmp_path, meeting, monkeypatch
+):
+    """The live case: a title.json saved on 15 November failed the current news_headline check
+    on 26 November and the roundup episode was never built. It now keeps the dated title."""
+    meeting_dir, audio = meeting
+    monkeypatch.setattr(B, "probe_duration", lambda path: 10.0)
+    recap = json.loads((meeting_dir / "recap.json").read_text())
+    recap["claims"].append(
+        {
+            "id": "m1-c09",
+            "topic": "Road program",
+            "text": "[October 6, 2026 meeting] The council approved a $5 million road contract.",
+            "timestamp": "0:40:00",
+            "quote": "The council approved a $5 million road contract.",
+        }
+    )
+    (meeting_dir / "recap.json").write_text(json.dumps(recap))
+    item_dir = _roundup(tmp_path, meeting_dir)
+    (meeting_dir / "title.json").write_text(
+        json.dumps({"title": "Council discusses the weather", "claim_ids": ["m2-c01"]})
+    )
+    assert _assemble(item_dir, meeting_dir, audio)["headline"] == (
+        "Longmont weekly roundup, Oct. 6 – Oct. 20"
+    )
 
 
 def _story(passed_text="The consent agenda passed."):
