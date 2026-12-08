@@ -412,8 +412,6 @@ def test_a_staff_member_who_did_not_recall_is_not_the_biggest_news() -> None:
 
 
 def test_a_recall_election_is_still_the_biggest_news() -> None:
-    from civiccast_brief.article.writer import LEAD_MIN_VALUE
-
     assert _scored("Residents filed a recall petition against the mayor this week.") == 100
     assert _scored("The council set a recall election for the two members.") == 100
     assert _scored("The member was recalled from office in the June vote.") == 100
