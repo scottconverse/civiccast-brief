@@ -280,6 +280,15 @@ def test_four_more_sentence_openers_are_not_names():
         assert _name_errors(recap, text) == [], text
 
 
+def test_an_at_a_sentence_start_is_not_a_name():
+    recap = _opener_recap("Longmont", "The group met on October twentieth.")
+    for text in (
+        "An elected auditor reviewed the books.",
+        "An elected auditor said the fund was short.",
+    ):
+        assert _name_errors(recap, text) == [], text
+
+
 def test_an_unknown_name_after_a_new_opener_still_fails():
     recap = _opener_recap("Longmont", "The group met on October twentieth.")
     messages = _name_errors(recap, "The plan came from Quorbex during the meeting.")
