@@ -57,6 +57,9 @@ SHOW_NAMES = frozenset({"civiccast", "brief", "pat", "alex", "maya", "theo", "yo
 _COMMON_OPENERS = frozenset(
     {
         "a",
+        # The indefinite article before a vowel: "An elected auditor ..." opens a sentence
+        # with a capital, not a name (Boulder, Dec 2026).
+        "an",
         "about",
         "across",
         "after",
