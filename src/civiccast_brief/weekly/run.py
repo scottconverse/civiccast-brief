@@ -68,7 +68,12 @@ from civiccast_brief.script.writer import (
 from civiccast_brief.site.build import is_site_output
 from civiccast_brief.site.model import CITY_FILE, ROSTER_FILE, STORIES_DIR
 from civiccast_brief.weekly import rosterfill
-from civiccast_brief.weekly.docbrief import brief_label, write_inputs
+from civiccast_brief.weekly.docbrief import (
+    BriefSkipped,
+    brief_label,
+    brief_problem,
+    write_inputs,
+)
 from civiccast_brief.weekly.documents import DOCUMENTS_NAME, write_documents
 from civiccast_brief.weekly.find import NO_VIDEO, Found
 from civiccast_brief.weekly.worker import AUDIO, CAPTIONS, WorkerFolder, audio_key
@@ -672,6 +677,10 @@ def run_document_brief(
         write_documents(folder, data)
         entry["documents"] = lines
         done.append("documents")
+    data = json.loads((folder / DOCUMENTS_NAME).read_text(encoding="utf-8"))
+    problem = brief_problem(data)
+    if problem:
+        raise BriefSkipped(problem)
     kind = write_inputs(folder, settings.city, meeting)
     entry["brief"] = kind
     if "article" in done:
@@ -1523,6 +1532,14 @@ def run_week(
                     continue
                 try:
                     run_document_brief(steps, settings, meeting, entry)
+                except BriefSkipped as exc:
+                    entry["status"] = "not run"
+                    entry["error"] = str(exc)
+                    state.save()
+                    report.add(f"{meeting.day} {meeting.title}: not run: {exc}")
+                    for line in entry.get("documents", []):
+                        report.add(f"{meeting.day} {meeting.title}: {line}")
+                    continue
                 except StepFailed as exc:
                     counted += 1
                     _record(state, entry, str(exc))
