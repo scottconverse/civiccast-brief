@@ -17,7 +17,7 @@ from civiccast_brief.article.names import (
     ordinary_words,
     seat_name_fixes,
 )
-from civiccast_brief.article.title import check_title, load_title, render_issues
+from civiccast_brief.article.title import check_title, load_title
 from civiccast_brief.article.writer import (
     ArticleFormatError,
     caption_windows,
@@ -204,15 +204,22 @@ def _iso_date(long_date: str) -> str:
 
 
 def _headline(recap: Recap, meeting_dir: Path, roundup: bool) -> str:
-    """The written title from title.json when there is one and it passes, else the dated one."""
+    """The written title from title.json when there is one and it passes, else the dated one.
+
+    A title that no longer passes is not an error: the title step and the article stage both
+    treat a failing title as "no written title" and keep the fallback. Re-checking it here with
+    a newer checker must not fail the whole episode (Louisville, 26 November 2026: a title
+    written on 15 November failed the current news_headline check and the roundup episode was
+    never built)."""
     path = meeting_dir / "title.json"
     if path.exists():
-        title = load_title(path)
-        issues = check_title(recap, title)
-        if issues:
-            raise EpisodeError(f"{path} fails the check: {render_issues(issues)}")
-        # A written title is a headline; the model sometimes starts one lowercase.
-        return title.text[:1].upper() + title.text[1:]
+        try:
+            title = load_title(path)
+        except (OSError, ValueError):
+            title = None
+        if title is not None and not check_title(recap, title):
+            # A written title is a headline; the model sometimes starts one lowercase.
+            return title.text[:1].upper() + title.text[1:]
     if roundup:
         days = [
             datetime.strptime(d.strip(), "%B %d, %Y").date()

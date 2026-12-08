@@ -7,12 +7,16 @@ from pathlib import Path
 
 
 def hidden_process_kwargs() -> dict[str, int]:
-    """Leave ordinary CLI launches and other operating systems unchanged."""
-    if sys.platform == "win32" and (
-        Path(sys.executable).name.lower() == "pythonw.exe"
-        or sys.stdout is None
-        or sys.stderr is None
-    ):
+    """Start a Windows child with no console of its own; leave other systems unchanged.
+
+    The weekly run is a long-lived console process that starts hundreds of children (a writer,
+    ffmpeg, ffprobe, yt-dlp, the speech engines). A child started with no flags gets a console
+    of its own, and every console takes desktop heap from the shared window station. Boulder's
+    26 November 2026 run started children for nine hours and then both the writer and ffmpeg
+    failed at 0xC0000142 (STATUS_DLL_INIT_FAILED) while the parent kept working: the child's
+    DLL init failed, not the child's code. ``CREATE_NO_WINDOW`` starts the child without a
+    console at all, so a long run does not accumulate that heap, and no window can flash."""
+    if sys.platform == "win32":
         return {"creationflags": subprocess.CREATE_NO_WINDOW}
     return {}
 
