@@ -445,7 +445,11 @@ NEWS_WEIGHTS: tuple[tuple[int, re.Pattern[str], bool], ...] = (
         re.compile(
             r"\b(resign|resignation|resigned|step(?:s|ped)? down|"
             # Removing an item from consent is procedure, not removing an official.
-            r"removed from(?!\s+(?:the\s+)?(?:consent\s+)?agenda\b)|expelled|recall)\b",
+            r"removed from(?!\s+(?:the\s+)?(?:consent\s+)?agenda\b)|expelled)\b"
+            # "recall" is news only as a recall of an official, never "did not recall"
+            # (a memory) or "I recall" (a statement).
+            r"|\brecall(?:ed)?\s+(?:election|petition|drive|effort|vote)\b"
+            r"|\brecall\s+of\b|\brecalled\s+from\s+office\b",
             re.IGNORECASE,
         ),
         False,
