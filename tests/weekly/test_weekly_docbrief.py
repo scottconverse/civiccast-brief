@@ -18,7 +18,15 @@ def _opt(argv, name):
     return argv[argv.index(name) + 1]
 
 
-def _documents(kind: str):
+AGENDA_TEXT = "1. Call to Order\n2. Approval of the November 12, 2026 minutes."
+EMAIL_TEXT = (
+    "From: JIM KNOPF\nTo: WRAB\nCc: peter.mayer@example.com\n"
+    "Subject: Boulder Water Budgets\nDate: Friday, November 6, 2026\n\n"
+    "Dear WRAB Members, I support the city's water budgets."
+)
+
+
+def _documents(kind: str, text: str = AGENDA_TEXT):
     def fetch():
         return (
             {
@@ -28,7 +36,7 @@ def _documents(kind: str):
                         "kind": kind,
                         "url": "https://www.lafayetteco.gov/doc.pdf",
                         "sha256": "x",
-                        "pages": [{"page": 1, "text": "The agenda lists approval of the minutes."}],
+                        "pages": [{"page": 1, "text": text}],
                     }
                 ],
             },
@@ -38,13 +46,13 @@ def _documents(kind: str):
     return fetch
 
 
-def _meeting(kind: str = "agenda") -> Found:
+def _meeting(kind: str = "agenda", text: str = AGENDA_TEXT) -> Found:
     return Found(
         COUNCIL,
         DAY,
         "November 12, 2026 Agenda Packet",
         "civicplus:www.lafayetteco.gov",
-        documents=_documents(kind),
+        documents=_documents(kind, text),
         reason=NO_VIDEO,
     )
 
@@ -124,6 +132,35 @@ def test_with_the_flag_an_agenda_meeting_is_written_as_a_brief(tmp_path):
     entry = state["meetings"][_meeting().key]
     assert entry["status"] == "done"
     assert entry["brief"] == "agenda"
+
+
+def test_a_correspondence_only_meeting_is_skipped_with_its_reason(tmp_path):
+    fake = Fake()
+    settings = _settings(tmp_path)
+    report = run_week(settings, [_meeting("agenda", EMAIL_TEXT)], LAST, fake.steps())
+
+    assert fake.calls == []
+    assert any("not run: the only documents are correspondence" in line for line in report.lines), (
+        report.lines
+    )
+    state = json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
+    entry = state["meetings"][_meeting().key]
+    assert entry["status"] == "not run"
+    assert "correspondence" in entry["error"]
+
+
+def test_a_document_with_no_agenda_items_is_skipped(tmp_path):
+    fake = Fake()
+    settings = _settings(tmp_path)
+    prose = "The council discussed the budget at length and heard from residents."
+    report = run_week(settings, [_meeting("agenda", prose)], LAST, fake.steps())
+
+    assert fake.calls == []
+    assert any("not run: the documents list no agenda items" in line for line in report.lines), (
+        report.lines
+    )
+    state = json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
+    assert state["meetings"][_meeting().key]["status"] == "not run"
 
 
 def test_a_meeting_with_minutes_is_a_from_the_minutes_brief(tmp_path):
