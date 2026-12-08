@@ -390,6 +390,37 @@ NEWS_RECAP = Recap(
 )
 
 
+def _scored(text: str) -> int:
+    from civiccast_brief.article.writer import news_value
+
+    return news_value(
+        Claim(id="c01", topic="the story's own claim", text=text, timestamp="0:00:01", quote=text)
+    )
+
+
+def test_a_staff_member_who_did_not_recall_is_not_the_biggest_news() -> None:
+    from civiccast_brief.article.writer import LEAD_MIN_VALUE
+
+    # The Erie claim that failed the December 8, 2026 roundup: "recall" here is memory.
+    said = (
+        "Asked whether those rides come from many people or from a few repeat users, a staff "
+        "member said they did not recall whether the data given to planning staff show unique "
+        "riders."
+    )
+    assert _scored(said) < LEAD_MIN_VALUE
+    assert _scored("I recall the council asked for that figure last year.") < LEAD_MIN_VALUE
+
+
+def test_a_recall_election_is_still_the_biggest_news() -> None:
+    assert _scored("Residents filed a recall petition against the mayor this week.") == 100
+    assert _scored("The council set a recall election for the two members.") == 100
+    assert _scored("The member was recalled from office in the June vote.") == 100
+
+
+def test_a_resignation_is_still_the_biggest_news() -> None:
+    assert _scored("The city manager resigned after nine years in the role.") == 100
+
+
 def test_a_resignation_and_a_money_vote_outrank_a_consent_item() -> None:
     from civiccast_brief.article.writer import news_order, news_value
 
