@@ -268,7 +268,10 @@ def _repair(
         for change in changes:
             print(f"name check: {change}", file=sys.stderr)
     known = [text for claim in recap.claims for text in (claim.text, claim.topic)] if recap else []
-    article, terms = repair_terms(article, record, known)
+    # The quoted transcript too: a word it prints in lower case is an ordinary word, not a
+    # mis-heard name, even when the paraphrase beside it never repeats the word.
+    spoken = [claim.quote for claim in recap.claims] if recap else []
+    article, terms = repair_terms(article, record, known, spoken)
     if terms and not quiet:
         for change in terms:
             print(f"term check: {change}", file=sys.stderr)
