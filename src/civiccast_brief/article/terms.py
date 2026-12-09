@@ -199,6 +199,9 @@ _MONTHS = frozenset(
 #: A run of capitalised words: an item, company or place name as a document prints it.
 _RUN_RE = re.compile(r"\b[A-Z][A-Za-z'’\-]*(?:\s+[A-Z][A-Za-z'’\-]*){0,4}\b")
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’\-]*")
+#: A word the transcript prints in lower case. Speech-to-text capitalises a mis-heard name
+#: ("Nouvel"); an ordinary word it hears correctly stays lower case mid-sentence.
+_LOWER_WORD_RE = re.compile(r"(?<![A-Za-z])[a-z][a-z'’\-]*")
 #: "Resolution Number R-91", "Ordinance No. O-12", "Resolution SMD#1-9".
 _NUMBER_IN_DOC = re.compile(
     r"\b(?:Resolution|Ordinance)\s*(?:Number|No\.?|#)?\s*"
@@ -584,15 +587,26 @@ def _replace_generic(kind: str, at_sentence_start: bool) -> str:
 
 
 def repair_text(
-    text: str, record: Record | None, known: Iterable[str] = ()
+    text: str,
+    record: Record | None,
+    known: Iterable[str] = (),
+    spoken: Iterable[str] = (),
 ) -> tuple[str, list[str]]:
     """Print the record's resolution number and item name; drop a term with no record match.
 
     ``known`` is the text the story is checked against (its cited claims): a word it uses is
-    not an ASR garble, so the record's near spelling does not replace it."""
+    not an ASR garble, so the record's near spelling does not replace it.
+
+    ``spoken`` is the transcript the claims quote: a word it prints in lower case is an
+    ordinary word, not a mis-heard name, and the record's near spelling must not replace it.
+    Boulder's "Landmark application certificate" is lower-case in the captions; the record's
+    "Landscape Alteration Certificate" is a loose match, not a correction (Dec 3 2026)."""
     if record is None:
         return text, []
     protected = frozenset(_singular(token) for part in known for token in _tokens(part))
+    protected |= frozenset(
+        _singular(word) for part in spoken for word in _LOWER_WORD_RE.findall(part)
+    )
     changes: list[str] = []
 
     def garbled(match: re.Match[str]) -> str:
@@ -710,17 +724,22 @@ def term_issues(text: str, record: Record | None) -> list[tuple[str, str]]:
 
 
 def repair_terms(
-    article: Any, record: Record | None, known: Iterable[str] = ()
+    article: Any,
+    record: Record | None,
+    known: Iterable[str] = (),
+    spoken: Iterable[str] = (),
 ) -> tuple[Any, list[str]]:
     """Repair every record term in a story, in place of :class:`Article` (same shape).
 
-    ``known`` is the cited claims' text: a word it uses is not rewritten as a garble."""
+    ``known`` is the cited claims' text: a word it uses is not rewritten as a garble.
+    ``spoken`` is the transcript the claims quote: a word it prints in lower case is an
+    ordinary word, never a mis-heard name."""
     if record is None:
         return article, []
     changes: list[str] = []
 
     def fix(text: str) -> str:
-        new, lines = repair_text(text, record, known)
+        new, lines = repair_text(text, record, known, spoken)
         changes.extend(lines)
         return new
 

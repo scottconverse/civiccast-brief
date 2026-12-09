@@ -154,6 +154,38 @@ def test_a_word_the_cited_claims_use_is_not_rewritten_as_a_garbled_term() -> Non
     assert "Landscape" in plain
 
 
+def test_a_word_the_transcript_says_in_lower_case_is_not_a_garble() -> None:
+    """Boulder, Dec 3 2026: the captions say "landmark" in lower case. Even when the cited
+    paraphrase never repeats the word, the record's "Landscape" must not replace it."""
+    record = load_record(
+        {
+            "d1p1": Page(
+                "Landscape Alteration Certificate was filed. Senior Landscape Architect spoke."
+            )
+        }
+    )
+    text = "Landmark application certificate wins unanimous approval."
+    transcript = ["The landmark application certificate was approved unanimously."]
+    new, changes = repair_text(
+        text, record, known=["The certificate was approved unanimously."], spoken=transcript
+    )
+    assert new == text and changes == []
+    # Without the transcript the same loose match still fires: that is the bug it now stops.
+    plain, _ = repair_text(text, record, known=["The certificate was approved unanimously."])
+    assert "Landscape" in plain
+
+
+def test_a_capitalised_word_the_transcript_prints_is_still_a_garble() -> None:
+    """Speech-to-text capitalises a mis-heard name ("Nouvel"); the repair still fires."""
+    new, changes = repair_text(
+        "The art purchase covers three Nouvel.",
+        record(),
+        spoken=["The art purchase covers three Nouvel."],
+    )
+    assert "Nouvel" not in new and "Noblewins" in new
+    assert changes
+
+
 def test_protected_claim_words_do_not_stop_a_real_garble_repair() -> None:
     new, changes = repair_text(
         "The art purchase covers three Nouvel.",
