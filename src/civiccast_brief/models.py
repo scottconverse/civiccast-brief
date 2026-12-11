@@ -30,12 +30,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
@@ -62,6 +65,30 @@ CHOICES: Final = (
 CLAUDE_TIMEOUT_S: Final = 1800
 #: Credentials that would make ``claude`` bill an API key instead of the subscription.
 API_KEY_VARS: Final = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+#: DeepSeek v4.1 Flash's real context window; the CLI would otherwise assume 200,000.
+DEEPSEEK_CONTEXT_WINDOW: Final = 1_048_576
+#: No MCP servers for the DeepSeek child (TownReporter D174): their tool lists cost ~165k
+#: tokens a turn, and no desk prompt uses an MCP tool. Built-in tools stay.
+DEEPSEEK_NO_MCP_ARGS: Final = (
+    "--strict-mcp-config",
+    "--mcp-config",
+    json.dumps({"mcpServers": {}}),
+)
+#: A usage limit on the subscription that should send the rest of the run to DeepSeek.
+USAGE_LIMIT_RE: Final = re.compile(
+    r"hit your .{0,40}?limit"
+    r"|usage limit"
+    r"|out of usage credits"
+    r"|rate limit"
+    r"|\b429\b"
+    r"|quota",
+    re.IGNORECASE,
+)
+#: ``resets 11:10am`` in a usage-limit message; the local clock, as the CLI prints it.
+RESET_RE: Final = re.compile(r"resets\s+(\d{1,2}):(\d{2})\s*([ap]m)", re.IGNORECASE)
+
+#: When Claude may be tried again, as a ``time.time()`` stamp. 0 means "now".
+_claude_skip_until: float = 0.0
 
 Complete = Callable[[str], tuple[str, Any]]
 #: Runs one command with stdin text; returns (exit code, stdout, stderr). Tests pass a stand-in.
@@ -194,6 +221,78 @@ def child_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def deepseek_child_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment that points the same ``claude`` CLI at local Ollama's DeepSeek.
+
+    TownReporter's ``applyDeepSeekRelayEnv``: every Anthropic-shaped variable the CLI reads is
+    set to the DeepSeek model, so the CLI never asks for a Claude model name. No API key is
+    kept; the local server ignores the token.
+    """
+    env = child_env(base)
+    # A DeepSeek model name is not one the CLI recognizes, so it would assume a 200,000-token
+    # window; DeepSeek's real window is larger. TownReporter measured this thrash (Oct 20 2026).
+    model = llm.DEFAULT_MODEL
+    env.update(
+        {
+            "ANTHROPIC_BASE_URL": llm.DEFAULT_BASE_URL,
+            "ANTHROPIC_AUTH_TOKEN": "ollama",
+            "ANTHROPIC_API_KEY": "",
+            "ANTHROPIC_MODEL": model,
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+            "ANTHROPIC_SMALL_FAST_MODEL": model,
+            "CLAUDE_CODE_SUBAGENT_MODEL": model,
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(DEEPSEEK_CONTEXT_WINDOW),
+        }
+    )
+    return env
+
+
+def is_usage_limit(text: str | None) -> bool:
+    """Whether model output says Claude's subscription allowance is spent."""
+    return bool(text) and bool(USAGE_LIMIT_RE.search(str(text)))
+
+
+def _reset_deadline(text: str) -> float:
+    """The ``time.time()`` Claude may be tried again: the ``resets`` time, else an hour."""
+    match = RESET_RE.search(text or "")
+    if not match:
+        return time.time() + 3600
+    hour = int(match.group(1)) % 12 + (12 if match.group(3).lower() == "pm" else 0)
+    now = datetime.now().astimezone()
+    target = now.replace(hour=hour, minute=int(match.group(2)), second=0, microsecond=0)
+    if target <= now:
+        target += timedelta(days=1)
+    return target.timestamp()
+
+
+def note_usage_limit(text: str) -> None:
+    """Remember that Claude is out of allowance, so later calls skip straight to DeepSeek."""
+    global _claude_skip_until
+    _claude_skip_until = max(_claude_skip_until, _reset_deadline(text))
+
+
+def claude_skipped() -> bool:
+    """True while a usage limit seen earlier in this process is still in force."""
+    return time.time() < _claude_skip_until
+
+
+def reset_usage_limit() -> None:
+    """Forget the skip window (tests and a new process)."""
+    global _claude_skip_until
+    _claude_skip_until = 0.0
+
+
+def log_fallback() -> None:
+    """The one line every fallback prints, the same for a one-shot call and an agent run."""
+    print(
+        f"model: claude usage limit; this step falls back to DeepSeek ({llm.DEFAULT_MODEL})",
+        file=sys.stderr,
+    )
+
+
 def claude_command(model: str) -> list[str]:
     # No tools, no MCP servers, no saved session: a plain completion.
     return [
@@ -232,20 +331,48 @@ def run_process(cmd: list[str], stdin: str, env: Mapping[str, str]) -> tuple[int
     return done.returncode, done.stdout, done.stderr
 
 
+def _deepseek_fallback(
+    prompt: str, model: str, chat: Chat | None, task: str, body: str
+) -> tuple[str, ModelReceipt]:
+    """Run the same prompt on DeepSeek and mark the receipt as a fallback from Claude."""
+    text, receipt = ollama_complete(llm.DEFAULT_MODEL, chat=chat, task=task, body=body)(prompt)
+    detail = f"fallback_from=claude:{model} reason=usage_limit"
+    if receipt.detail:
+        detail = f"{detail} {receipt.detail}"
+    return text, replace(receipt, detail=detail)
+
+
 def claude_complete(
-    model: str, *, runner: Runner = run_process, task: str = "", body: str = ""
+    model: str,
+    *,
+    runner: Runner = run_process,
+    chat: Chat | None = None,
+    task: str = "",
+    body: str = "",
 ) -> Complete:
     def complete(prompt: str) -> tuple[str, ModelReceipt]:
+        if claude_skipped():
+            log_fallback()
+            return _deepseek_fallback(prompt, model, chat, task, body)
         started = time.monotonic()
         code, out, err = runner(claude_command(model), prompt, child_env())
         seconds = time.monotonic() - started
         try:
             data = json.loads(out)
         except ValueError as exc:
+            if is_usage_limit(f"{out}\n{err}"):
+                note_usage_limit(f"{out}\n{err}")
+                log_fallback()
+                return _deepseek_fallback(prompt, model, chat, task, body)
             tail = (err or out).strip()[-300:]
             raise ModelCallError(f"claude -p exited {code} without JSON: {tail}") from exc
         if code != 0 or data.get("is_error") or data.get("subtype") not in (None, "success"):
             reason = data.get("result") or data.get("subtype") or err.strip()[-300:]
+            failure = f"{reason}\n{out}\n{err}"
+            if is_usage_limit(failure):
+                note_usage_limit(failure)
+                log_fallback()
+                return _deepseek_fallback(prompt, model, chat, task, body)
             raise ModelCallError(f"claude -p failed (exit {code}): {reason}")
         text = data.get("result")
         if not isinstance(text, str) or not text.strip():
@@ -282,5 +409,5 @@ def complete_for(
     """The writer for one task and body, as models.json picks it."""
     provider, model = split_pick(load_settings(city_dir).pick(task, body))
     if provider == "claude":
-        return claude_complete(model, runner=runner, task=task, body=body)
+        return claude_complete(model, runner=runner, chat=chat, task=task, body=body)
     return ollama_complete(model, chat=chat, task=task, body=body)

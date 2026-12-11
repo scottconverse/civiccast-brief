@@ -15,7 +15,8 @@ import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-DEFAULT_URL = "http://127.0.0.1:11434/api/chat"
+DEFAULT_BASE_URL = "http://127.0.0.1:11434"
+DEFAULT_URL = DEFAULT_BASE_URL + "/api/chat"
 DEFAULT_MODEL = "deepseek-v4.1-flash:1017-cloud"
 DEFAULT_EFFORT = "low"
 DEFAULT_OUTPUT_CAP = 32_000

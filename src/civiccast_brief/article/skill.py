@@ -33,7 +33,17 @@ from pathlib import Path
 from typing import Any
 
 from civiccast_brief.claude_lock import claude_turn
-from civiccast_brief.models import ModelCallError, child_env
+from civiccast_brief.models import (
+    DEEPSEEK_NO_MCP_ARGS,
+    ModelCallError,
+    child_env,
+    claude_skipped,
+    deepseek_child_env,
+    is_usage_limit,
+    log_fallback,
+    note_usage_limit,
+)
+from civiccast_brief.script import llm
 from civiccast_brief.script.recap import Recap, seconds_of
 from civiccast_brief.speech.windows_process import hidden_process_kwargs
 
@@ -242,18 +252,8 @@ def roster_text(roster: Any, path: str = "") -> str:
 AgentRunner = Callable[[str, Path, str, int], tuple[int, str, str]]
 
 
-def claude_agent(prompt: str, work_dir: Path, model: str, timeout_s: int) -> tuple[int, str, str]:
-    """``claude -p`` with tools, in the run folder, on the owner's subscription.
-
-    The child gets no ``ANTHROPIC_API_KEY`` or ``ANTHROPIC_AUTH_TOKEN``, so it can
-    never bill an API key. Permission bypass is explicit, as TownReporter's agent
-    run does; the folder is the only place the assignment lets it work.
-    """
-    program = shutil.which("claude")
-    if program is None:
-        raise ModelCallError("'claude' is not on PATH; install Claude Code and sign in")
+def _agent_command(model: str, *, deepseek: bool) -> list[str]:
     args = [
-        program,
         "-p",
         "--dangerously-skip-permissions",
         "--permission-mode",
@@ -274,6 +274,24 @@ def claude_agent(prompt: str, work_dir: Path, model: str, timeout_s: int) -> tup
         "--output-format",
         "json",
     ]
+    if deepseek:
+        args += list(DEEPSEEK_NO_MCP_ARGS)
+    return args
+
+
+def _run_agent(
+    prompt: str,
+    work_dir: Path,
+    model: str,
+    timeout_s: int,
+    env: Mapping[str, str],
+    *,
+    deepseek: bool,
+) -> tuple[int, str, str]:
+    program = shutil.which("claude")
+    if program is None:
+        raise ModelCallError("'claude' is not on PATH; install Claude Code and sign in")
+    args = [program, *_agent_command(model, deepseek=deepseek)]
     with claude_turn():
         done = subprocess.run(
             args,
@@ -281,13 +299,34 @@ def claude_agent(prompt: str, work_dir: Path, model: str, timeout_s: int) -> tup
             capture_output=True,
             text=True,
             encoding="utf-8",
-            env=child_env(),
+            env=dict(env),
             cwd=str(work_dir),
             timeout=timeout_s,
             check=False,
             **hidden_process_kwargs(),
         )
     return done.returncode, done.stdout, done.stderr
+
+
+def claude_agent(prompt: str, work_dir: Path, model: str, timeout_s: int) -> tuple[int, str, str]:
+    """``claude -p`` with tools, in the run folder, on the owner's subscription.
+
+    The child gets no ``ANTHROPIC_API_KEY`` or ``ANTHROPIC_AUTH_TOKEN``, so it can
+    never bill an API key. Permission bypass is explicit, as TownReporter's agent
+    run does; the folder is the only place the assignment lets it work.
+    """
+    return _run_agent(prompt, work_dir, model, timeout_s, child_env(), deepseek=False)
+
+
+def claude_agent_deepseek(
+    prompt: str, work_dir: Path, model: str, timeout_s: int
+) -> tuple[int, str, str]:
+    """The same agent run, with the CLI pointed at local Ollama's DeepSeek.
+
+    Used only when Claude reports a usage limit: same folder, same prompt, same tools. No MCP
+    servers and no API key, as TownReporter's DeepSeek agent run.
+    """
+    return _run_agent(prompt, work_dir, model, timeout_s, deepseek_child_env(), deepseek=True)
 
 
 @dataclass(frozen=True)
@@ -736,6 +775,8 @@ class SkillRun:
     error: str = ""
     seconds: float = 0.0
     version: str = ""
+    #: The model that wrote the story; the DeepSeek name when the run fell back to it.
+    model: str = ""
 
 
 def brief_assignment_prompt(input: dict[str, str], brief: str) -> str:
@@ -811,6 +852,19 @@ def brief_assignment_prompt(input: dict[str, str], brief: str) -> str:
     )
 
 
+def _story_written(path: Path) -> bool:
+    return path.is_file() and bool(path.read_text(encoding="utf-8").strip())
+
+
+def _failure_reason(out: str, err: str) -> str:
+    """Why an agent run wrote no story: its JSON ``result``, else the tail of its stderr."""
+    try:
+        envelope = json.loads(out)
+        return str(envelope.get("result") or envelope.get("subtype") or "")
+    except ValueError:
+        return (err or out).strip()[-300:]
+
+
 def run_skill(
     *,
     folder: Path,
@@ -827,6 +881,7 @@ def run_skill(
     desk_rules: str = "",
     brief: str = "",
     runner: AgentRunner | None = None,
+    fallback_runner: AgentRunner | None = None,
     timeout_s: int = RUN_TIMEOUT_S,
 ) -> SkillRun:
     """One agent run in ``folder``: inputs first, then the agent, then its story.txt."""
@@ -868,33 +923,57 @@ def run_skill(
     story_path = folder / "story.txt"
     story_path.unlink(missing_ok=True)
     run = runner or claude_agent
+    fallback = fallback_runner or claude_agent_deepseek
     started = time.monotonic()
+    used_fallback = False
     try:
-        code, out, err = run(prompt, folder, model, timeout_s)
+        if claude_skipped():
+            log_fallback()
+            code, out, err = fallback(prompt, folder, llm.DEFAULT_MODEL, timeout_s)
+            used_fallback = True
+        else:
+            code, out, err = run(prompt, folder, model, timeout_s)
     except (OSError, subprocess.SubprocessError, ModelCallError) as exc:
         return SkillRun(False, folder, error=f"the writer could not start: {exc}")
+    if not _story_written(story_path):
+        reason = _failure_reason(out, err)
+        if not used_fallback and is_usage_limit(f"{reason}\n{out}\n{err}"):
+            note_usage_limit(f"{reason}\n{out}\n{err}")
+            log_fallback()
+            story_path.unlink(missing_ok=True)
+            try:
+                code, out, err = fallback(prompt, folder, llm.DEFAULT_MODEL, timeout_s)
+            except (OSError, subprocess.SubprocessError, ModelCallError) as exc:
+                return SkillRun(False, folder, error=f"the writer could not start: {exc}")
+            used_fallback = True
+            reason = _failure_reason(out, err)
+        if not _story_written(story_path):
+            return SkillRun(
+                False,
+                folder,
+                error=(
+                    f"the writer finished without a story (exit {code})"
+                    f"{': ' + reason if reason else ''}"
+                ),
+                seconds=time.monotonic() - started,
+                version=skill_version(directory),
+                model=llm.DEFAULT_MODEL if used_fallback else model,
+            )
     seconds = time.monotonic() - started
-    if not story_path.is_file() or not story_path.read_text(encoding="utf-8").strip():
-        reason = ""
-        try:
-            envelope = json.loads(out)
-            reason = str(envelope.get("result") or envelope.get("subtype") or "")
-        except ValueError:
-            reason = (err or out).strip()[-300:]
-        return SkillRun(
-            False,
-            folder,
-            error=f"the writer finished without a story (exit {code}){': ' + reason if reason else ''}",
-            seconds=seconds,
-            version=skill_version(directory),
-        )
     try:
         story = parse_skill_story(story_path.read_text(encoding="utf-8"))
     except SkillStoryError as exc:
         return SkillRun(
             False, folder, error=str(exc), seconds=seconds, version=skill_version(directory)
         )
-    return SkillRun(True, folder, story=story, seconds=seconds, version=skill_version(directory))
+    return SkillRun(
+        True,
+        folder,
+        story=story,
+        seconds=seconds,
+        version=skill_version(directory),
+        model=llm.DEFAULT_MODEL if used_fallback else model,
+    )
 
 
 def checks(text: str) -> list[str]:

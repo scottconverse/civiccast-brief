@@ -3,6 +3,37 @@ import json
 import pytest
 
 from civiccast_brief import models as M
+from civiccast_brief.script import llm
+
+LIVE_LIMIT = "You've hit your 5-hour limit · resets 11:10am (America/Denver) · out of usage credits"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_skip_window():
+    # getattr so the whole file still runs against the code before the fallback existed.
+    reset = getattr(M, "reset_usage_limit", None)
+    if reset:
+        reset()
+    yield
+    if reset:
+        reset()
+
+
+class InnerReceipt:
+    def line(self):
+        return "[receipt] in=1 out=2"
+
+
+def deepseek_chat(seen):
+    def chat(prompt, *, model):
+        seen.append((prompt, model))
+        return "deepseek text", InnerReceipt()
+
+    return chat
+
+
+def limit_json(text=LIVE_LIMIT, model="claude-opus-5-5"):
+    return json.dumps({"type": "result", "subtype": "error", "is_error": True, "result": text})
 
 
 class FakeRunner:
@@ -126,3 +157,65 @@ def test_other_bodies_go_to_ollama_deepseek(tmp_path):
     assert seen == {"prompt": "hi", "model": "deepseek-v4.1-flash:1017-cloud"}
     assert receipt.provider == "ollama" and receipt.model == "deepseek-v4.1-flash:1017-cloud"
     assert "in=1 out=2" in receipt.detail
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        LIVE_LIMIT,
+        "usage limit reached",
+        "HTTP 429 Too Many Requests",
+        "the account is out of quota",
+        "rate limit exceeded",
+    ],
+)
+def test_is_usage_limit_reads_the_live_line(text):
+    assert M.is_usage_limit(text)
+
+
+@pytest.mark.parametrize(
+    "text", ["", "not logged in", "claude -p returned an empty answer", "server error 500"]
+)
+def test_is_usage_limit_leaves_other_failures_alone(text):
+    assert not M.is_usage_limit(text)
+
+
+def test_a_usage_limit_falls_back_to_deepseek_with_a_named_receipt(tmp_path):
+    runner = FakeRunner(limit_json(), code=1)
+    seen = []
+    complete = M.complete_for(
+        tmp_path, "recap", "City Council", runner=runner, chat=deepseek_chat(seen)
+    )
+    text, receipt = complete("PROMPT")
+    assert text == "deepseek text"
+    assert seen == [("PROMPT", llm.DEFAULT_MODEL)]
+    assert receipt.provider == "ollama" and receipt.model == llm.DEFAULT_MODEL
+    assert "fallback_from=claude:claude-opus-5-5" in receipt.detail
+    assert "reason=usage_limit" in receipt.detail
+
+
+def test_a_non_usage_limit_failure_still_raises_and_never_uses_deepseek(tmp_path):
+    runner = FakeRunner(limit_json("Not logged in."), code=1)
+    seen = []
+    complete = M.complete_for(
+        tmp_path, "judge", "City Council", runner=runner, chat=deepseek_chat(seen)
+    )
+    with pytest.raises(M.ModelCallError, match="Not logged in"):
+        complete("p")
+    assert seen == []
+
+
+def test_after_a_usage_limit_later_calls_skip_claude_until_reset(tmp_path):
+    M.note_usage_limit(LIVE_LIMIT)
+    assert M.claude_skipped()
+    runner = FakeRunner(ok_json("never used"))
+    seen = []
+    complete = M.complete_for(
+        tmp_path, "recap", "City Council", runner=runner, chat=deepseek_chat(seen)
+    )
+    text, receipt = complete("p")
+    assert text == "deepseek text"
+    assert runner.calls == []
+    assert receipt.detail.startswith("fallback_from=claude:claude-opus-5-5 reason=usage_limit")
+    M.reset_usage_limit()
+    assert not M.claude_skipped()

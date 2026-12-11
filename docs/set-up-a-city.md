@@ -296,6 +296,13 @@ apply. Code gets a writer for a task with
 `civiccast_brief.models.complete_for(city_dir, task, body)`, which returns a function that takes a
 prompt and returns the text and a receipt (provider, model, seconds).
 
+When a `claude` pick fails because the subscription is out of allowance ("hit your ... limit",
+"usage limit", "out of usage credits", "rate limit", "429", "quota"), the same step runs once more on
+DeepSeek through Ollama (`deepseek-v4.1-flash:1017-cloud`), for both one-shot calls and the article
+skill. The receipt then says `provider=ollama` with `fallback_from=claude:<model> reason=usage_limit`,
+and later Claude calls in the same process go straight to DeepSeek until the message's reset time
+(or an hour). Any other Claude failure still fails as before.
+
 ## 2. The roster fills itself from the records
 
 You do not type the council or a board in. For each meeting, the weekly run reads the members from
