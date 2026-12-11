@@ -576,9 +576,15 @@ def _skill(args: argparse.Namespace) -> int:
                 desk_rules=desk_rules,
                 brief=brief,
             )
+        fell_back = run.model and run.model != args.model
+        receipt = (
+            f", model {run.model} fallback_from=claude:{args.model} reason=usage_limit"
+            if fell_back
+            else ""
+        )
         print(
             f"skill run {attempts}: {'ok' if run.ok else run.error} "
-            f"({run.seconds:.0f}s, skill {run.version or '?'})",
+            f"({run.seconds:.0f}s, skill {run.version or '?'}{receipt})",
             file=sys.stderr,
         )
         if not run.ok or run.story is None:

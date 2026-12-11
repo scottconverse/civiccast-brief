@@ -1,4 +1,6 @@
 import json
+import os
+from datetime import datetime
 
 import pytest
 
@@ -165,7 +167,8 @@ def test_other_bodies_go_to_ollama_deepseek(tmp_path):
         LIVE_LIMIT,
         "usage limit reached",
         "HTTP 429 Too Many Requests",
-        "the account is out of quota",
+        "429 Too Many Requests",
+        "quota exceeded",
         "rate limit exceeded",
     ],
 )
@@ -174,10 +177,81 @@ def test_is_usage_limit_reads_the_live_line(text):
 
 
 @pytest.mark.parametrize(
-    "text", ["", "not logged in", "claude -p returned an empty answer", "server error 500"]
+    "text",
+    [
+        "",
+        "not logged in",
+        "claude -p returned an empty answer",
+        "server error 500",
+        json.dumps({"result": "Not logged in", "duration_ms": 429}),
+        "Ordinance 429",
+        "the water quota",
+        "a rate limit on permits",
+    ],
 )
 def test_is_usage_limit_leaves_other_failures_alone(text):
     assert not M.is_usage_limit(text)
+
+
+def test_a_429_millisecond_error_envelope_is_not_a_usage_limit(tmp_path):
+    out = json.dumps(
+        {
+            "type": "result",
+            "subtype": "error",
+            "is_error": True,
+            "result": "Not logged in",
+            "duration_ms": 429,
+        }
+    )
+    runner = FakeRunner(out, code=1)
+    seen = []
+    complete = M.complete_for(
+        tmp_path, "judge", "City Council", runner=runner, chat=deepseek_chat(seen)
+    )
+    with pytest.raises(M.ModelCallError, match="Not logged in"):
+        complete("p")
+    assert seen == []
+
+
+def test_deepseek_child_env_points_at_ollama_and_leaves_environ_alone(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-not-real")
+    before = dict(os.environ)
+    env = M.deepseek_child_env()
+    assert env["ANTHROPIC_API_KEY"] == ""
+    assert env["ANTHROPIC_BASE_URL"] == llm.DEFAULT_BASE_URL
+    assert env["ANTHROPIC_MODEL"] == llm.DEFAULT_MODEL
+    assert env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == str(M.DEEPSEEK_CONTEXT_WINDOW)
+    assert dict(os.environ) == before
+
+
+def _local(y, mo, d, h, mi, s=0):
+    return datetime(y, mo, d, h, mi, s).timestamp()
+
+
+def test_reset_deadline_accepts_a_whole_hour():
+    now = _local(2026, 12, 10, 10, 0)
+    assert M._reset_deadline("resets 3pm", now=now) == _local(2026, 12, 10, 15, 0)
+
+
+def test_reset_deadline_reads_hour_and_minute():
+    now = _local(2026, 12, 10, 10, 0)
+    assert M._reset_deadline("resets 11:10am", now=now) == _local(2026, 12, 10, 11, 10)
+
+
+@pytest.mark.parametrize("text", ["resets 11:99am", "no reset time here", "resets 99pm"])
+def test_reset_deadline_falls_back_an_hour_for_bad_text(text):
+    now = _local(2026, 12, 10, 10, 0)
+    assert M._reset_deadline(text, now=now) == now + 3600
+
+
+def test_reset_deadline_just_reset_means_try_again_soon():
+    now = _local(2026, 12, 10, 15, 0, 30)
+    assert M._reset_deadline("resets 3pm", now=now) == now + 60
+
+
+def test_reset_deadline_caps_the_skip_window_at_six_hours():
+    now = _local(2026, 12, 10, 10, 0)
+    assert M._reset_deadline("resets 11:59pm", now=now) == now + 6 * 3600
 
 
 def test_a_usage_limit_falls_back_to_deepseek_with_a_named_receipt(tmp_path):
@@ -203,6 +277,17 @@ def test_a_non_usage_limit_failure_still_raises_and_never_uses_deepseek(tmp_path
     with pytest.raises(M.ModelCallError, match="Not logged in"):
         complete("p")
     assert seen == []
+
+
+def test_a_failed_deepseek_fallback_keeps_the_usage_limit_reason(tmp_path):
+    def chat(prompt, *, model):
+        raise OSError("ollama is not running")
+
+    runner = FakeRunner(limit_json(), code=1)
+    complete = M.complete_for(tmp_path, "recap", "City Council", runner=runner, chat=chat)
+    with pytest.raises(M.ModelCallError, match="5-hour limit") as caught:
+        complete("PROMPT")
+    assert "ollama is not running" in str(caught.value)
 
 
 def test_after_a_usage_limit_later_calls_skip_claude_until_reset(tmp_path):

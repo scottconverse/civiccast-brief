@@ -75,17 +75,21 @@ DEEPSEEK_NO_MCP_ARGS: Final = (
     json.dumps({"mcpServers": {}}),
 )
 #: A usage limit on the subscription that should send the rest of the run to DeepSeek.
+#: Only anchored phrases: council text says "Ordinance 429", "water quota" and "rate limit"
+#: all the time, and a JSON envelope carries a run time such as ``"duration_ms":429``.
 USAGE_LIMIT_RE: Final = re.compile(
     r"hit your .{0,40}?limit"
     r"|usage limit"
     r"|out of usage credits"
-    r"|rate limit"
-    r"|\b429\b"
-    r"|quota",
+    r"|rate limit\s+(?:reached|exceeded)"
+    r"|429 Too Many Requests"
+    r"|quota exceeded",
     re.IGNORECASE,
 )
-#: ``resets 11:10am`` in a usage-limit message; the local clock, as the CLI prints it.
-RESET_RE: Final = re.compile(r"resets\s+(\d{1,2}):(\d{2})\s*([ap]m)", re.IGNORECASE)
+#: ``resets 11:10am`` (or a whole hour, ``resets 3pm``); the local clock, as the CLI prints it.
+RESET_RE: Final = re.compile(r"resets\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)", re.IGNORECASE)
+#: The longest a usage limit may keep Claude skipped without a closer reset time.
+MAX_SKIP_S: Final = 6 * 3600
 
 #: When Claude may be tried again, as a ``time.time()`` stamp. 0 means "now".
 _claude_skip_until: float = 0.0
@@ -255,17 +259,51 @@ def is_usage_limit(text: str | None) -> bool:
     return bool(text) and bool(USAGE_LIMIT_RE.search(str(text)))
 
 
-def _reset_deadline(text: str) -> float:
-    """The ``time.time()`` Claude may be tried again: the ``resets`` time, else an hour."""
+def error_text(out: str, err: str) -> str:
+    """The failure text to judge for a usage limit.
+
+    Only an ``is_error`` envelope's ``result`` plus stderr. Never the raw stdout JSON, whose
+    ``duration_ms`` or other fields would look like a limit, and never an agent's final prose
+    from a successful envelope.
+    """
+    try:
+        data = json.loads(out)
+    except (TypeError, ValueError):
+        # Plain-text output: the message itself is the only error text there is.
+        return f"{out}\n{err}"
+    if isinstance(data, dict) and data.get("is_error"):
+        return f"{data.get('result') or data.get('subtype') or ''}\n{err}"
+    return err
+
+
+def _reset_deadline(text: str, now: float | None = None) -> float:
+    """The ``time.time()`` Claude may be tried again: the ``resets`` time, else an hour.
+
+    ``now`` is a ``time.time()`` stamp for tests; production calls it with the real clock.
+    Never raises: anything unparseable falls back to the 60-minute default.
+    """
+    now = time.time() if now is None else now
     match = RESET_RE.search(text or "")
     if not match:
-        return time.time() + 3600
-    hour = int(match.group(1)) % 12 + (12 if match.group(3).lower() == "pm" else 0)
-    now = datetime.now().astimezone()
-    target = now.replace(hour=hour, minute=int(match.group(2)), second=0, microsecond=0)
-    if target <= now:
+        return now + 3600
+    try:
+        hour12 = int(match.group(1))
+        minute = int(match.group(2)) if match.group(2) is not None else 0
+        if not 1 <= hour12 <= 12 or not 0 <= minute <= 59:
+            return now + 3600
+        hour = hour12 % 12 + (12 if match.group(3).lower() == "pm" else 0)
+        current = datetime.fromtimestamp(now).astimezone()
+        target = current.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    except (TypeError, ValueError, OverflowError):
+        return now + 3600
+    delta = target.timestamp() - now
+    if delta < -300:
+        # More than five minutes ago: the same clock time tomorrow.
         target += timedelta(days=1)
-    return target.timestamp()
+    elif delta < 0:
+        # The limit just reset: try Claude again soon, not tomorrow.
+        return now + 60
+    return min(target.timestamp(), now + MAX_SKIP_S)
 
 
 def note_usage_limit(text: str) -> None:
@@ -332,10 +370,19 @@ def run_process(cmd: list[str], stdin: str, env: Mapping[str, str]) -> tuple[int
 
 
 def _deepseek_fallback(
-    prompt: str, model: str, chat: Chat | None, task: str, body: str
+    prompt: str, model: str, chat: Chat | None, task: str, body: str, original: str = ""
 ) -> tuple[str, ModelReceipt]:
-    """Run the same prompt on DeepSeek and mark the receipt as a fallback from Claude."""
-    text, receipt = ollama_complete(llm.DEFAULT_MODEL, chat=chat, task=task, body=body)(prompt)
+    """Run the same prompt on DeepSeek and mark the receipt as a fallback from Claude.
+
+    If DeepSeek fails too, the error still carries why Claude was skipped.
+    """
+    try:
+        text, receipt = ollama_complete(llm.DEFAULT_MODEL, chat=chat, task=task, body=body)(prompt)
+    except Exception as exc:
+        cause = f" (Claude said: {original.strip()[-300:]})" if original.strip() else ""
+        raise ModelCallError(
+            f"the DeepSeek fallback after a Claude usage limit also failed{cause}: {exc}"
+        ) from exc
     detail = f"fallback_from=claude:{model} reason=usage_limit"
     if receipt.detail:
         detail = f"{detail} {receipt.detail}"
@@ -353,26 +400,29 @@ def claude_complete(
     def complete(prompt: str) -> tuple[str, ModelReceipt]:
         if claude_skipped():
             log_fallback()
-            return _deepseek_fallback(prompt, model, chat, task, body)
+            return _deepseek_fallback(
+                prompt, model, chat, task, body, "Claude usage limit still in force"
+            )
         started = time.monotonic()
         code, out, err = runner(claude_command(model), prompt, child_env())
         seconds = time.monotonic() - started
         try:
             data = json.loads(out)
         except ValueError as exc:
-            if is_usage_limit(f"{out}\n{err}"):
-                note_usage_limit(f"{out}\n{err}")
+            failure = f"{out}\n{err}"
+            if is_usage_limit(failure):
+                note_usage_limit(failure)
                 log_fallback()
-                return _deepseek_fallback(prompt, model, chat, task, body)
+                return _deepseek_fallback(prompt, model, chat, task, body, failure)
             tail = (err or out).strip()[-300:]
             raise ModelCallError(f"claude -p exited {code} without JSON: {tail}") from exc
         if code != 0 or data.get("is_error") or data.get("subtype") not in (None, "success"):
             reason = data.get("result") or data.get("subtype") or err.strip()[-300:]
-            failure = f"{reason}\n{out}\n{err}"
+            failure = error_text(out, err)
             if is_usage_limit(failure):
                 note_usage_limit(failure)
                 log_fallback()
-                return _deepseek_fallback(prompt, model, chat, task, body)
+                return _deepseek_fallback(prompt, model, chat, task, body, failure)
             raise ModelCallError(f"claude -p failed (exit {code}): {reason}")
         text = data.get("result")
         if not isinstance(text, str) or not text.strip():

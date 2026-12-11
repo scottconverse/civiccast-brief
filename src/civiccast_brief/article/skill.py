@@ -39,6 +39,7 @@ from civiccast_brief.models import (
     child_env,
     claude_skipped,
     deepseek_child_env,
+    error_text,
     is_usage_limit,
     log_fallback,
     note_usage_limit,
@@ -926,35 +927,56 @@ def run_skill(
     fallback = fallback_runner or claude_agent_deepseek
     started = time.monotonic()
     used_fallback = False
+    claude_reason = ""
     try:
         if claude_skipped():
             log_fallback()
+            claude_reason = "Claude usage limit still in force"
             code, out, err = fallback(prompt, folder, llm.DEFAULT_MODEL, timeout_s)
             used_fallback = True
         else:
             code, out, err = run(prompt, folder, model, timeout_s)
     except (OSError, subprocess.SubprocessError, ModelCallError) as exc:
-        return SkillRun(False, folder, error=f"the writer could not start: {exc}")
+        return SkillRun(
+            False,
+            folder,
+            error=(
+                f"the writer could not start: {exc}"
+                f"{'; Claude said: ' + claude_reason if claude_reason else ''}"
+            ),
+        )
     if not _story_written(story_path):
         reason = _failure_reason(out, err)
-        if not used_fallback and is_usage_limit(f"{reason}\n{out}\n{err}"):
-            note_usage_limit(f"{reason}\n{out}\n{err}")
+        failure = error_text(out, err)
+        if not used_fallback and is_usage_limit(failure):
+            note_usage_limit(failure)
             log_fallback()
+            claude_reason = reason
             story_path.unlink(missing_ok=True)
             try:
                 code, out, err = fallback(prompt, folder, llm.DEFAULT_MODEL, timeout_s)
             except (OSError, subprocess.SubprocessError, ModelCallError) as exc:
-                return SkillRun(False, folder, error=f"the writer could not start: {exc}")
+                return SkillRun(
+                    False,
+                    folder,
+                    error=(
+                        f"the writer could not start: {exc}"
+                        f"{'; Claude said: ' + claude_reason if claude_reason else ''}"
+                    ),
+                )
             used_fallback = True
             reason = _failure_reason(out, err)
         if not _story_written(story_path):
+            error = (
+                f"the writer finished without a story (exit {code})"
+                f"{': ' + reason if reason else ''}"
+            )
+            if used_fallback and claude_reason:
+                error += f"; Claude said: {claude_reason}"
             return SkillRun(
                 False,
                 folder,
-                error=(
-                    f"the writer finished without a story (exit {code})"
-                    f"{': ' + reason if reason else ''}"
-                ),
+                error=error,
                 seconds=time.monotonic() - started,
                 version=skill_version(directory),
                 model=llm.DEFAULT_MODEL if used_fallback else model,

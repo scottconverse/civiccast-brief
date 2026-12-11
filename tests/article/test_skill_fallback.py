@@ -102,6 +102,64 @@ def test_a_non_usage_limit_failure_does_not_run_deepseek(tmp_path):
     assert deepseek_calls == []
 
 
+def test_a_429_millisecond_failure_does_not_run_deepseek(tmp_path):
+    deepseek_calls = []
+
+    def claude(prompt, folder, model, timeout_s):
+        return (
+            1,
+            json.dumps(
+                {
+                    "type": "result",
+                    "subtype": "error",
+                    "is_error": True,
+                    "result": "Not logged in",
+                    "duration_ms": 429,
+                }
+            ),
+            "",
+        )
+
+    def deepseek(prompt, folder, model, timeout_s):
+        deepseek_calls.append(model)
+        (folder / "story.txt").write_text(STORY, encoding="utf-8")
+        return 0, "{}", ""
+
+    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
+
+    assert not result.ok
+    assert "Not logged in" in result.error
+    assert deepseek_calls == []
+
+
+def test_a_failed_deepseek_fallback_keeps_the_usage_limit_reason(tmp_path):
+    def claude(prompt, folder, model, timeout_s):
+        return 1, limit_envelope(), ""
+
+    def deepseek(prompt, folder, model, timeout_s):
+        raise OSError("ollama is not running")
+
+    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
+
+    assert not result.ok
+    assert "ollama is not running" in result.error
+    assert "5-hour limit" in result.error
+
+
+def test_a_deepseek_fallback_that_writes_no_story_keeps_the_usage_limit_reason(tmp_path):
+    def claude(prompt, folder, model, timeout_s):
+        return 1, limit_envelope(), ""
+
+    def deepseek(prompt, folder, model, timeout_s):
+        return 0, json.dumps({"result": "deepseek gave up"}), ""
+
+    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
+
+    assert not result.ok
+    assert "deepseek gave up" in result.error
+    assert "5-hour limit" in result.error
+
+
 def test_a_seen_usage_limit_sends_the_next_agent_run_straight_to_deepseek(tmp_path, monkeypatch):
     models.note_usage_limit(LIVE_LIMIT)
     monkeypatch.setattr(skill, "claude_skipped", models.claude_skipped)
