@@ -1225,6 +1225,103 @@ def test_two_meetings_built_under_one_id_before_the_fix_are_split(tmp_path):
     assert state["built"] == {"VID00000002": base, "VID00000003": f"{base}-study-session"}
 
 
+class _LongBodyFake(_SameDayFake):
+    """Boulder's Environmental Advisory Board: a long body name, two meetings on one day."""
+
+    def meeting(self, argv):
+        code = super().meeting(argv)
+        out = Path(_opt(argv, "--out"))
+        recap = json.loads((out / "recap.json").read_text(encoding="utf-8"))
+        recap["body"] = "Environmental Advisory Board"
+        (out / "recap.json").write_text(json.dumps(recap), encoding="utf-8")
+        return code
+
+
+def test_a_long_same_day_id_is_fitted_and_kept_distinct(tmp_path):
+    """The 2026-12-02 Boulder case: the second same-day meeting's id ran to 84 characters and
+    the site build refused it. The run fits each planned id and the day's ids stay apart."""
+    from civiccast_brief.site.model import SLUG_MAX_LENGTH, SLUG_RE
+
+    site = replace(_site(tmp_path), slug="boulder")
+    settings = _settings(tmp_path, site=site)
+    regular = Found(
+        COUNCIL,
+        date(2026, 12, 2),
+        "Environmental Advisory Board Regular Meeting",
+        "p",
+        "VID00000002",
+    )
+    breakout = Found(
+        COUNCIL,
+        date(2026, 12, 2),
+        "Environmental Advisory Board 12/2/26 EAB Breakout Room Discussion",
+        "p",
+        "VID00000003",
+    )
+    fake = _LongBodyFake()
+    fake.exported = {
+        "0001-episode": {"kind": "episode", "status": "published", "meeting_id": "VID00000002"},
+        "0003-episode": {"kind": "episode", "status": "published", "meeting_id": "VID00000003"},
+    }
+    report = run_week(settings, [regular, breakout], LAST, fake.steps())
+
+    assert report.failed == 0, report.lines
+    planned = [_opt(a, "--slug") for _s, a in fake.calls if a[0] == "assemble"]
+    assert len(planned) == 2
+    assert len(set(planned)) == 2, planned  # the same-day siblings stay apart
+    for name in planned:
+        assert len(name) <= SLUG_MAX_LENGTH
+        assert SLUG_RE.match(name), name
+    # The plain id is short and byte-identical; only the long sibling is shortened.
+    assert "2026-11-03-boulder-environmental-advisory-board" in planned
+    assert sorted(p.name for p in site.episodes.glob("2026-*.json")) == sorted(
+        f"{name}.json" for name in planned
+    )
+
+
+def test_an_already_written_long_id_is_built_again(tmp_path):
+    """A long id written before this fix must not survive a run whose desk content is unchanged."""
+    from civiccast_brief.site.model import SLUG_RE
+
+    site = replace(_site(tmp_path), slug="boulder")
+    settings = _settings(tmp_path, site=site)
+    broken = Found(
+        COUNCIL,
+        date(2026, 12, 2),
+        "Environmental Advisory Board 12/2/26 EAB Breakout Room Discussion",
+        "p",
+        "VID00000003",
+    )
+    long_id = "2026-11-03-boulder-environmental-advisory-board-12-2-26-eab-breakout-room-discussion"
+    assert not SLUG_RE.match(long_id)
+    settings.work.mkdir(parents=True)
+    (settings.work / STATE_NAME).write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "meetings": {},
+                "roundups": {},
+                "built": {"VID00000003": long_id},
+            }
+        ),
+        encoding="utf-8",
+    )
+    # The site folder already holds the file the site refuses, which is why the build failed.
+    site.episodes.mkdir(parents=True, exist_ok=True)
+    stale = site.episodes / f"{long_id}.json"
+    stale.write_text(json.dumps({"id": long_id}), encoding="utf-8")
+    fake = _LongBodyFake()
+    fake.exported = {
+        "0003-episode": {"kind": "episode", "status": "published", "meeting_id": "VID00000003"}
+    }
+    report = run_week(settings, [broken], LAST, fake.steps())
+    # The file under the refused id is assembled again; the step fits the id it writes.
+    assert any(a[0] == "assemble" for _s, a in fake.calls), fake.calls
+    # The stale file is gone, so the next site build does not still read the long id.
+    assert not stale.exists()
+    assert any("is too long for the site; removed its old files" in line for line in report.lines)
+
+
 def test_a_meeting_posted_twice_is_in_the_roundup_once(tmp_path):
     """Council's November 3 meeting has two videos; the roundup took both."""
     twice = Found(COUNCIL, date(2026, 11, 3), "City Council Regular Session", "p", "Q3Cpd52hWa4")
