@@ -46,7 +46,7 @@ from urllib.parse import urlparse
 
 from civiccast_brief.audio.errors import ToolError
 from civiccast_brief.audio.ffmpeg import probe_duration
-from civiccast_brief.episode.build import meeting_slug, meeting_suffix
+from civiccast_brief.episode.build import fit_episode_id, meeting_slug, meeting_suffix
 from civiccast_brief.meeting.capture import CAPTIONS_NOT_YET_REASON, LIVE_NOT_STARTED_REASON
 from civiccast_brief.meeting.cli import (
     CAPTIONS_NOT_YET_EXIT,
@@ -66,7 +66,7 @@ from civiccast_brief.script.writer import (
     save_script,
 )
 from civiccast_brief.site.build import is_site_output
-from civiccast_brief.site.model import CITY_FILE, ROSTER_FILE, STORIES_DIR
+from civiccast_brief.site.model import CITY_FILE, ROSTER_FILE, SLUG_MAX_LENGTH, STORIES_DIR
 from civiccast_brief.weekly import rosterfill
 from civiccast_brief.weekly.docbrief import (
     BriefSkipped,
@@ -938,6 +938,10 @@ def _needs_new_id(built: dict[str, str], ids: dict[str, str], meeting_id: str) -
     name = built.get(meeting_id)
     if name is None:
         return False
+    # A file written under an id the site refuses (longer than the limit) is built again and
+    # fitted by the assemble or story step, even when nothing on the desk changed.
+    if len(name) > SLUG_MAX_LENGTH:
+        return True
     planned = ids.get(meeting_id, name)
     if planned != name:
         return True
@@ -1028,16 +1032,26 @@ def _same_day_ids(
         wanted: dict[str, str] = {}
         for meeting_id, _title, suffix in one_per_meeting:
             name = built.get(meeting_id)
-            # Keep the page the site already has. Both meetings of a day built under one id
-            # before this fix: only the first by video id keeps it, the other moves aside.
-            if name in (base, f"{base}-{suffix}") and name not in wanted.values():
+            # Keep the page the site already has, unless the site refuses its id. Both meetings
+            # of a day built under one id before this fix: only the first by video id keeps it,
+            # the other moves aside.
+            if (
+                name is not None
+                and len(name) <= SLUG_MAX_LENGTH
+                and name in (base, f"{base}-{suffix}")
+                and name not in wanted.values()
+            ):
                 wanted[meeting_id] = name
         for meeting_id, _title, suffix in one_per_meeting:
             if meeting_id in wanted:
                 continue
-            candidate = base if base not in wanted.values() else f"{base}-{suffix}"
+            candidate = fit_episode_id(
+                base if base not in wanted.values() else f"{base}-{suffix}", meeting_id
+            )
             if candidate in wanted.values():  # two titles whose words came out the same
-                candidate = f"{base}-{meeting_suffix('', '', meeting_id)}"
+                candidate = fit_episode_id(
+                    f"{base}-{meeting_suffix('', '', meeting_id)}", meeting_id
+                )
             wanted[meeting_id] = candidate
         for members in by_title.values():
             name = wanted[members[0][0]]
@@ -1076,10 +1090,13 @@ def _publish_stories(
         name = f"{slug(meeting_id)}.json"
         wanted.add(name)
         out = folder / name
+        current_id = _file_id(out) if out.is_file() else ""
         if (
             out.is_file()
             and built_from.get(meeting_id) == meta.get("content_hash")
-            and (meeting_id not in ids or _file_id(out) == ids[meeting_id])
+            # A file under an id the site refuses is written again and fitted by the story step.
+            and len(current_id) <= SLUG_MAX_LENGTH
+            and (meeting_id not in ids or current_id == ids[meeting_id])
         ):
             log += _refresh_names(steps, out, runs.get(meeting_id), meeting_id)
             continue
@@ -1192,6 +1209,29 @@ def _episode_video(path: Path) -> str:
 def _story_video(data: dict[str, Any]) -> str:
     """The video a built story file came from, the same address shape as an episode's."""
     return str(data.get("video_url") or data.get("media_url") or "")
+
+
+def _drop_refused_names(
+    site: Site, old_names: set[str], in_use: set[str]
+) -> list[tuple[str, bool]]:
+    """Remove the files of an episode id the site refuses that no meeting uses any more.
+
+    An already-written long id is built again under a fitted one, and the old file must go:
+    the site build reads every ``*.json`` in the episode folder and would still refuse it. A
+    valid old id is left alone (its page may still be live), so only names past the limit go."""
+    log: list[tuple[str, bool]] = []
+    for name in sorted(old_names - in_use):
+        if len(name) <= SLUG_MAX_LENGTH:
+            continue
+        for path in (
+            site.episodes / f"{name}.json",
+            site.media / f"{name}.mp3",
+            site.media / f"{name}-chapters.json",
+            site.media / f"{name}.vtt",
+        ):
+            path.unlink(missing_ok=True)
+        log.append((f"episode id {name} is too long for the site; removed its old files", False))
+    return log
 
 
 def _drop_twice_published(
@@ -1328,6 +1368,7 @@ def publish(
         except (voices.VoicesError, OSError) as exc:
             raise StepFailed(f"voices: {exc}") from exc
     ids = _same_day_ids(items, runs, built, site.slug)
+    before = dict(built)
     for path, meta in items:
         meeting_id = str(meta.get("meeting_id"))
         if meta.get("kind") != "episode":
@@ -1413,6 +1454,16 @@ def publish(
         built_from[meeting_id] = meta.get("content_hash")
         state.save()
         log.append((f"{meeting_id}: built episode {name}", False))
+    # An episode whose id is fitted to a shorter one leaves its old file behind. The old id is
+    # one the site refuses, so the stale file would fail the whole build: remove what it owned
+    # once no meeting's current file uses the name.
+    log.extend(
+        _drop_refused_names(
+            site,
+            {before[m] for m in built if before.get(m, built[m]) != built[m]},
+            set(built.values()),
+        )
+    )
     log.extend(_publish_stories(steps, site, state, items, runs, published, ids))
     if (
         not is_site_output(site.out)

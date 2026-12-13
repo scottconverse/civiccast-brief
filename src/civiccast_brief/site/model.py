@@ -27,7 +27,9 @@ CITY_FILE = "city.json"
 ROSTER_FILE = "roster.json"
 #: Folder (inside the episodes directory) of stories that have no episode yet.
 STORIES_DIR = "stories"
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}$")
+#: The longest id the site accepts: an episode and a story id is a public address and a media key.
+SLUG_MAX_LENGTH = 80
+SLUG_RE = re.compile(rf"^[a-z0-9][a-z0-9-]{{0,{SLUG_MAX_LENGTH - 1}}}$")
 SCRIPT_LINE_RE = re.compile(r"^\[([A-Za-z0-9_ -]{1,24})\]\s*(\S.*)$")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 DEFAULT_BOARD = "City Council"
@@ -307,7 +309,7 @@ class _Checker:
         return value
 
     def slug(self, data: dict[str, Any], key: str) -> str:
-        value = self.text(data, key, limit=80)
+        value = self.text(data, key, limit=SLUG_MAX_LENGTH)
         if value and not SLUG_RE.match(value):
             self.fail(key, "must be lowercase letters, digits and hyphens")
         return value
@@ -1063,6 +1065,7 @@ def _article(check: _Checker, data: dict[str, Any], claim_count: int) -> Article
 
 
 __all__ = [
+    "SLUG_MAX_LENGTH",
     "Article",
     "ArticleCite",
     "ArticlePage",

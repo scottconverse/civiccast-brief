@@ -694,6 +694,64 @@ def test_a_second_meeting_of_one_body_on_a_day_takes_its_session_kind():
     assert B.meeting_suffix("", body, "vimeo-svvsd-1246360665") == "46360665"
 
 
+#: The id the site refused on 2026-12-02: Boulder's second same-day meeting, 84 characters.
+_BOULDER_LONG_ID = (
+    "2026-12-02-boulder-environmental-advisory-board-12-2-26-eab-breakout-room-discussion"
+)
+
+
+def test_a_long_episode_id_is_shortened_to_what_the_site_accepts():
+    """The second same-day meeting got a session-kind suffix and the id ran to 84 characters,
+    so the site build refused the file and nothing deployed."""
+    from civiccast_brief.site.model import SLUG_MAX_LENGTH, SLUG_RE
+
+    assert len(_BOULDER_LONG_ID) == 84
+    fitted = B.fit_episode_id(_BOULDER_LONG_ID, "VID00000003")
+    assert len(fitted) <= SLUG_MAX_LENGTH
+    assert SLUG_RE.match(fitted)
+    # The start is kept and the video id's tail ends it, so the id still names the meeting.
+    assert fitted.startswith("2026-12-02-boulder-environmental-advisory-board-")
+    assert fitted.endswith("-00000003")
+    # Its same-day sibling, the plain id, is short and stays byte-identical.
+    sibling = "2026-12-02-boulder-environmental-advisory-board"
+    assert B.fit_episode_id(sibling, "VID00000002") == sibling
+    assert fitted != sibling
+
+
+def test_an_id_exactly_at_the_limit_is_not_changed():
+    from civiccast_brief.site.model import SLUG_MAX_LENGTH
+
+    exact = "2026-11-03-" + "a" * (SLUG_MAX_LENGTH - 11)
+    assert len(exact) == SLUG_MAX_LENGTH
+    assert B.fit_episode_id(exact, "VID00000009") == exact
+
+
+def test_fitting_an_id_twice_gives_the_same_id():
+    once = B.fit_episode_id(_BOULDER_LONG_ID, "VID00000003")
+    assert B.fit_episode_id(once, "VID00000003") == once
+
+
+def test_a_long_body_name_gives_an_id_the_site_accepts():
+    """A single meeting whose own body name runs past the limit is fitted on the way out of
+    ``episode_slug``, so the assemble and story steps cannot write an id the site refuses."""
+    from civiccast_brief.script.recap import Recap
+    from civiccast_brief.site.model import SLUG_RE
+
+    recap = Recap(
+        city="Boulder",
+        body="Boulder Environmental Advisory Board and Open Space Board of Trustees Members",
+        meeting_date="December 2, 2026",
+        video_id="VID00000004",
+        claims=(),
+    )
+    raw = "2026-12-02-boulder-environmental-advisory-board-and-open-space-board-of-trustees-members"
+    assert len(raw) > 80  # the body alone runs past the site's limit
+    fitted = B.episode_slug(recap, "boulder")
+    assert fitted == B.fit_episode_id(raw, "VID00000004")
+    assert SLUG_RE.match(fitted)
+    assert len(fitted) <= 80
+
+
 def test_a_story_can_be_given_its_own_id(tmp_path, meeting):
     meeting_dir, _ = meeting
     _, article_dir = _published_article(tmp_path, meeting_dir, _story())

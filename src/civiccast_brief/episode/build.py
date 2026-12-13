@@ -43,6 +43,7 @@ from civiccast_brief.script.recap import (
     named_place,
 )
 from civiccast_brief.script.writer import ROUNDUP_ID, load_script, parse_txt, render_txt
+from civiccast_brief.site.model import SLUG_MAX_LENGTH
 from civiccast_brief.site.titles import roundup_title
 
 UNKNOWN = "unknown"
@@ -500,7 +501,22 @@ def meeting_slug(meeting_date: str, body: str, video_id: str, city_slug: str) ->
     else:
         kind = re.sub(r"[^a-z0-9]+", "-", body.lower()).strip("-")
         kind = kind.removeprefix(f"{city_slug}-") or kind
-    return f"{_iso_date(meeting_date)}-{city_slug}-{kind}"
+    return fit_episode_id(f"{_iso_date(meeting_date)}-{city_slug}-{kind}", video_id)
+
+
+def fit_episode_id(episode_id: str, video_id: str) -> str:
+    """``episode_id`` when the site accepts it, else a shorter deterministic id that it does.
+
+    An id is a public address and a media key, so an id that already passes is returned byte
+    for byte. An id longer than the site's limit (a body with a long name, or a same-day
+    sibling's session-kind suffix) keeps its start and ends with a short tail from the video id,
+    so two long ids from one day stay apart. Fitting an id twice gives the same id."""
+    if len(episode_id) <= SLUG_MAX_LENGTH:
+        return episode_id
+    tail = re.sub(r"[^a-z0-9]", "", video_id.lower())[-8:] or "meeting"
+    suffix = f"-{tail}"
+    head = episode_id[: SLUG_MAX_LENGTH - len(suffix)].rstrip("-")
+    return f"{head}{suffix}"
 
 
 #: The date a meeting title often starts with: "2026-11-11 Board of Education Regular Meeting".
@@ -555,7 +571,7 @@ def assemble_story(
     meta = json.loads((article_dir / "item.json").read_text(encoding="utf-8"))
     published_at = str(meta.get("published_at") or "")
     return {
-        "id": slug or episode_slug(recap, city_slug),
+        "id": fit_episode_id(slug or episode_slug(recap, city_slug), recap.video_id),
         "city": city_slug,
         "approved": True,
         "approved_by": f"editor desk, {published_at or published}",
@@ -644,7 +660,7 @@ def assemble(
     chapters = json.loads((audio_dir / "chapters.json").read_text(encoding="utf-8"))
     roundup = recap.video_id == ROUNDUP_ID
     day = _iso_date(recap.meeting_date)
-    slug = slug or episode_slug(recap, city_slug)
+    slug = fit_episode_id(slug or episode_slug(recap, city_slug), recap.video_id)
     base = media_base_url.rstrip("/")
     names = meta.get("speakers") or {}
     segments = [] if roundup else transcript_mod.from_json(data)
