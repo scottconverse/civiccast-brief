@@ -706,6 +706,28 @@ def test_a_recusal_the_documents_name_is_allowed() -> None:
     assert "recusal_name" not in codes and "pronoun" not in codes
 
 
+def test_a_claimed_name_the_record_near_matches_is_not_a_term_issue() -> None:
+    """Louisville, Dec 13 2026: the roundup's cited story claim names Pioneer and Manhattan;
+    the record's Pine and Maintain must not make the check call them misspellings."""
+    text = (
+        "The six are three elementary schools, including University Hill and Pioneer, "
+        "and three middle schools, including Casey and Manhattan."
+    )
+    recap = replace(
+        RECAP,
+        claims=(
+            *RECAP.claims,
+            Claim("c03", "Dual language schools", text, "3:54:00", text),
+        ),
+    )
+    story = article(
+        Paragraph("The council approved the annexation 6-1.", ("c01",)),
+        Paragraph(text, ("c03",)),
+    )
+    report = check_article(recap, story, record=_record("Pine Street. Maintain the road."))
+    assert "record_term" not in {issue.code for issue in report.issues}, report.render()
+
+
 def test_a_dollar_figure_a_claim_states_is_reported_when_the_story_leaves_it_out() -> None:
     recap = replace(
         RECAP,

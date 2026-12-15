@@ -196,6 +196,21 @@ def test_protected_claim_words_do_not_stop_a_real_garble_repair() -> None:
     assert changes
 
 
+def test_claimed_names_are_not_garbled_record_terms() -> None:
+    """Louisville, Dec 13 2026: the claim names Pioneer and Manhattan; the record's Pine and
+    Maintain are only near matches, not spellings to enforce."""
+    record = load_record({"d1p1": Page("Pine Street. Maintain the road.")})
+    text = (
+        "The six are three elementary schools, including University Hill and Pioneer, "
+        "and three middle schools, including Casey and Manhattan."
+    )
+    assert [message for _, message in term_issues(text, record)] == [
+        "item 'Pioneer' is not the meeting documents' name; use the record's spelling or drop it",
+        "item 'Manhattan' is not the meeting documents' name; use the record's spelling or drop it",
+    ]
+    assert term_issues(text, record, known=[text]) == []
+
+
 def test_a_middle_initial_does_not_split_the_sentence_that_states_the_act() -> None:
     from civiccast_brief.article.terms import Record
     from civiccast_brief.article.writer import PERSONAL_ACTS
