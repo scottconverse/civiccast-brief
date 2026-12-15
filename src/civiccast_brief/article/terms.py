@@ -586,6 +586,15 @@ def _replace_generic(kind: str, at_sentence_start: bool) -> str:
     return f"{article} {kind.lower()}"
 
 
+def _protected_words(known: Iterable[str] = (), spoken: Iterable[str] = ()) -> frozenset[str]:
+    """Words the evidence already uses, so a near record phrase is not a garble."""
+    protected = frozenset(_singular(token) for part in known for token in _tokens(part))
+    protected |= frozenset(
+        _singular(word) for part in spoken for word in _LOWER_WORD_RE.findall(part)
+    )
+    return protected
+
+
 def repair_text(
     text: str,
     record: Record | None,
@@ -603,10 +612,7 @@ def repair_text(
     "Landscape Alteration Certificate" is a loose match, not a correction (Dec 3 2026)."""
     if record is None:
         return text, []
-    protected = frozenset(_singular(token) for part in known for token in _tokens(part))
-    protected |= frozenset(
-        _singular(word) for part in spoken for word in _LOWER_WORD_RE.findall(part)
-    )
+    protected = _protected_words(known, spoken)
     changes: list[str] = []
 
     def garbled(match: re.Match[str]) -> str:
@@ -663,10 +669,21 @@ def repair_text(
     return text, changes
 
 
-def term_issues(text: str, record: Record | None) -> list[tuple[str, str]]:
-    """(code, message) for each record term the text prints in a form the record does not hold."""
+def term_issues(
+    text: str,
+    record: Record | None,
+    known: Iterable[str] = (),
+    spoken: Iterable[str] = (),
+) -> list[tuple[str, str]]:
+    """(code, message) for each record term the text prints in a form the record does not hold.
+
+    ``known`` and ``spoken`` are the evidence the story is checked against. A word that
+    evidence uses is not a garbled record name, even when a record phrase is close to it:
+    Louisville's schools "Pioneer" and "Manhattan" must not match a packet's "Pine" and
+    "Maintain" (Dec 13 2026)."""
     if record is None or record.empty:
         return []
+    protected = _protected_words(known, spoken)
     out: list[tuple[str, str]] = []
     for match in _GARBLED_NUMBER.finditer(text):
         out.append(
@@ -710,7 +727,7 @@ def term_issues(text: str, record: Record | None) -> list[tuple[str, str]]:
                     ),
                 )
             )
-    for start, end, _ in _garbled_item(text, record):
+    for start, end, _ in _garbled_item(text, record, protected):
         out.append(
             (
                 "record_term",

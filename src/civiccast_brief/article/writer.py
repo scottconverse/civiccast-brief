@@ -1219,7 +1219,10 @@ def _check_text(
     for code, message in person_check(text, people):
         issues.append(Issue(where, code, message))
     if record is not None:
-        for code, message in term_issues(text, record):
+        # The same claim words the term repair protects are not garbled record names here.
+        known_terms = (part for claim in recap.claims for part in (claim.text, claim.topic))
+        spoken_terms = (claim.quote for claim in recap.claims)
+        for code, message in term_issues(text, record, known_terms, spoken_terms):
             issues.append(Issue(where, code, message))
     if not spoken:
         _check_who(
