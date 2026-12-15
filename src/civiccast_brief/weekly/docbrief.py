@@ -59,6 +59,14 @@ class BriefSkipped(Exception):
     """
 
 
+class DocumentsUnreadable(Exception):
+    """The meeting lists documents, but none could be read.
+
+    A NOTE, not a failure: the meeting is recorded "not run" and tried again on a later run,
+    while the rest of the city's run still succeeds.
+    """
+
+
 def _text_of(document: dict[str, Any]) -> str:
     return "\n".join(
         str(page.get("text") or "")

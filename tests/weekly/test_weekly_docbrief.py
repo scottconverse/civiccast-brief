@@ -163,6 +163,46 @@ def test_a_document_with_no_agenda_items_is_skipped(tmp_path):
     assert state["meetings"][_meeting().key]["status"] == "not run"
 
 
+def test_an_unreadable_meeting_is_noted_while_the_rest_of_the_run_succeeds(tmp_path):
+    url = "https://www.townoflyons.com/AgendaCenter/ViewFile/Agenda/_12142026-2893"
+
+    def documents():
+        return (
+            {"format": 1, "documents": []},
+            [
+                f"NOTE: agenda: not read: {url} is a legacy Office file (OLE .doc or .msg) that cannot be read"
+            ],
+        )
+
+    unreadable = Found(
+        COUNCIL,
+        DAY,
+        "December 14, 2026 Regular Meeting",
+        "civicplus:www.townoflyons.com",
+        documents=documents,
+        reason=NO_VIDEO,
+    )
+    readable = _meeting()
+    fake = Fake()
+    settings = _settings(tmp_path)
+    report = run_week(settings, [unreadable, readable], LAST, fake.steps())
+
+    assert report.failed == 0, report.lines
+    assert not any("brief failed" in line for line in report.lines), report.lines
+    assert any(
+        "NOTE: not run: the meeting lists documents but none could be read" in line
+        for line in report.lines
+    ), report.lines
+    assert any("NOTE: agenda: not read:" in line for line in report.lines), report.lines
+    assert any("briefed (From the agenda)" in line for line in report.lines), report.lines
+    assert any(step == "skill" for step, _ in fake.calls)
+    state = json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
+    entry = state["meetings"][unreadable.key]
+    assert entry["status"] == "not run"
+    assert "none could be read" in entry["error"]
+    assert state["meetings"][readable.key]["status"] == "done"
+
+
 def test_a_meeting_with_minutes_is_a_from_the_minutes_brief(tmp_path):
     fake = Fake()
     settings = _settings(tmp_path)
