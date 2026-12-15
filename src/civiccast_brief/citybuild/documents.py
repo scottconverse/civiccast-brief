@@ -26,6 +26,12 @@ if TYPE_CHECKING:
 _GDOC: Final = re.compile(r"^/document/(?:u/\d+/)?d/([A-Za-z0-9_-]{20,100})")
 _DRIVE_FILE: Final = re.compile(r"^/file/(?:u/\d+/)?d/([A-Za-z0-9_-]{20,100})")
 _DOC_SUFFIXES: Final = (".pdf", ".docx", ".doc")
+_TEXT_SUFFIXES: Final = (".txt", ".text")
+_HTML_SUFFIXES: Final = (".html", ".htm")
+_PDF_MAGIC: Final = b"%PDF"
+_ZIP_MAGIC: Final = b"PK"
+_OLE_MAGIC: Final = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_HTML_STARTS: Final = (b"<!doctype html", b"<html", b"<head", b"<body")
 #: How many pages of a PDF are read for the proof lines.
 PDF_PAGES: Final = 3
 #: The most text a Word file's body may unpack to; a larger one is not read.
@@ -45,6 +51,47 @@ def is_document(url: str) -> bool:
     if onedrive.is_share(url):
         return True
     return path.lower().endswith(_DOC_SUFFIXES)
+
+
+def sniff_document(content: bytes, url: str = "", content_type: str = "") -> str:
+    """What kind of document these bytes are: pdf, docx, doc, html, text, or empty.
+
+    Magic bytes are checked first, then the server's Content-Type, then HTML markup and the
+    URL's extension. That lets a CivicPlus Agenda Center link served as
+    ``application/octet-stream`` be read as the PDF, Word file, HTML page or text it really is.
+    """
+    declared = content_type.split(";", 1)[0].strip().lower()
+    suffix = urlsplit(url).path.lower()
+    if content.startswith(_PDF_MAGIC):
+        return "pdf"
+    if content.startswith(_ZIP_MAGIC):
+        return "docx"
+    if content.startswith(_OLE_MAGIC):
+        return "doc"
+    if "html" in declared:
+        return "html"
+    if declared.startswith("text/plain"):
+        return "text"
+    if "pdf" in declared:
+        return "pdf"
+    if declared in ("application/msword", "application/vnd.ms-word"):
+        return "doc"
+    if declared == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+        return "docx"
+    head = content[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if head.startswith(_HTML_STARTS):
+        return "html"
+    if suffix.endswith(_HTML_SUFFIXES):
+        return "html"
+    if suffix.endswith(".pdf"):
+        return "pdf"
+    if suffix.endswith(".docx"):
+        return "docx"
+    if suffix.endswith(".doc"):
+        return "doc"
+    if suffix.endswith(_TEXT_SUFFIXES):
+        return "text"
+    return ""
 
 
 def download_url(url: str) -> str:
@@ -95,13 +142,16 @@ def read_document(url: str, fetcher: Fetcher | Browser, title: str = "") -> Read
     )
     content = page.content
     pages: int | None = None
-    if content.startswith(b"%PDF"):
+    kind = sniff_document(content, url, page.content_type)
+    if kind == "pdf":
+        if not content.startswith(_PDF_MAGIC):
+            raise FetchError(f"{url} was to be a PDF but is not one")
         text, pages = _pdf_text(content, url)
-    elif content.startswith(b"PK"):
+    elif kind == "docx":
         text = _docx_text(content, url)
-    elif "pdf" in page.content_type.lower() or urlsplit(url).path.lower().endswith(".pdf"):
-        raise FetchError(f"{url} was to be a PDF but is not one")
-    elif "html" in page.content_type.lower():
+    elif kind == "doc":
+        raise FetchError(f"{url} is a legacy Office file (OLE .doc or .msg) that cannot be read")
+    elif kind == "html":
         raise FetchError(
             f"{url} answered with a web page, not the document (it may need a sign-in)"
         )

@@ -44,3 +44,15 @@ def test_a_document_past_the_document_limit_is_refused(web, monkeypatch):
     web.add(PACKET, big_pdf(), "application/pdf")
     with pytest.raises(FetchError, match="larger than 1000 bytes"):
         read_document(PACKET, web.fetcher(), "agenda")
+
+
+def test_read_document_recognizes_octet_stream_markup_and_legacy_office(web):
+    html = "https://example.test/AgendaCenter/ViewFile/Agenda/_page"
+    web.add(html, "<!DOCTYPE html><html><body>Sign in</body></html>", "application/octet-stream")
+    with pytest.raises(FetchError, match="web page, not the document"):
+        read_document(html, web.fetcher())
+
+    ole = "https://example.test/AgendaCenter/ViewFile/Agenda/_doc"
+    web.add(ole, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1Legacy Word", "application/octet-stream")
+    with pytest.raises(FetchError, match="legacy Office file"):
+        read_document(ole, web.fetcher())

@@ -255,7 +255,7 @@ def test_read_all_keeps_every_page_and_reports_what_did_not_read(web):
     assert second["kind"] == "agenda" and len(second["pages"]) == 1
     assert "1. Call to Order" in second["pages"][0]["text"]
     assert lines[0] == f"packet: 2 pages ({packet})"
-    assert lines[2].startswith("minutes: not read: ")
+    assert lines[2].startswith("NOTE: minutes: not read: ")
 
 
 def test_a_scanned_laserfiche_document_is_read_past_three_pages_one_page_each(fake, web):  # noqa: F811
@@ -288,6 +288,35 @@ def test_a_laserfiche_folder_that_times_out_once_is_tried_again(monkeypatch, web
     found = listed.list_docs(planning(), date(2026, 10, 1), date(2026, 10, 31), web.fetcher())
     assert len(calls) == 2
     assert [d.url for d in found] == [doc_url(1101058)]
+
+
+def _minimal_docx(text: str) -> bytes:
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f"<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>",
+        )
+    return out.getvalue()
+
+
+def test_octet_stream_pdf_and_docx_are_read_by_their_magic_bytes(web):
+    pdf_url = "https://example.test/AgendaCenter/ViewFile/Agenda/_pdf"
+    docx_url = "https://example.test/AgendaCenter/ViewFile/Agenda/_docx"
+    web.add(pdf_url, text_pdf("Agenda", "Call to Order"), "application/octet-stream")
+    web.add(docx_url, _minimal_docx("Call to Order"), "application/octet-stream")
+    docs = [
+        listed.Doc("City Council", date(2026, 12, 14), "Agenda", pdf_url, "agenda"),
+        listed.Doc("City Council", date(2026, 12, 14), "Agenda", docx_url, "agenda"),
+    ]
+    data, lines = listed.read_all(docs, web.fetcher())
+    assert [doc["kind"] for doc in data["documents"]] == ["agenda", "agenda"]
+    assert "Call to Order" in data["documents"][0]["pages"][0]["text"]
+    assert data["documents"][1]["pages"][0]["text"] == "Call to Order"
+    assert lines == [f"agenda: 1 pages ({pdf_url})", f"agenda: 1 pages ({docx_url})"]
 
 
 def test_a_document_larger_than_the_city_checks_cap_is_read_whole(monkeypatch, web):
@@ -338,8 +367,48 @@ def test_a_listed_file_that_is_not_a_document_is_reported_not_read_as_pages(web)
     doc = listed.Doc("Planning Board", date(2026, 10, 27), "Agenda", url, "agenda")
     data, lines = listed.read_all([doc], web.fetcher())
     assert data["documents"] == []
-    assert lines[0].startswith("agenda: not read: ")
+    assert lines[0].startswith("NOTE: agenda: not read: ")
     assert "application/octet-stream" in lines[0]
+
+
+def test_an_octet_stream_html_agenda_is_sniffed_from_its_markup(web):
+    """A CivicPlus or eScribe page can be served as application/octet-stream; its markup is HTML."""
+    url = "https://example.test/Meeting.aspx?Id=120"
+    markup = (
+        "<!DOCTYPE html><html><head><title>Regular Meeting</title></head><body>"
+        "<DIV class='AgendaItemCounter'>1.</DIV>"
+        "<DIV class='AgendaItemTitle'>Call to Order</DIV>"
+        "</body></html>"
+    )
+    web.add(url, markup, "application/octet-stream")
+    doc = listed.Doc("City Council", date(2026, 12, 14), "Regular Meeting", url, "agenda")
+    sha, pages, unread = listed.read_pages(doc, web.fetcher())
+    assert len(sha) == 64 and unread == []
+    assert pages == ["Regular Meeting\n1. Call to Order"]
+
+
+def test_an_octet_stream_text_agenda_is_sniffed_from_its_extension(web):
+    url = "https://example.test/agenda.txt"
+    web.add(url, "1. Call to Order\n2. Adjourn", "application/octet-stream")
+    doc = listed.Doc("City Council", date(2026, 12, 14), "Regular Meeting", url, "agenda")
+    _sha, pages, unread = listed.read_pages(doc, web.fetcher())
+    assert unread == []
+    assert pages == ["1. Call to Order\n2. Adjourn"]
+
+
+def test_an_octet_stream_legacy_office_message_is_noted_as_unreadable(web):
+    """Lyons' 14 December 2026 agenda is an OLE .msg message served as application/octet-stream."""
+    url = "https://www.townoflyons.com/AgendaCenter/ViewFile/Agenda/_12142026-2893"
+    message = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64
+    web.add(url, message, "application/octet-stream")
+    doc = listed.Doc(
+        "Housing & Human Services Commission", date(2026, 12, 14), "Regular Meeting", url, "agenda"
+    )
+    data, lines = listed.read_all([doc], web.fetcher())
+    assert data["documents"] == []
+    assert lines == [
+        f"NOTE: agenda: not read: {url} is a legacy Office file (OLE .doc or .msg) that cannot be read"
+    ]
 
 
 def test_civicweb_lists_the_listed_bodys_documents_in_the_days(web):

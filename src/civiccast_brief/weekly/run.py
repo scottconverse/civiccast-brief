@@ -70,6 +70,7 @@ from civiccast_brief.site.model import CITY_FILE, ROSTER_FILE, SLUG_MAX_LENGTH, 
 from civiccast_brief.weekly import rosterfill
 from civiccast_brief.weekly.docbrief import (
     BriefSkipped,
+    DocumentsUnreadable,
     brief_label,
     brief_problem,
     write_inputs,
@@ -673,7 +674,7 @@ def run_document_brief(
             raise StepFailed(f"the meeting's documents could not be read: {exc}") from exc
         if not data.get("documents"):
             entry["documents"] = lines
-            raise StepFailed("the meeting lists documents but none could be read")
+            raise DocumentsUnreadable("the meeting lists documents but none could be read")
         write_documents(folder, data)
         entry["documents"] = lines
         done.append("documents")
@@ -1588,6 +1589,14 @@ def run_week(
                     entry["error"] = str(exc)
                     state.save()
                     report.add(f"{meeting.day} {meeting.title}: not run: {exc}")
+                    for line in entry.get("documents", []):
+                        report.add(f"{meeting.day} {meeting.title}: {line}")
+                    continue
+                except DocumentsUnreadable as exc:
+                    entry["status"] = "not run"
+                    entry["error"] = str(exc)
+                    state.save()
+                    report.add(f"{meeting.day} {meeting.title}: NOTE: not run: {exc}")
                     for line in entry.get("documents", []):
                         report.add(f"{meeting.day} {meeting.title}: {line}")
                     continue

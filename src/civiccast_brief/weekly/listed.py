@@ -30,6 +30,7 @@ from civiccast_brief.citybuild.documents import (
     download_url,
     kind_of,
     read_document,
+    sniff_document,
 )
 from civiccast_brief.citybuild.fetch import Fetcher, FetchError
 from civiccast_brief.citybuild.page import first_date, link_date, parse, squash
@@ -274,11 +275,18 @@ def read_pages(doc: Doc, fetcher: Fetcher) -> tuple[str, list[str], list[int]]:
     page = _get(doc, fetcher)
     content = page.content
     unread: list[int] = []
-    if content.startswith(b"%PDF"):
+    kind = sniff_document(content, doc.url, page.content_type)
+    if kind == "pdf":
+        if not content.startswith(b"%PDF"):
+            raise FetchError(f"{doc.url} was to be a PDF but is not one")
         pages, unread = _pdf_pages(content, doc.url)
-    elif content.startswith(b"PK"):
+    elif kind == "docx":
         pages = [_docx_text(content, doc.url)]
-    elif "html" in page.content_type.lower():
+    elif kind == "doc":
+        raise FetchError(
+            f"{doc.url} is a legacy Office file (OLE .doc or .msg) that cannot be read"
+        )
+    elif kind == "html":
         if platforms.CIVICWEB_MARK in page.text:
             # A CivicWeb agenda or minutes page: its text, line by line, is the one page.
             pages = ["\n".join(platforms.civicweb_lines(page.text))]
@@ -287,7 +295,7 @@ def read_pages(doc: Doc, fetcher: Fetcher) -> tuple[str, list[str], list[int]]:
             if not items:
                 raise FetchError(f"{doc.url} answered with a web page, not the document")
             pages = ["\n".join([title, *items]) if title else "\n".join(items)]
-    elif page.content_type.lower().startswith("text/plain"):
+    elif kind == "text":
         # A scanned WebLink document comes as its pages' text with a form feed between pages.
         pages = content.decode("utf-8-sig", errors="replace").split("\f")
     else:
@@ -307,7 +315,7 @@ def read_all(docs: Sequence[Doc], fetcher: Fetcher) -> tuple[dict[str, Any], lis
         try:
             sha, pages, unread = read_pages(doc, fetcher)
         except FetchError as exc:
-            lines.append(f"{doc.what}: not read: {exc}")
+            lines.append(f"NOTE: {doc.what}: not read: {exc}")
             continue
         numbered = [{"page": n, "text": text} for n, text in enumerate(pages, start=1)]
         documents.append({"kind": doc.what, "url": doc.url, "sha256": sha, "pages": numbered})
