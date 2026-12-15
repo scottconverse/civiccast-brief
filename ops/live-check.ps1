@@ -151,7 +151,8 @@ Set-Location (Join-Path $Repo 'worker\signup')
 $token = & $Python -c "import sys; from civiccast_brief.record.credentials import read_windows_credential as r; sys.stdout.write(r('CivicCastBrief/cloudflare-deploy') or '')"
 if ($token) { $env:CLOUDFLARE_API_TOKEN = $token; Say "using the saved Cloudflare deploy token" }
 # The token is an account token, so wrangler is told the account and does not need to list accounts.
-$env:CLOUDFLARE_ACCOUNT_ID = [Environment]::GetEnvironmentVariable('CIVICCAST_CF_ACCOUNT_ID', 'User')
+$savedAccount = [Environment]::GetEnvironmentVariable('CIVICCAST_CF_ACCOUNT_ID', 'User')
+if ($savedAccount) { $env:CLOUDFLARE_ACCOUNT_ID = $savedAccount }  # unset must not clear one already set
 Remove-Variable token
 $deployLines = @(& npx.cmd wrangler pages deploy $BuildDir --project-name $Project --branch main --commit-dirty=true 2>&1 | ForEach-Object { "$_" })
 $deployCode = $LASTEXITCODE

@@ -100,7 +100,8 @@ $token = & $Python -c "import sys; from civiccast_brief.record.credentials impor
 if ($token) { $env:CLOUDFLARE_API_TOKEN = $token; Say "using the saved Cloudflare deploy token" }
 # The token is an account token, so wrangler is told the account and does not need to list accounts.
 # The account ID is read from the user environment variable CIVICCAST_CF_ACCOUNT_ID.
-$env:CLOUDFLARE_ACCOUNT_ID = [Environment]::GetEnvironmentVariable('CIVICCAST_CF_ACCOUNT_ID', 'User')
+$savedAccount = [Environment]::GetEnvironmentVariable('CIVICCAST_CF_ACCOUNT_ID', 'User')
+if ($savedAccount) { $env:CLOUDFLARE_ACCOUNT_ID = $savedAccount }  # unset must not clear one already set
 Remove-Variable token
 $types = @{ '.mp3' = 'audio/mpeg'; '.json' = 'application/json'; '.vtt' = 'text/vtt' }
 $uploaded = 0
