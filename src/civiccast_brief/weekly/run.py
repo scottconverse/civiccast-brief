@@ -39,7 +39,7 @@ import shutil
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlparse
@@ -81,6 +81,8 @@ from civiccast_brief.weekly.worker import AUDIO, CAPTIONS, WorkerFolder, audio_k
 
 Main = Callable[[Sequence[str]], int]
 STATE_NAME = "weekly-state.json"
+ROUNDUP_RETRY_DAYS = 21
+ROUNDUP_MAX_ATTEMPTS = 3
 #: A run starts no new meeting after this long; the rest wait for the next week. The station's
 #: task has a hard limit shorter than this, and a run cut off mid-meeting leaves broken output.
 DEFAULT_TIME_BUDGET_S = 6 * 3600
@@ -745,6 +747,101 @@ def _record(state: State, entry: dict[str, Any], error: str) -> None:
     state.save()
 
 
+def _roundup_stages(
+    steps: Steps,
+    settings: Settings,
+    entry: dict[str, Any],
+    meetings: list[dict[str, Any]],
+) -> None:
+    """Run the roundup's unfinished stages, in order, using the entry's folder."""
+    done: list[str] = entry.setdefault("done", [])
+    folder = Path(entry["folder"])
+    folder.mkdir(parents=True, exist_ok=True)
+    if "recap" not in done:
+        argv = ["roundup", "--out", str(folder / "recap.json"), "--city", str(settings.city)]
+        for m in sorted(meetings, key=lambda m: m["day"]):
+            argv += ["--recap", str(Path(m["folder"]) / "recap.json")]
+        _call(steps.script, argv, "script roundup")
+        done.append("recap")
+    if "script" not in done:
+        # A roundup carries several bodies, so no single roster applies to its names.
+        txt, js = _script(steps, settings, folder)
+        entry.update(script_txt=str(txt), script_json=str(js))
+        done.append("script")
+    if "title" not in done:
+        # No title that passes is not a failure: the episode keeps its dated title.
+        recap = str(folder / "recap.json")
+        steps.article(["title", "--recap", recap, "--city", str(settings.city)])
+        done.append("title")
+    if "article" not in done:
+        recap = str(folder / "recap.json")
+        out = folder / "article"
+        prior = _on_desk(settings, folder, "article")
+        if prior is None:
+            out.with_suffix(".json").unlink(missing_ok=True)
+            stories = [str(m["article"]) for m in meetings if m.get("article")]
+            steps.article(
+                [
+                    "from-stories",
+                    "--recap",
+                    recap,
+                    "--out",
+                    str(out),
+                    *[part for story in stories for part in ("--story", story)],
+                ]
+            )
+        if prior is None or _failed_stage(prior, settings):
+            if not out.with_suffix(".json").exists():
+                raise StepFailed("roundup article write failed (no story was written)")
+            _call(
+                steps.article,
+                [
+                    "stage",
+                    "--db",
+                    str(settings.db),
+                    "--recap",
+                    recap,
+                    "--article",
+                    str(out.with_suffix(".json")),
+                    "--city",
+                    str(settings.city),
+                    *(["--recheck"] if prior is not None else []),
+                    *_stage_mode(settings),
+                ],
+                "roundup article stage",
+            )
+        entry["article"] = str(out.with_suffix(".json"))
+        done.append("article")
+    if "episode" not in done:
+        _stage_episode(steps, settings, folder, Path(entry["script_json"]))
+        done.append("episode")
+
+
+def _attempt_roundup(
+    steps: Steps,
+    settings: Settings,
+    state: State,
+    key: str,
+    entry: dict[str, Any],
+    meetings: list[dict[str, Any]],
+    *,
+    retry: bool,
+) -> tuple[str, bool]:
+    """Count and run one roundup attempt. Returns its report line and whether it failed."""
+    entry["attempts"] = int(entry.get("attempts", 1 if retry else 0)) + 1
+    state.save()
+    label = f"roundup {key} (retry {entry['attempts']})" if retry else "roundup"
+    try:
+        _roundup_stages(steps, settings, entry, meetings)
+    except StepFailed as exc:
+        entry.update(status="failed", error=str(exc))
+        state.save()
+        return f"{label}: failed: {exc}", True
+    entry.update(status="done", error="")
+    state.save()
+    return f"{label}: done ({len(meetings)} meetings)", False
+
+
 def run_roundup(steps: Steps, settings: Settings, state: State, last: date) -> str:
     """The roundup of the meetings done in the window that no earlier roundup covered. A meeting
     posted twice (two videos of one body on one day) counts once. Returns a line for the log."""
@@ -771,78 +868,14 @@ def run_roundup(steps: Steps, settings: Settings, state: State, last: date) -> s
         meetings.append({**m, "key": meeting_key})
     if len(meetings) < 2:
         return f"roundup: not made ({len(meetings)} meeting(s) done this week; it needs 2)"
+    existing = key in state.data["roundups"]
     entry = state.data["roundups"].setdefault(key, {})
+    if existing:
+        entry.setdefault("attempts", 1)
     entry.setdefault("meetings", [m["key"] for m in meetings])
-    done: list[str] = entry.setdefault("done", [])
-    folder = settings.work / f"{key}-roundup"
-    folder.mkdir(parents=True, exist_ok=True)
-    entry["folder"] = str(folder)
-    try:
-        if "recap" not in done:
-            argv = ["roundup", "--out", str(folder / "recap.json"), "--city", str(settings.city)]
-            for m in sorted(meetings, key=lambda m: m["day"]):
-                argv += ["--recap", str(Path(m["folder"]) / "recap.json")]
-            _call(steps.script, argv, "script roundup")
-            done.append("recap")
-        if "script" not in done:
-            # A roundup carries several bodies, so no single roster applies to its names.
-            txt, js = _script(steps, settings, folder)
-            entry.update(script_txt=str(txt), script_json=str(js))
-            done.append("script")
-        if "title" not in done:
-            # No title that passes is not a failure: the episode keeps its dated title.
-            recap = str(folder / "recap.json")
-            steps.article(["title", "--recap", recap, "--city", str(settings.city)])
-            done.append("title")
-        if "article" not in done:
-            recap = str(folder / "recap.json")
-            out = folder / "article"
-            prior = _on_desk(settings, folder, "article")
-            if prior is None:
-                out.with_suffix(".json").unlink(missing_ok=True)
-                stories = [str(m["article"]) for m in meetings if m.get("article")]
-                steps.article(
-                    [
-                        "from-stories",
-                        "--recap",
-                        recap,
-                        "--out",
-                        str(out),
-                        *[part for story in stories for part in ("--story", story)],
-                    ]
-                )
-            if prior is None or _failed_stage(prior, settings):
-                if not out.with_suffix(".json").exists():
-                    raise StepFailed("roundup article write failed (no story was written)")
-                _call(
-                    steps.article,
-                    [
-                        "stage",
-                        "--db",
-                        str(settings.db),
-                        "--recap",
-                        recap,
-                        "--article",
-                        str(out.with_suffix(".json")),
-                        "--city",
-                        str(settings.city),
-                        *(["--recheck"] if prior is not None else []),
-                        *_stage_mode(settings),
-                    ],
-                    "roundup article stage",
-                )
-            entry["article"] = str(out.with_suffix(".json"))
-            done.append("article")
-        if "episode" not in done:
-            _stage_episode(steps, settings, folder, Path(entry["script_json"]))
-            done.append("episode")
-    except StepFailed as exc:
-        entry.update(status="failed", error=str(exc))
-        state.save()
-        return f"roundup: failed: {exc}"
-    entry.update(status="done", error="")
-    state.save()
-    return f"roundup: done ({len(meetings)} meetings)"
+    entry["folder"] = str(settings.work / f"{key}-roundup")
+    line, _ = _attempt_roundup(steps, settings, state, key, entry, meetings, retry=False)
+    return line
 
 
 def _exported(folder: Path) -> list[tuple[Path, dict[str, Any]]]:
@@ -1667,6 +1700,29 @@ def run_week(
     elif limit is not None:
         report.add("roundup: skipped (--limit)")
     else:
+        earliest = last - timedelta(days=ROUNDUP_RETRY_DAYS)
+        for key in sorted(state.data["roundups"]):
+            entry = state.data["roundups"][key]
+            if entry.get("status") != "failed":
+                continue
+            try:
+                day = date.fromisoformat(key)
+            except ValueError:
+                continue
+            if not earliest <= day < last:
+                continue
+            if int(entry.get("attempts", 1)) >= ROUNDUP_MAX_ATTEMPTS:
+                continue
+            retry_meetings = [
+                {**state.data["meetings"][meeting_key], "key": meeting_key}
+                for meeting_key in entry.get("meetings") or []
+                if meeting_key in state.data["meetings"]
+            ]
+            entry.setdefault("folder", str(settings.work / f"{key}-roundup"))
+            line, failed = _attempt_roundup(
+                steps, settings, state, key, entry, retry_meetings, retry=True
+            )
+            report.add(line, failed=failed)
         line = run_roundup(steps, settings, state, last)
         report.add(line, failed=line.startswith("roundup: failed"))
     if settings.site is not None:

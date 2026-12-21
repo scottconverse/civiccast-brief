@@ -98,7 +98,7 @@ class Fake:
                 json.dumps({"meeting_date": "November 3, 2026 and November 5, 2026"}),
                 encoding="utf-8",
             )
-            return 0
+            return 1 if self._failing("roundup") else 0
         raise AssertionError(argv)
 
     def episode(self, argv):
@@ -300,6 +300,27 @@ COUNCIL_MEETING = Found(
     COUNCIL, date(2026, 11, 3), "City Council Regular Session", "p", "oWZpzjzjwnE", agenda=AGENDA
 )
 PZ_MEETING = Found(PZ, date(2026, 11, 5), "Planning and Zoning Commission", "p", "PZPZPZPZPZ1")
+NEXT_COUNCIL_MEETING = Found(
+    COUNCIL, date(2026, 11, 12), "City Council Regular Session", "p", "NEWCOUNCIL1"
+)
+NEXT_PZ_MEETING = Found(
+    PZ, date(2026, 11, 14), "Planning and Zoning Commission", "p", "NEWPZ1234567"
+)
+
+
+def _failed_roundup(tmp_path):
+    """A run whose roundup failed its first stage, leaving its saved meeting list and folder."""
+    settings = _settings(tmp_path, rosters=(COUNCIL, PZ))
+    fake = Fake(fail={"roundup": 1})
+    report = run_week(settings, [COUNCIL_MEETING, PZ_MEETING], LAST, fake.steps())
+    assert report.failed == 1
+    path = settings.work / STATE_NAME
+    data = json.loads(path.read_text(encoding="utf-8"))
+    entry = data["roundups"][LAST.isoformat()]
+    assert entry["status"] == "failed"
+    assert entry["attempts"] == 1
+    assert set(entry["meetings"]) == {COUNCIL_MEETING.key, PZ_MEETING.key}
+    return settings, path, entry
 
 
 def test_review_only_adds_the_flag_to_the_episode_and_article_stage_calls(tmp_path):
@@ -632,6 +653,140 @@ def test_a_document_brief_is_left_out_of_the_roundup(tmp_path):
     assert any("briefed (From the agenda)" in line for line in report.lines)
     assert "roundup: not made (1 meeting(s) done this week; it needs 2)" in report.lines
     assert not any(step == "script" and argv[0] == "roundup" for step, argv in fake.calls)
+
+
+def test_failed_roundup_within_21_days_is_retried_with_its_own_key_and_meetings(tmp_path):
+    settings, path, before = _failed_roundup(tmp_path)
+    fake = Fake()
+
+    report = run_week(settings, [], date(2026, 12, 1), fake.steps())
+
+    assert report.failed == 0, report.lines
+    assert "roundup 2026-11-10 (retry 2): done (2 meetings)" in report.lines
+    assert "roundup: not made (0 meeting(s) done this week; it needs 2)" in report.lines
+    roundup = next(argv for step, argv in fake.calls if step == "script" and argv[0] == "roundup")
+    recaps = [Path(roundup[i + 1]).parent.name for i, arg in enumerate(roundup) if arg == "--recap"]
+    assert recaps == [
+        "2026-11-03-city-council-owzpzjzjwne",
+        "2026-11-05-planning-and-zoning-commission-pzpzpzpzpz1",
+    ]
+    assert _opt(fake.calls[-1][1], "--meeting") == str(settings.work / "2026-11-10-roundup")
+    after = json.loads(path.read_text(encoding="utf-8"))["roundups"][LAST.isoformat()]
+    assert after["status"] == "done"
+    assert after["attempts"] == 2
+    assert after["meetings"] == before["meetings"]
+    assert after["folder"] == before["folder"]
+
+
+def test_meetings_from_failed_roundup_stay_out_of_current_roundup(tmp_path):
+    settings, _, _ = _failed_roundup(tmp_path)
+    fake = Fake()
+
+    report = run_week(
+        settings,
+        [COUNCIL_MEETING, PZ_MEETING, NEXT_COUNCIL_MEETING, NEXT_PZ_MEETING],
+        date(2026, 11, 17),
+        fake.steps(),
+    )
+
+    assert report.failed == 0, report.lines
+    assert "roundup 2026-11-10 (retry 2): done (2 meetings)" in report.lines
+    assert "roundup: done (2 meetings)" in report.lines
+    roundups = [argv for step, argv in fake.calls if step == "script" and argv[0] == "roundup"]
+    assert len(roundups) == 2
+    recaps = [
+        [Path(argv[i + 1]).parent.name for i, arg in enumerate(argv) if arg == "--recap"]
+        for argv in roundups
+    ]
+    assert recaps == [
+        [
+            "2026-11-03-city-council-owzpzjzjwne",
+            "2026-11-05-planning-and-zoning-commission-pzpzpzpzpz1",
+        ],
+        [
+            "2026-11-12-city-council-newcouncil1",
+            "2026-11-14-planning-and-zoning-commission-newpz1234567",
+        ],
+    ]
+
+
+def test_failed_roundup_retry_increments_attempts_and_stops_after_three(tmp_path):
+    settings, path, _ = _failed_roundup(tmp_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["roundups"][LAST.isoformat()].pop("attempts")  # an entry from before the counter
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    for attempt, day in ((2, date(2026, 11, 17)), (3, date(2026, 11, 24))):
+        fake = Fake(fail={"roundup": 1})
+        report = run_week(settings, [], day, fake.steps())
+
+        assert report.failed == 1
+        assert (
+            f"roundup 2026-11-10 (retry {attempt}): failed: script roundup failed" in report.lines
+        )
+        entry = json.loads(path.read_text(encoding="utf-8"))["roundups"][LAST.isoformat()]
+        assert entry["status"] == "failed"
+        assert entry["attempts"] == attempt
+
+    stopped = Fake()
+    report = run_week(settings, [], date(2026, 12, 1), stopped.steps())
+
+    assert report.failed == 0
+    assert stopped.calls == []
+    assert not any(line.startswith("roundup 2026-11-10") for line in report.lines)
+    entry = json.loads(path.read_text(encoding="utf-8"))["roundups"][LAST.isoformat()]
+    assert entry["status"] == "failed"
+    assert entry["attempts"] == 3
+
+
+def test_failed_roundup_older_than_21_days_is_not_retried(tmp_path):
+    settings, path, before = _failed_roundup(tmp_path)
+    fake = Fake()
+
+    report = run_week(settings, [], date(2026, 12, 2), fake.steps())
+
+    assert report.failed == 0
+    assert fake.calls == []
+    assert not any(line.startswith("roundup 2026-11-10") for line in report.lines)
+    after = json.loads(path.read_text(encoding="utf-8"))["roundups"][LAST.isoformat()]
+    assert after == before
+
+
+def test_done_roundup_is_not_touched(tmp_path):
+    settings = _settings(tmp_path, rosters=(COUNCIL, PZ))
+    first = Fake()
+    assert run_week(settings, [COUNCIL_MEETING, PZ_MEETING], LAST, first.steps()).failed == 0
+    path = settings.work / STATE_NAME
+    before = json.loads(path.read_text(encoding="utf-8"))["roundups"][LAST.isoformat()]
+    assert before["status"] == "done"
+    assert before["attempts"] == 1
+    later = Fake()
+
+    report = run_week(settings, [], date(2026, 11, 17), later.steps())
+
+    assert report.failed == 0
+    assert later.calls == []
+    after = json.loads(path.read_text(encoding="utf-8"))["roundups"][LAST.isoformat()]
+    assert after == before
+
+
+@pytest.mark.parametrize("mode", ["redo", "limit"])
+def test_redo_and_limit_runs_skip_roundup_retries(tmp_path, mode):
+    settings, path, before = _failed_roundup(tmp_path)
+    fake = Fake()
+    if mode == "redo":
+        settings = replace(settings, redo=(COUNCIL_MEETING.video,))
+        report = run_week(settings, [COUNCIL_MEETING], date(2026, 11, 17), fake.steps())
+        assert "roundup: skipped (redo)" in report.lines
+    else:
+        report = run_week(settings, [COUNCIL_MEETING], date(2026, 11, 17), fake.steps(), limit=1)
+        assert "roundup: skipped (--limit)" in report.lines
+
+    assert report.failed == 0, report.lines
+    assert not any(line.startswith("roundup 2026-11-10") for line in report.lines)
+    assert not any(step == "script" and argv[0] == "roundup" for step, argv in fake.calls)
+    after = json.loads(path.read_text(encoding="utf-8"))["roundups"][LAST.isoformat()]
+    assert after == before
 
 
 def test_publish_builds_each_published_episode_once_with_its_story(tmp_path):
