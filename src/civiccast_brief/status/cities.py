@@ -92,7 +92,16 @@ def _moment(value: object) -> datetime | None:
 
 def _date_text(value: object) -> str:
     text = str(value or "").strip()
-    return text[:10] if len(text) >= 10 else text
+    if len(text) >= 10 and text[4] == "-":
+        return text[:10]
+    # The desk stores "November 19, 2026", or for a roundup "December 7, 2026 and
+    # December 14, 2026": the last date is the one that counts.
+    for part in reversed(text.split(" and ")):
+        try:
+            return datetime.strptime(part.strip(), "%B %d, %Y").date().isoformat()
+        except ValueError:
+            continue
+    return text
 
 
 def _week_start(value: datetime) -> str:
@@ -313,10 +322,11 @@ def _desk_summary(db_path: Path, now: datetime) -> dict[str, Any]:
                 published_episodes.append(stamp)
         last_episode = None
         for row in conn.execute(
-            "SELECT meeting_date FROM items WHERE kind = 'episode' AND status = 'published'"
-            " ORDER BY meeting_date DESC LIMIT 1"
+            "SELECT published_at, meeting_date FROM items"
+            " WHERE kind = 'episode' AND status = 'published'"
+            " ORDER BY published_at DESC LIMIT 1"
         ):
-            last_episode = _date_text(row["meeting_date"]) or None
+            last_episode = _date_text(row["published_at"] or row["meeting_date"]) or None
         roundup_item = None
         for row in conn.execute(
             "SELECT id, kind, title, status, meeting_date, updated_at FROM items"
