@@ -110,7 +110,7 @@ def test_ordinary_sentence_openers_do_not_mask_attributed_names_or_numbers() -> 
             Paragraph(
                 "Board members discussed it. Working from a draft, they agreed. "
                 "By the end, the draft was ready. Prices for repairs fell. "
-                "Hikers and bikers use the street. Board said it cost $785.",
+                "Hikers and bikers use the street. The Board said it cost $785.",
                 ("c01",),
             ),
         ),
@@ -329,11 +329,11 @@ def test_a_failing_dek_or_heading_is_blanked_and_the_story_then_passes() -> None
     story = Article(
         headline="Council approves annexation",
         dek="The vote was 7-0.",
-        sections=(Section(None, (GOOD,)), Section("Sunset pool closes", (GOOD,))),
+        sections=(Section(None, (GOOD,)), Section("Sunset Pool closes", (GOOD,))),
     )
     kept, dropped = drop_unsupported(RECAP, story)
     assert kept.dek == "" and kept.sections[1].heading is None
-    assert dropped.texts == ["Sunset pool closes", "The vote was 7-0."]
+    assert dropped.texts == ["Sunset Pool closes", "The vote was 7-0."]
     assert check_article(RECAP, kept).passed
 
 
