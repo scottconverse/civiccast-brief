@@ -317,10 +317,10 @@ def test_the_desk_roster_page_says_where_each_member_came_from(tmp_path):
     assert "Diane Crist" in page.text
     assert "packet, page 6, line 8" in " ".join(page.text.split())
     assert "Entered by hand" in page.text
-    main = page.text.split("<main>", 1)[1]
+    main = page.text.split("<main", 1)[1]
     assert "<textarea" not in main
     assert 'action="/roster/add"' in main
-    assert "@" not in page.text
+    assert "@" not in main  # no e-mail addresses in the roster (the page CSS has @media rules)
 
 
 def test_a_record_name_that_is_a_listed_members_short_form_is_that_member_not_a_new_one(tmp_path):

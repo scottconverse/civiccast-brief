@@ -1,116 +1,273 @@
 {% extends "base.html" %}
 {% set nav = "items" %}
+{% macro status_label(value) -%}
+  {%- if value == "review" -%}Waiting for review
+  {%- elif value == "held" -%}Held
+  {%- elif value == "published" -%}Published
+  {%- elif value == "killed" -%}Killed
+  {%- else -%}{{ value|capitalize }}{%- endif -%}
+{%- endmacro %}
+{% macro check_label(value) -%}
+  {%- if value is none -%}not run on this text{%- elif value -%}passed{%- else -%}failed{%- endif -%}
+{%- endmacro %}
 {% block content %}
-<h2>{{ saved.headline or saved.title }}</h2>
-<p class="muted">{{ saved.kind }} &middot; {{ saved.body or "no body" }} &middot; {{ saved.meeting_id }} &middot; {{ saved.meeting_date }}</p>
-<p>State: <span class="status {{ saved.status }}">{{ saved.status }}</span> &middot; {{ state_help[saved.status] }}
-  {% if saved.published_at %}<br><span class="muted">Published {{ saved.published_at|localtime }} by {{ saved.published_by }}</span>{% endif %}</p>
-<p>Checks: {% if saved.checks_passed is none %}<span class="muted">not run on this text</span>{% elif saved.checks_passed %}passed{% else %}<strong>failed</strong>{% endif %}
-  {% if saved.checks_note %}<span class="muted">&middot; {{ saved.checks_note }}</span>{% endif %}</p>
+{% set a = item.article or {} %}
+{% set story_headline = (a.headline or item.headline or item.title) if item.kind == "article" else (item.headline or item.title) %}
+{% set story_dek = a.dek if item.kind == "article" else "" %}
+{% set latest = history[0] if history else none %}
+{% set issue = saved.checks_note|check_issue %}
+<p class="back-link"><a href="{{ root }}/">&larr; All items</a></p>
+
+<div class="item-meta">
+  <span class="status {{ saved.status }}">{{ status_label(saved.status) }}</span>
+  <span>{{ saved.kind }}</span>
+  <span class="muted">{{ saved.body or "no body" }}</span>
+</div>
+<ul class="docket" aria-label="Item details">
+  <li><span class="docket-label">Date</span><strong>{{ saved.meeting_date }}</strong></li>
+  <li><span class="docket-label">Checks</span><strong>{{ check_label(saved.checks_passed) }}</strong></li>
+</ul>
 
 {% if notice %}
 <p class="notice{% if notice_error %} error{% endif %}" role="{% if notice_error %}alert{% else %}status{% endif %}">{{ notice }}</p>
 {% endif %}
 
-<form method="post" action="{{ root }}/items/{{ saved.id }}/save">
-  <input type="hidden" name="token" value="{{ token }}">
-  {% if item.kind == "article" %}
-  {% set a = item.article %}
-  <p><label>Headline<br><input class="wide" type="text" name="headline" value="{{ a.headline }}"></label></p>
-  <p><label>Dek<br><input class="wide" type="text" name="dek" value="{{ a.dek }}"></label></p>
-  {% for section in a.sections %}{% set s = loop.index0 %}
-  <fieldset>
-    <legend>Section {{ loop.index }}</legend>
-    <p><label>Heading<br><input class="wide" type="text" name="s{{ s }}_heading" value="{{ section.heading or "" }}"></label></p>
-    {% for p in section.paragraphs %}
-    <p><label>Paragraph {{ loop.index }}<br><textarea name="s{{ s }}_p{{ loop.index0 }}">
-{{ p.text }}</textarea></label></p>
-    <p class="cites">Cites: {{ p.cites|join(", ") if p.cites else "none" }}</p>
-    {% endfor %}
-  </fieldset>
-  {% endfor %}
-  <details><summary>Votes, quotes and topics (from the writer; not edited here)</summary>
-    <pre>{{ {"votes": a.votes, "quotes": a.quotes, "topics": a.topics}|pretty }}</pre>
-  </details>
-  {% else %}
-  <fieldset>
-    <legend>Speakers</legend>
-    {% for label, name in item.speakers.items() %}
-    <p><label>{{ label }}: <input type="text" name="speaker:{{ label }}" value="{{ name }}"></label></p>
+<section class="why-callout {{ saved.status }}" aria-labelledby="why-title">
+  <h3 id="why-title">
+    {% if saved.status == "review" %}Why this is waiting
+    {% elif saved.status == "held" %}Why this is held
+    {% elif saved.status == "published" %}This item is published
+    {% else %}This item is killed{% endif %}
+  </h3>
+  <p>
+    {% if saved.status == "published" %}{{ state_help.published }}
+    {% elif saved.status == "killed" %}{{ state_help.killed }}
+    {% elif saved.status == "held" %}{{ latest|held_reason }}
+    {% elif saved.checks_passed is none %}The automated checks have not run on this text yet. Read it and decide whether to publish, hold, or kill it.
+    {% elif saved.checks_passed %}Every automated check passed. It is waiting for your decision.
+    {% else %}The check flagged: {{ issue }}. Read it and decide whether the story is right.
+    {% endif %}
+  </p>
+  <p class="check-note">
+    <strong>State:</strong> {{ state_help[saved.status] }} &middot;
+    <strong>Checks:</strong>
+    {% if saved.status == "held" %}{{ saved|check_summary }}{% else %}{{ check_label(saved.checks_passed) }}{% endif %}
+  </p>
+  {% if saved.published_at %}<p class="check-note">Published {{ saved.published_at|localtime }} by {{ saved.published_by }}</p>{% endif %}
+</section>
+
+{% if saved.checks_note|trim %}
+<details class="check-details">
+  <summary>Check details</summary>
+  <pre>{{ saved.checks_note }}</pre>
+</details>
+{% endif %}
+
+<article class="reader-sheet" aria-labelledby="story-title">
+  <div class="story">
+    <h1 class="story-headline" id="story-title">{{ story_headline }}</h1>
+    {% if story_dek %}<p class="story-dek">{{ story_dek }}</p>{% endif %}
+    <div class="story-byline">
+      <span>{{ saved.body or "Meeting" }}</span>
+      <span>{{ saved.meeting_date }}</span>
+      <span>{{ saved.kind|capitalize }}</span>
+    </div>
+
+    {% if item.kind == "article" %}
+    <div class="story-body">
+      {% for section in a.sections or [] %}
+        {% if section.heading %}<h3>{{ section.heading }}</h3>{% endif %}
+        {% for p in section.paragraphs or [] %}
+          <p>{{ p.text }}</p>
+          {% if p.cites %}<p class="story-cites">Cites: {{ p.cites|join(", ") }}</p>{% endif %}
+        {% endfor %}
+      {% else %}
+        <p class="muted">This article has no sections yet.</p>
+      {% endfor %}
+    </div>
     {% else %}
-    <p class="muted">No speakers.</p>
-    {% endfor %}
-  </fieldset>
-  <p><label>Recap (from the run; not edited here)<br>
-    <textarea class="tall" readonly>
-{{ item.recap }}</textarea></label></p>
-  <p><label>Podcast script<br>
-    <textarea class="tall" name="script">
-{{ item.script }}</textarea></label></p>
-  {% endif %}
-  <p class="muted">Publishing covers exactly the saved text. {% if saved.status == "published" %}Saving a change publishes the change.{% else %}Saving a change sends the item back to review.{% endif %}</p>
-  <button type="submit" data-busy="Saving…">Save</button>
-</form>
+    <div class="story-body">
+      <h3>Recap</h3>
+      <div class="story-recap">{{ item.recap or "No recap." }}</div>
+      {% if item.speakers %}
+      <dl class="story-speakers">
+        {% for label, name in item.speakers.items() %}
+        <dt>{{ label }}</dt><dd>{{ name or "Unknown" }}</dd>
+        {% endfor %}
+      </dl>
+      {% else %}
+      <p class="muted">No speakers.</p>
+      {% endif %}
+      {% if item.script %}
+      <details>
+        <summary>Podcast script</summary>
+        <div class="story-recap">{{ item.script }}</div>
+      </details>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</article>
 
-<div class="actions">
-  {% if saved.status == "published" %}
-  <form method="post" action="{{ root }}/items/{{ saved.id }}/unpublish">
+<section class="decision-bar" aria-labelledby="decision-title">
+  <h3 id="decision-title">Decision</h3>
+  <p class="decision-intro">
+    {% if saved.status == "published" %}This item is live. You can take it off the site or kill it.{% else %}Choose what happens to this item.{% endif %}
+  </p>
+  <div class="decision-grid">
+    {% if saved.status == "published" %}
+    <div class="decision-option hold">
+      <div>
+        <h4>Unpublish</h4>
+        <p>Takes it off the site and sets it aside. It stays off the site until you publish it again.</p>
+      </div>
+      <form method="post" action="{{ root }}/items/{{ saved.id }}/unpublish">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" data-busy="Unpublishing…">Unpublish</button>
+      </form>
+    </div>
+    {% else %}
+    <div class="decision-option publish">
+      <div>
+        <h4>Publish</h4>
+        {% if publishes_now %}<p>Marks it published. This desk starts publishing the website about 30 seconds later, if a website is set up.</p>{% else %}<p>Marks it published. It goes out with the next weekly run for {{ city_name or "this city" }}.</p>{% endif %}
+      </div>
+      <form method="post" action="{{ root }}/items/{{ saved.id }}/publish">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" data-busy="Publishing…">Publish</button>
+      </form>
+    </div>
+    <div class="decision-option hold">
+      <div>
+        <h4>Hold</h4>
+        <p>Sets it aside. It stays off the site until you publish it.</p>
+      </div>
+      <form method="post" action="{{ root }}/items/{{ saved.id }}/hold">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" data-busy="Holding…">Hold</button>
+      </form>
+    </div>
+    {% endif %}
+    <div class="decision-option kill">
+      <div>
+        <h4>Kill</h4>
+        <p>Marks it killed. It stays off the site; edit or redraft it to bring it back.</p>
+      </div>
+      <form method="post" action="{{ root }}/items/{{ saved.id }}/kill">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" data-busy="Killing…">Kill</button>
+      </form>
+    </div>
+  </div>
+  {% if saved.kind == "episode" %}
+  <div class="audio-action">
+    <form method="post" action="{{ root }}/items/{{ saved.id }}/regenerate">
+      <input type="hidden" name="token" value="{{ token }}">
+      <button type="submit" data-busy="Requesting…">Regenerate audio</button>
+      <span class="muted small">Asks for a fresh audio render from the saved script. The request is listed below.</span>
+    </form>
+  </div>
+  {% endif %}
+</section>
+
+<details class="edit-panel" id="edit-text"{% if notice_error %} open{% endif %}>
+  <summary>Edit text</summary>
+  <form method="post" action="{{ root }}/items/{{ saved.id }}/save">
     <input type="hidden" name="token" value="{{ token }}">
-    <button type="submit" data-busy="Unpublishing…">Unpublish</button>
+    {% if item.kind == "article" %}
+    <label for="headline">Headline</label>
+    <input class="wide" id="headline" type="text" name="headline" value="{{ a.headline or '' }}">
+    <label for="dek">Dek</label>
+    <input class="wide" id="dek" type="text" name="dek" value="{{ a.dek or '' }}">
+    {% for section in a.sections or [] %}{% set s = loop.index0 %}
+    <fieldset>
+      <legend>Section {{ loop.index }}</legend>
+      <label for="s{{ s }}_heading">Heading</label>
+      <input class="wide" id="s{{ s }}_heading" type="text" name="s{{ s }}_heading" value="{{ section.heading or '' }}">
+      {% for p in section.paragraphs or [] %}
+      <label for="s{{ s }}_p{{ loop.index0 }}">Paragraph {{ loop.index }}</label>
+      <textarea id="s{{ s }}_p{{ loop.index0 }}" name="s{{ s }}_p{{ loop.index0 }}">{{ p.text }}</textarea>
+      <p class="cites">Cites: {{ p.cites|join(", ") if p.cites else "none" }}</p>
+      {% endfor %}
+    </fieldset>
+    {% endfor %}
+    <details>
+      <summary>Votes, quotes and topics (from the writer; not edited here)</summary>
+      <pre>{{ {"votes": a.get("votes"), "quotes": a.get("quotes"), "topics": a.get("topics")}|pretty }}</pre>
+    </details>
+    {% else %}
+    <fieldset>
+      <legend>Speakers</legend>
+      {% for label, name in item.speakers.items() %}
+      <label for="speaker-{{ loop.index0 }}">{{ label }}</label>
+      <input type="text" id="speaker-{{ loop.index0 }}" name="speaker:{{ label }}" value="{{ name }}">
+      {% else %}
+      <p class="muted">No speakers.</p>
+      {% endfor %}
+    </fieldset>
+    <label for="recap-view">Recap (from the run; not edited here)</label>
+    <textarea class="tall" id="recap-view" readonly>{{ item.recap }}</textarea>
+    <label for="script">Podcast script</label>
+    <textarea class="tall" id="script" name="script">{{ item.script }}</textarea>
+    {% endif %}
+    <p class="muted">Publishing covers exactly the saved text. {% if saved.status == "published" %}Saving a change publishes the change.{% else %}Saving a change sends the item back to review.{% endif %}</p>
+    <button type="submit" data-busy="Saving…">Save</button>
+  </form>
+</details>
+
+<section class="redraft-panel" aria-labelledby="redraft-title">
+  <h3 id="redraft-title">Redraft</h3>
+  {% if has_writer %}
+  <p class="muted">Ask the writer to try again with a note about what should change.</p>
+  <form method="post" action="{{ root }}/items/{{ saved.id }}/redraft">
+    <input type="hidden" name="token" value="{{ token }}">
+    <label for="redraft-note">Note for the writer: what should change?</label>
+    <textarea id="redraft-note" name="note"></textarea>
+    <div class="actions">
+      <button type="submit" data-busy="Redrafting… this can take a few minutes">Redraft</button>
+    </div>
   </form>
   {% else %}
-  <form method="post" action="{{ root }}/items/{{ saved.id }}/publish">
-    <input type="hidden" name="token" value="{{ token }}">
-    <button type="submit" class="primary" data-busy="Publishing…">Publish</button>
-  </form>
-  <form method="post" action="{{ root }}/items/{{ saved.id }}/hold">
-    <input type="hidden" name="token" value="{{ token }}">
-    <button type="submit" data-busy="Holding…">Hold</button>
-  </form>
+  <p class="muted">Redraft isn't available on this desk.</p>
   {% endif %}
-  <form method="post" action="{{ root }}/items/{{ saved.id }}/kill">
-    <input type="hidden" name="token" value="{{ token }}">
-    <button type="submit" data-busy="Killing…">Kill</button>
-  </form>
-  {% if saved.kind == "episode" %}
-  <form method="post" action="{{ root }}/items/{{ saved.id }}/regenerate">
-    <input type="hidden" name="token" value="{{ token }}">
-    <button type="submit" data-busy="Requesting…">Regenerate audio</button>
-  </form>
-  {% endif %}
-</div>
-
-<form method="post" action="{{ root }}/items/{{ saved.id }}/redraft">
-  <input type="hidden" name="token" value="{{ token }}">
-  <fieldset>
-    <legend>Redraft</legend>
-    {% if not has_writer %}<p class="muted">No writer is connected to this desk, so Redraft will say so. Start the desk with <code>--work</code> and the weekly run&rsquo;s work folder to connect the writers.</p>{% endif %}
-    <p><label>Note for the writer: what should change?<br>
-      <textarea name="note"></textarea></label></p>
-    <button type="submit" data-busy="Redrafting… this can take a few minutes">Redraft</button>
-  </fieldset>
-</form>
+</section>
 
 {% if saved.kind == "episode" %}
-<h3>Audio requests</h3>
-{% if requests %}
-<ul>
-  {% for request in requests %}
-  <li>{{ request.requested_at|localtime }} &middot; for content <span class="muted">{{ request.content_hash[:12] }}</span></li>
-  {% endfor %}
-</ul>
-{% else %}
-<p class="muted">No audio requests yet.</p>
-{% endif %}
+<section class="history-panel" aria-labelledby="audio-requests-title">
+  <h3 id="audio-requests-title">Audio requests</h3>
+  {% if requests %}
+  <ul class="history-list">
+    {% for request in requests %}
+    <li>{{ request.requested_at|localtime }} &middot; for content <span class="muted">{{ request.content_hash[:12] }}</span></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No audio requests yet.</p>
+  {% endif %}
+</section>
 {% endif %}
 
-<h3>History</h3>
-<ul>
-{% for h in history %}
-  <li>{{ h.at|localtime }} &middot; {{ h.action }} &rarr; {{ h.status }}{% if h.note %} <span class="muted">({{ h.note }})</span>{% endif %}</li>
-{% else %}
-  <li class="muted">No history.</li>
-{% endfor %}
-</ul>
+<details class="item-metadata">
+  <summary>Item metadata</summary>
+  <dl class="facts">
+    <dt>Meeting ID</dt>
+    <dd><code>{{ saved.meeting_id }}</code></dd>
+  </dl>
+</details>
+
+<section class="history-panel" aria-labelledby="history-title">
+  <h3 id="history-title">History</h3>
+  <ul class="history-list">
+  {% for h in history %}
+    {% set raw_note = h|history_note %}
+    <li>
+      <span class="muted small">{{ h.at|localtime }}</span> &middot; {{ h|history_sentence }}
+      {% if raw_note %}<div class="small muted history-note">{{ raw_note }}</div>{% endif %}
+    </li>
+  {% else %}
+    <li class="muted">No history.</li>
+  {% endfor %}
+  </ul>
+</section>
 <p><a href="{{ root }}/">All items</a></p>
 {% endblock %}

@@ -92,7 +92,102 @@ def test_item_buttons_each_end_on_a_page_that_says_what_happened(store):
     assert "Audio regeneration requested" in press("regenerate")
     assert len(store.list_audio_requests(item.id)) == 1
     no_writer = client.post(f"/items/{item.id}/redraft", data={"token": t, "note": "Shorter."})
-    assert no_writer.status_code == 400 and "no writer is connected" in no_writer.text
+    assert (
+        no_writer.status_code == 400 and "Redraft isn't available on this desk." in no_writer.text
+    )
+    assert "--work" not in no_writer.text
+
+
+def test_an_automatically_held_item_states_the_real_reason_and_keeps_raw_checks_out_of_the_main_view(
+    store,
+):
+    item = store.add_item(
+        meeting_id="auto-held",
+        title="Auto-held story",
+        meeting_date="2026-12-01",
+        body="City Council",
+        speakers={"voice 01": "unknown"},
+        recap="Recap.",
+        script="[S1] Script.",
+        checks_passed=True,
+        checks_note=(
+            "CHECK RESULT: PASS\n"
+            "Article: 1 sections, 1 paragraphs, 3 words, 0 claims cited, 0 votes, 0 quotes\n"
+            "No issues.\n"
+        ),
+        auto_publish=True,
+    )
+    assert store.get_item(item.id).status == "published"
+    assert store.hold(item.id, "trimmed 2026-12-01: older than one week")
+
+    client = client_for(store)
+    page = client.get(f"/items/{item.id}").text
+    callout = page.split('<section class="why-callout held"')[1].split("</section>")[0]
+    assert (
+        "Held automatically on Dec 1: older than one week, so it was taken off the site." in callout
+    )
+    assert "Every automated check passed." in callout
+    assert "CHECK RESULT" not in callout
+    assert "You set it aside" not in page
+    assert "Published automatically - checks passed." in page
+    assert "<summary>Check details</summary>" in page
+    check_details = page.split('<details class="check-details">')[1].split("</details>")[0]
+    assert "CHECK RESULT: PASS" in check_details
+
+    listed = client.get("/").text
+    assert "CHECK RESULT" not in listed
+    card = listed.split('<li class="wait-item">')[1].split('<a class="button-link primary"')[0]
+    assert "Held automatically on Dec 1: older than one week, so it was taken off the site." in card
+    assert "Every automated check passed." in card
+    assert "You set it aside" not in card
+
+    manual = add_episode(store, meeting_id="manual-held", body="Library Board")
+    assert store.hold(manual.id)
+    manual_page = client.get(f"/items/{manual.id}").text
+    assert "You set it aside" in manual_page
+
+
+def test_a_failed_script_check_shows_the_issue_without_raw_report_text_in_the_main_view(store):
+    note = (
+        "CHECK RESULT: FAIL\n"
+        "Script: 4 lines (3 speech, 0 chapter), 20 spoken words\n"
+        "Deterministic: 1 error(s), 0 warning(s)\n"
+        "Model check: not run\n\n"
+        "  line 2 [Mayor: We approve this] ERROR digits: "
+        "digits in spoken text; spell the number in words\n"
+    )
+    item = store.add_item(
+        meeting_id="script-fail",
+        title="Script fail",
+        meeting_date="2026-12-02",
+        body="City Council",
+        speakers={"voice 01": "unknown"},
+        recap="Recap.",
+        script="[S1] Script.",
+        checks_passed=False,
+        checks_note=note,
+    )
+    client = client_for(store)
+
+    page = client.get(f"/items/{item.id}").text
+    callout = page.split('<section class="why-callout review"')[1].split("</section>")[0]
+    assert "The check flagged: digits in spoken text; spell the number in words." in callout
+    assert "Mayor: We approve this" not in callout
+    assert "CHECK RESULT" not in callout
+    check_details = page.split('<details class="check-details">')[1].split("</details>")[0]
+    assert "line 2 [Mayor: We approve this] ERROR digits" in check_details
+
+    listed = client.get("/").text
+    card = listed.split('<li class="wait-item">')[1].split('<a class="button-link primary"')[0]
+    assert "The check flagged: digits in spoken text; spell the number in words." in card
+    assert "Mayor: We approve this" not in card
+    assert "CHECK RESULT" not in card
+    problems = listed.split("<h3>Problems (1)</h3>")[1].split("<h3>What went out")[0]
+    assert (
+        "Failed its checks: digits in spoken text; spell the number in words. "
+        "It stays off the site." in problems
+    )
+    assert "Mayor: We approve this" not in problems
 
 
 def test_redraft_uses_the_injected_writer_and_keeps_an_empty_note_out(store):
@@ -785,3 +880,13 @@ def test_the_voices_page_shows_the_saved_empty_fallback_as_none(store, city):
 def test_the_voices_page_starts_on_lfm3_when_there_is_no_voices_json(store, city):
     page = client_for(store, city).get("/voices")
     assert '<option value="lfm3" selected>' in page.text
+
+
+def test_the_publish_note_matches_how_this_desk_publishes(store):
+    item = add_episode(store)
+    client = client_for(store)
+    weekly = client.get(f"/items/{item.id}").text
+    assert "next weekly run" in weekly and "30 seconds later" not in weekly
+    client.app.state.desk.on_public_change = lambda: None
+    quick = client.get(f"/items/{item.id}").text
+    assert "30 seconds later" in quick and "next weekly run" not in quick

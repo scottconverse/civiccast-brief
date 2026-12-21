@@ -1,9 +1,11 @@
-<section aria-labelledby="weekly-summary-title">
-  <h3 id="weekly-summary-title">Latest weekly summary</h3>
-  <p>{{ weekly_summary.started_at|when }}{% if weekly_summary.run_id %} &middot;
-    <a href="{{ root }}/runs/{{ weekly_summary.run_id }}">Run output</a>{% endif %}
-    {% if weekly_summary.delivery %}&middot; {{ weekly_summary.delivery }}{% endif %}
-  </p>
+<section class="weekly-summary" aria-labelledby="weekly-summary-title">
+  <div class="section-head">
+    <h3 id="weekly-summary-title">Latest weekly summary</h3>
+    <p class="section-note">{{ weekly_summary.started_at|when }}{% if weekly_summary.run_id %} &middot;
+      <a href="{{ root }}/runs/{{ weekly_summary.run_id }}">Run output</a>{% endif %}
+      {% if weekly_summary.delivery %}&middot; {{ weekly_summary.delivery }}{% endif %}
+    </p>
+  </div>
   {% for heading, entries in (
       ("Newly published on the desk", weekly_summary.published),
       ("Waiting for evidence or audio", weekly_summary.waiting),

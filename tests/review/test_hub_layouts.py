@@ -352,6 +352,37 @@ def test_weekly_layout_desk_never_starts_the_weekly_job(tmp_path, fake_station):
     assert lines == ["longmont: runs from its own Windows task"]
 
 
+def test_weekly_layout_page_explains_its_windows_task_and_omits_desk_runs(tmp_path, fake_station):
+    cities = tmp_path / "cities"
+    write_weekly_city(
+        cities,
+        "weekly-boulder",
+        "boulder",
+        name="Boulder",
+        title="BOULDER STORY",
+        slug="boulder",
+    )
+    app = make_hub_app(tmp_path / "hub.db", cities)
+
+    with anon(app) as client:
+        sign_up(client, app)
+        page = client.get("/c/boulder/runs")
+        assert page.status_code == 200, page.text
+        assert (
+            "Boulder's weekly job runs from its own Windows task on this computer. "
+            "The desk does not start it."
+        ) in page.text
+        assert "Run now" not in page.text
+        assert 'action="/c/boulder/runs/now"' not in page.text
+        assert "Test one meeting" not in page.text
+        assert 'action="/c/boulder/runs/schedule"' not in page.text
+
+        city_page = client.get("/c/boulder/").text
+        assert "Waiting for you" in city_page
+        assert "Set up Boulder" not in city_page
+        assert "Turn on the weekly job" not in city_page
+
+
 def test_the_setup_test_skips_weekly_run_cities(tmp_path, fake_station):
     cities = tmp_path / "cities"
     write_weekly_city(

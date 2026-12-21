@@ -2,11 +2,15 @@
 {% block head %}{% if running %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
 {% block content %}
 {% include "_setup_steps.html" %}
-<h2>Rosters</h2>
+<div class="page-head">
+  <div>
+    <h2>Rosters</h2>
+    <p class="page-lede">Each body's members, read from its roster files. Names also fill in from each
+    week's records. <strong>Find board rosters</strong> reads each board's member list from its
+    PrimeGov page or its own website.</p>
+  </div>
+</div>
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
-<p class="muted">Each body's members, read from its roster files. Names also fill in from each
-week's records. <strong>Find board rosters</strong> reads each board's member list from its
-PrimeGov page or its own website.</p>
 <form method="post" action="/setup/rosters" class="actions">
   <input type="hidden" name="token" value="{{ token }}">
   <input type="hidden" name="action" value="rosters">
@@ -14,8 +18,12 @@ PrimeGov page or its own website.</p>
   {% if running %}<span class="muted">A roster search is running. Pressing again does nothing.</span>{% endif %}
 </form>
 {% if running %}
+<div class="section-head">
+  <h2>Finding rosters</h2>
+</div>
+<div class="table-wrap">
 <table>
-  <thead><tr><th>City</th><th>Status</th><th></th></tr></thead>
+  <thead><tr><th>City</th><th>Status</th><th>Roster</th></tr></thead>
   <tbody>
   {% for row in job_rows %}
   <tr>
@@ -32,36 +40,43 @@ PrimeGov page or its own website.</p>
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% endif %}
 {% for city in roster_cities %}
-<h3>{{ city.name }}</h3>
-{% if not city.rosters %}
-<p class="notice error" role="alert">This city has no roster file yet. Names also fill in from
-each week's records, but the setup needs one to start.
-<a href="/c/{{ city.slug }}/roster">Open this city's Roster page</a>.</p>
-{% endif %}
-{% if city.rows %}
-<table>
-  <thead><tr><th>Body</th><th>File</th><th>Members</th><th>What to do</th></tr></thead>
-  <tbody>
-  {% for r in city.rows %}
-  <tr>
-    <td>{{ r.body }}</td>
-    {% if r.file and r.members %}
-    <td>{{ r.file }}</td><td>{{ r.members }}</td><td></td>
-    {% else %}
-    <td><span class="status failed">No roster</span></td><td></td>
-    <td>
-      {% if r.note %}<span class="muted">{{ r.note }}</span><br>{% endif %}
-      Its meetings cannot be written until it has members. Add them on the Roster page, with
-      the link where you read each name: <a href="/c/{{ city.slug }}/roster">Roster page</a>.
-    </td>
-    {% endif %}
-  </tr>
-  {% endfor %}
-  </tbody>
-</table>
-{% endif %}
+<section aria-labelledby="rosters-{{ city.slug }}">
+  <div class="section-head">
+    <h3 id="rosters-{{ city.slug }}">{{ city.name }}</h3>
+  </div>
+  {% if not city.rosters %}
+  <p class="notice error" role="alert">This city has no roster file yet. Names also fill in from
+  each week's records, but the setup needs one to start.
+  <a href="/c/{{ city.slug }}/roster">Open this city's Roster page</a>.</p>
+  {% endif %}
+  {% if city.rows %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Body</th><th>File</th><th>Members</th><th>What to do</th></tr></thead>
+    <tbody>
+    {% for r in city.rows %}
+    <tr>
+      <td>{{ r.body }}</td>
+      {% if r.file and r.members %}
+      <td>{{ r.file }}</td><td>{{ r.members }}</td><td></td>
+      {% else %}
+      <td><span class="status failed">No roster</span></td><td></td>
+      <td>
+        {% if r.note %}<span class="muted">{{ r.note }}</span><br>{% endif %}
+        Its meetings cannot be written until it has members. Add them on the Roster page, with
+        the link where you read each name: <a href="/c/{{ city.slug }}/roster">Roster page</a>.
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</section>
 {% endfor %}
 <div class="next">
   <a href="/setup/check">&larr; Back</a>

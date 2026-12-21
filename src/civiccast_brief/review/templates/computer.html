@@ -2,20 +2,32 @@
 {% set nav = "computer" %}
 {% block content %}
 {% include "_setup_steps.html" %}
-<h2>This computer</h2>
+<div class="page-head">
+  <div>
+    <h2>This computer</h2>
+    <p class="page-lede">What this PC has for CivicCast Brief, and what to do about anything missing.
+    Required rows must all be OK before a weekly run will work.</p>
+  </div>
+</div>
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
-<p class="muted">What this PC has for CivicCast Brief, and what to do about anything missing.
-Required rows must all be OK before a weekly run will work.</p>
-<form method="post" action="{{ root }}/setup/computer" class="actions">
-  <input type="hidden" name="token" value="{{ token }}">
-  <button type="submit" class="primary" data-busy="Checking…">Check again</button>
-</form>
-<form method="post" action="{{ root }}/setup/computer" class="actions">
-  <input type="hidden" name="token" value="{{ token }}">
-  <input type="hidden" name="claude" value="1">
-  <button type="submit" data-busy="Asking Claude…">Check Claude sign-in</button>
-</form>
+<section class="panel" aria-label="Computer checks">
+  <div class="actions">
+    <form method="post" action="{{ root }}/setup/computer">
+      <input type="hidden" name="token" value="{{ token }}">
+      <button type="submit" class="primary" data-busy="Checking…">Check again</button>
+    </form>
+    <form method="post" action="{{ root }}/setup/computer">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="claude" value="1">
+      <button type="submit" data-busy="Asking Claude…">Check Claude sign-in</button>
+    </form>
+  </div>
+</section>
+<div class="section-head">
+  <h2>Checks</h2>
+</div>
 {% set voice_note = namespace(shown=false) %}
+<div class="table-wrap">
 <table>
   <thead>
     <tr><th>Check</th><th>Status</th><th>Found</th><th>What to do</th></tr>
@@ -28,15 +40,14 @@ Required rows must all be OK before a weekly run will work.</p>
     {% endif %}
     <tr>
       <td>{{ check.label }}{% if check.need == "voice" %} <span class="muted">(voice)</span>{% endif %}</td>
-      <td class="status {% if check.ok %}ok{% elif check.ok is none %}muted{% else %}failed{% endif %}">
-        {% if check.ok %}OK{% elif check.ok is none %}Not checked yet{% else %}Missing{% endif %}
-      </td>
+      <td><span class="status {% if check.ok %}ok{% elif check.ok is none %}muted{% else %}failed{% endif %}">{% if check.ok %}OK{% elif check.ok is none %}Not checked yet{% else %}Missing{% endif %}</span></td>
       <td>{{ check.detail }}</td>
       <td>{% if check.fix %}{{ check.fix }}{% else %}<span class="muted">Nothing.</span>{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% if setup_next_ready %}
 <div class="next">
   <a href="/setup/cities">Next: Cities</a>

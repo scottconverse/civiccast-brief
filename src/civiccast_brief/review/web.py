@@ -56,6 +56,7 @@ from civiccast_brief import sources as city_sources
 from civiccast_brief.citybuild.youtube import ChannelError, resolve_channel
 from civiccast_brief.review import (
     desk,
+    plain,
     setup_steps,
     setup_wizard,
     site_settings,
@@ -99,7 +100,7 @@ SECURITY_HEADERS: Final = {
 }
 STATE_HELP: Final = {
     "review": "Waiting for the editor.",
-    "held": "Set aside. Not published until you publish it.",
+    "held": "Set aside. It stays off the site until you publish it.",
     "killed": "Will not run. Edit or redraft it to bring it back to review.",
     "published": "Published. The export writes it.",
 }
@@ -137,9 +138,9 @@ def item_notice(code: str, item: DeskItem, *, live: bool = False) -> tuple[str, 
         "saved_published": f"Saved and published again at {when}.{soon}",
         "unpublished": f"Unpublished. It is held and off the site; publish it to put it back.{soon}",
         "already_published": f"Already published at {when}. Nothing changed.",
-        "held": "Held. The export skips this item until you publish it.",
+        "held": "Held. It stays off the site until you publish it.",
         "already_held": "Already held. Nothing changed.",
-        "killed": f"Killed. The export skips this item. Edit or redraft it to bring it back.{soon}",
+        "killed": f"Killed. It stays off the site. Edit or redraft it to bring it back.{soon}",
         "already_killed": "Already killed. Nothing changed.",
         "redrafted": "Redrafted with your note. The new draft is below, in review.",
         "regenerate_requested": "Audio regeneration requested. The request is listed below.",
@@ -232,6 +233,11 @@ class DeskApp:
         self.templates.filters["when"] = lambda v: v.strftime("%a %Y-%m-%d %H:%M %Z")
         self.templates.filters["duration"] = _duration
         self.templates.filters["trigger"] = lambda v: TRIGGER_LABELS.get(v, v)
+        self.templates.filters["check_issue"] = plain.check_issue
+        self.templates.filters["check_summary"] = plain.check_summary
+        self.templates.filters["held_reason"] = plain.held_reason
+        self.templates.filters["history_sentence"] = plain.history_sentence
+        self.templates.filters["history_note"] = plain.history_note
         #: True in the station, which adds the Weekly job page.
         self.has_station = False
         #: The plain desk's weekly job work folder (the command's --work), if it has one.
@@ -244,6 +250,17 @@ class DeskApp:
         context.setdefault("signed_in", True)
         context.setdefault("cities", self.cities() if self.cities is not None else None)
         context.setdefault("current", self.current)
+        # The item's publish note names the city, without adding another lookup route.
+        city_name = ""
+        cities = context.get("cities")
+        if cities and self.current:
+            city_name = next((name for slug, name in cities if slug == self.current), "")
+        if not city_name and self.city_dir is not None:
+            try:
+                city_name = city_file.read_identity(self.city_dir).get("name", "")
+            except (OSError, ValueError):
+                city_name = ""
+        context.setdefault("city_name", city_name)
         html = self.templates.get_template(name).render(
             token=self.token,
             city_dir=self.city_dir,
@@ -279,6 +296,7 @@ class DeskApp:
             notice=notice[0] if notice else None,
             notice_error=bool(notice and notice[1]),
             has_writer=self.writer is not None,
+            publishes_now=self.on_public_change is not None,
         )
 
     def run_action(self, action: str, item: DeskItem, form: Mapping[str, str]) -> str:
@@ -324,8 +342,7 @@ class DeskApp:
         if action == "redraft":
             if self.writer is None:
                 raise ReviewError(
-                    "no writer is connected to this desk, so it cannot redraft; edit the text by "
-                    "hand, or start the desk with --work <the weekly run's work folder>"
+                    "Redraft isn't available on this desk. Edit the text by hand instead."
                 )
             try:
                 desk.redraft(self.store, item.id, note, self.writer)
@@ -639,9 +656,13 @@ def _problems(items: Sequence[DeskItem], job: Any) -> list[Problem]:
     for item in items:
         name = item.headline or item.title
         if item.status in ("review", "held") and item.checks_passed is False:
-            note = f": {item.checks_note}" if item.checks_note else ""
+            note = f": {plain.check_issue(item.checks_note)}" if item.checks_note else ""
             found.append(
-                Problem(name, f"Failed its checks{note}. Held off the site.", f"/items/{item.id}")
+                Problem(
+                    name,
+                    f"Failed its checks{note}. It stays off the site.",
+                    f"/items/{item.id}",
+                )
             )
         elif item.status == "review":
             found.append(
@@ -739,6 +760,7 @@ def _add_run_routes(
             editable=editable and station is not None,
             publishes=bool(station is not None and station.publish_steps),
             schedule_form=weekly_form(form),
+            external_runs=external_runs,
             work=str(state.weekly_work or ""),
             command=command,
             days=settings.days,
@@ -1060,6 +1082,8 @@ def make_desk_app(
                 counts={},
                 statuses=STATUSES,
                 current="",
+                external_runs=external_runs,
+                latest_history={},
                 error=f"No state {status!r}. States: {', '.join(STATUSES)}.",
             )
         everything = store.list_items()
@@ -1067,6 +1091,15 @@ def make_desk_app(
         shown = [i for i in everything if not status or i.status == status]
         job = station.status() if station is not None else None
         setup = setup_steps.checklist(state.city_dir, station)
+        latest_history = (
+            {}
+            if status
+            else {
+                item.id: (store.history(item.id) or [None])[0]
+                for item in shown
+                if item.status in ("review", "held")
+            }
+        )
         return state.page(
             "list.html",
             title="Items",
@@ -1074,6 +1107,8 @@ def make_desk_app(
             counts=counts,
             statuses=STATUSES,
             current=status,
+            external_runs=external_runs,
+            latest_history=latest_history,
             error="",
             setup=setup if setup.show else None,
             job=job,

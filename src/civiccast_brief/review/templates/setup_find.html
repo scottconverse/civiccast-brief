@@ -2,16 +2,24 @@
 {% block head %}{% if running %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
 {% block content %}
 {% include "_setup_steps.html" %}
-<h2>Find sources</h2>
-<p class="muted">One search for every city that has no sources yet. It reads each city's website
-and the meeting platforms it finds, then saves every source it can read. This page refreshes
-itself while the search runs.</p>
+<div class="page-head">
+  <div>
+    <h2>Find sources</h2>
+    <p class="page-lede">One search for every city that has no sources yet. It reads each city's website
+    and the meeting platforms it finds, then saves every source it can read. This page refreshes
+    itself while the search runs.</p>
+  </div>
+</div>
 <form method="post" action="/setup/find" class="actions">
   <input type="hidden" name="token" value="{{ token }}">
   <input type="hidden" name="action" value="find">
   <button type="submit" class="primary" data-busy="Searching every city…">Find sources for every city</button>
   {% if running %}<span class="muted">A search is running. Pressing again does nothing.</span>{% endif %}
 </form>
+<div class="section-head">
+  <h2>City status</h2>
+</div>
+<div class="table-wrap">
 <table>
   <thead><tr><th>City</th><th>Status</th><th>Fix or add by hand</th></tr></thead>
   <tbody>
@@ -34,6 +42,7 @@ itself while the search runs.</p>
   {% endfor %}
   </tbody>
 </table>
+</div>
 <div class="next">
   <a href="/setup/cities">&larr; Back</a>
   {% if setup_next_ready %}<a href="/setup/check">Next: Check sources &rarr;</a>

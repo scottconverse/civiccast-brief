@@ -1,35 +1,52 @@
 {% extends "base.html" %}
 {% block content %}
-<h2>Cities</h2>
-<p><a href="/setup">Set up</a> walks through the steps for one city or several.</p>
+<div class="page-head">
+  <div>
+    <h2>Cities</h2>
+    <p class="page-lede">Choose a city to read what is waiting, why it was held, and what went out.</p>
+  </div>
+  <p class="section-note"><a href="/setup">Set up</a> walks through the steps for one city or several.</p>
+</div>
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 {% if city_rows %}
-<table>
-  <thead><tr><th>City</th><th>State</th></tr></thead>
-  <tbody>
+<div class="city-list" aria-label="Cities">
   {% for c in city_rows %}
-  <tr>
-    <td><a href="/c/{{ c.slug }}/">{{ c.name }}</a></td>
-    <td>{{ c.state or "" }}</td>
-  </tr>
+  <article class="city-row">
+    <div>
+      <h3><a href="/c/{{ c.slug }}/">{{ c.name }}</a></h3>
+      <p class="muted small">{{ c.state or "State not set" }}</p>
+    </div>
+    <div class="city-counts" aria-label="Items waiting in {{ c.name }}">
+      <span class="count-chip{% if c.review %} has-review{% endif %}"><strong>{{ c.review }}</strong> waiting for review</span>
+      <span class="count-chip{% if c.held %} has-held{% endif %}"><strong>{{ c.held }}</strong> held</span>
+    </div>
+  </article>
   {% endfor %}
-  </tbody>
-</table>
+</div>
 {% else %}
-<p class="muted">No cities yet. Add one below.</p>
+<p class="empty-state">No cities yet. Add the first one below, then its website and meeting sources come next on its Find page.</p>
 {% endif %}
 
-<h2>Add a city</h2>
-<p class="muted">This makes a folder for the city. Its website and meeting sources come next,
-on the city's own Find page.</p>
-<form method="post" action="/cities/add">
-  <input type="hidden" name="token" value="{{ token }}">
-  <label for="name">City name</label>
-  <input id="name" type="text" name="name" value="{{ form.get('name', '') }}"
-         placeholder="Longmont" required>
-  <label for="state">State</label>
-  <input id="state" type="text" name="state" value="{{ form.get('state', '') }}"
-         placeholder="CO">
-  <p><button type="submit" class="primary" data-busy="Adding the city…">Add a city</button></p>
-</form>
+<details class="add-city"{% if error or form %} open{% endif %}>
+  <summary id="add-city-title">Add a city</summary>
+  <p class="muted">This makes a folder for the city. Its website and meeting sources come next, on the city's own Find page.</p>
+  <form method="post" action="/cities/add">
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="form-grid">
+      <div>
+        <label for="name">City name</label>
+        <input id="name" type="text" name="name" value="{{ form.get('name', '') }}"
+               placeholder="Longmont" required>
+      </div>
+      <div>
+        <label for="state">State</label>
+        <input id="state" type="text" name="state" value="{{ form.get('state', '') }}"
+               placeholder="CO">
+      </div>
+    </div>
+    <div class="actions">
+      <button type="submit" class="primary" data-busy="Adding the city…">Add a city</button>
+    </div>
+  </form>
+</details>
 {% endblock %}

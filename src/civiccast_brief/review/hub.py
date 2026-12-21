@@ -292,8 +292,8 @@ class Hub:
         """Every resolved city slug, in sorted child-folder order."""
         return [layout.slug for layout in self.layouts()]
 
-    def rows(self) -> list[dict[str, str]]:
-        """The city list page's rows: name and state from city.read_identity, else the slug."""
+    def _identity_rows(self) -> list[dict[str, str]]:
+        """Every city in discovery order: name and state, else just the slug."""
         out: list[dict[str, str]] = []
         for layout in self.layouts():
             identity = city_file.read_identity(layout.city_dir)
@@ -306,9 +306,23 @@ class Hub:
             )
         return out
 
+    def rows(self) -> list[dict[str, Any]]:
+        """Every city in discovery order, with the review and held counts on its open store."""
+        out: list[dict[str, Any]] = []
+        for row in self._identity_rows():
+            desk = self.desks.get(row["slug"])
+            review = len(desk.store.list_items("review")) if desk is not None else 0
+            held = len(desk.store.list_items("held")) if desk is not None else 0
+            out.append({**row, "review": review, "held": held, "waiting": review + held})
+        return out
+
+    def rows_by_need(self) -> list[dict[str, Any]]:
+        """The hub rows, with the most waiting items first; ties keep discovery order."""
+        return sorted(self.rows(), key=lambda row: (-row["waiting"], -row["review"]))
+
     def switcher(self) -> list[tuple[str, str]]:
         """(slug, display name) for every city, for the header's city switcher."""
-        return [(row["slug"], row["name"]) for row in self.rows()]
+        return [(row["slug"], row["name"]) for row in self._identity_rows()]
 
     # ----- the setup wizard's Test step -----------------------------------------------------
 
@@ -590,7 +604,7 @@ def make_hub_app(
             "hub.html",
             status=status,
             title="Cities",
-            city_rows=hub.rows(),
+            city_rows=hub.rows_by_need(),
             form=form or {},
             error=error,
         )
