@@ -297,7 +297,17 @@
       if (severity === "red") hasRed = true;
       var row = el("div", "problem-row" + (severity === "amber" ? " amber" : ""));
       row.appendChild(el("span", "severity-badge", severity === "amber" ? "AMBER" : "RED"));
-      row.appendChild(el("span", "problem-message", problem && problem.message ? problem.message : "Unknown problem"));
+      var copy = el("div", "problem-copy");
+      copy.appendChild(
+        el("div", "problem-message", problem && problem.message ? problem.message : "Unknown problem")
+      );
+      if (problem && problem.reason) {
+        copy.appendChild(el("div", "problem-reason", problem.reason));
+      }
+      if (problem && problem.evidence) {
+        copy.appendChild(el("div", "problem-evidence", problem.evidence));
+      }
+      row.appendChild(copy);
       container.appendChild(row);
     });
 

@@ -1,0 +1,36 @@
+CHECK RESULT: FAIL
+  line 56 [S2: Jordan Hayes said they were originally hoping to open the pool for ...] ERROR number: number 30 is not in the cited claim(s)
+CHECK RESULT: FAIL
+  line 56 [S2: Jordan Hayes said they were originally hoping to open the pool for ...] ERROR number: number 30 is not in the cited claim(s)
+CHECK RESULT: FAIL
+  line 48 [S2: They originally hoped to open for the regular swim season on March ...] ERROR number: number 30 is not in the cited claim(s)
+CHECK RESULT: PASS
+CHECK RESULT: PASS
+CHECK RESULT: PASS
+wrote runs\weekly\2026-12-16-roundup\recap.json: 236 claims from 2 meetings
+[receipt] task=roundup body='Town Council' provider=ollama model=deepseek-v4.1-flash:1017-cloud secs=56.7 in=15550 out=15036 effort=low secs=56.7 done_reason=stop
+wrote runs\weekly\2026-12-16-roundup\script.txt and runs\weekly\2026-12-16-roundup\script.json
+CHECK RESULT: FAIL
+  line 16 [S1: Still, one speaker recommended being careful.] ERROR name: name 'Still' is not in the cited claim(s)
+CHECK RESULT: FAIL
+  line 16 [S1: Still, one speaker recommended being careful.] ERROR name: name 'Still' is not in the cited claim(s)
+[receipt] task=roundup body='Town Council' provider=ollama model=deepseek-v4.1-flash:1017-cloud secs=77.0 in=15651 out=20959 effort=low secs=77.0 done_reason=stop
+model: ModelReceipt(provider='ollama', model='deepseek-v4.1-flash:1017-cloud', seconds=5.405999999959022, task='roundup', body='Town Council', detail='in=10823 out=965 effort=low secs=5.4 done_reason=stop')
+title failed the check: 'Speaker signals exit; council appoints mayor pro tem'
+model: ModelReceipt(provider='ollama', model='deepseek-v4.1-flash:1017-cloud', seconds=5.5, task='roundup', body='Town Council', detail='in=10883 out=1110 effort=low secs=5.5 done_reason=stop')
+wrote runs\weekly\2026-12-16-roundup\story-recap.json
+wrote runs\weekly\2026-12-16-roundup\script.txt and runs\weekly\2026-12-16-roundup\script.json
+CHECK RESULT: PASS
+wrote runs\weekly\2026-12-16-roundup\article.json and runs\weekly\2026-12-16-roundup\article.md
+ROUNDUP: 3 sections, 14 paragraphs, 590 words
+CHECK RESULT: FAIL
+exported: runs\weekly\exported\0020-roundup-December-7-2026-and-December-8-2026
+exported: runs\weekly\exported\0019-roundup-December-7-2026-and-December-8-2026
+skipped item 8 (roundup September 28, 2026 and October 12, 2026 and October 26, 2026): status is held; only published items are exported
+skipped item 7 (roundup September 28, 2026 and October 12, 2026 and October 26, 2026): status is held; only published items are exported
+skipped item 23 (roundup December 7, 2026 and December 14, 2026): status is review; only published items are exported
+unchanged live\episodes\2026-12-08-superior-weekly-roundup.json
+2026-12-14 Town Council Meeting: minutes: not published yet (the clerk's portal lists none for this meeting)
+roundup: failed: roundup article stage failed
+2026-12-16T07:05:40 weekly run exit code 1
+2026-12-16T07:06:03 deploy exit code 0

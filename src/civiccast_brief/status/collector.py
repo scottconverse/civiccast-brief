@@ -466,6 +466,7 @@ class StatusCollector:
                     machine=machine,
                     desk=desk,
                     tasks_available=tasks_ok,
+                    now=current,
                 )
                 problems_available = True
                 problem_dicts = [problem.to_dict() for problem in problem_list]

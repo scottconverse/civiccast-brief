@@ -1,0 +1,40 @@
+wrote runs\weekly\2026-12-17-roundup\recap.json: 529 claims from 3 meetings
+[receipt] task=roundup body='Board of Education and City Council' provider=ollama model=deepseek-v4.1-flash:1017-cloud secs=42.7 in=33723 out=22795 effort=low secs=42.7 done_reason=stop
+wrote runs\weekly\2026-12-17-roundup\script.txt and runs\weekly\2026-12-17-roundup\script.json
+CHECK RESULT: FAIL
+  line 20 [S2: By last check, about five hundred thousand people in the world had ...] ERROR name: name 'By' is not in the cited claim(s)
+  line 57 [S2: Public comment included praise for a speed bump on Griffith Street ...] ERROR name: name 'Public' is not in the cited claim(s)
+CHECK RESULT: FAIL
+  line 20 [S2: By last check, about five hundred thousand people in the world had ...] ERROR name: name 'By' is not in the cited claim(s)
+  line 57 [S2: Public comment included praise for a speed bump on Griffith Street ...] ERROR name: name 'Public' is not in the cited claim(s)
+[receipt] task=roundup body='Board of Education and City Council' provider=ollama model=deepseek-v4.1-flash:1017-cloud secs=39.8 in=33899 out=16281 effort=low secs=39.8 done_reason=stop
+model: ModelReceipt(provider='ollama', model='deepseek-v4.1-flash:1017-cloud', seconds=8.516000000061467, task='roundup', body='Board of Education and City Council', detail='in=23672 out=2790 effort=low secs=8.5 done_reason=stop')
+model: ModelReceipt(provider='ollama', model='deepseek-v4.1-flash:1017-cloud', seconds=14.047000000020489, task='roundup', body='Board of Education and City Council', detail='in=23741 out=6177 effort=low secs=14.0 done_reason=stop')
+wrote runs\weekly\2026-12-17-roundup\story-recap.json
+structure: dropped an announcement from the roundup: Board members asked for short, frequent updates on Resilient Schools, the distri
+structure: dropped an announcement from the roundup: A board member said litigation over Resilient Schools is not finished.
+structure: dropped an announcement from the roundup: Board norms were set in December 2023, when four current members joined, and ano
+wrote runs\weekly\2026-12-17-roundup\script.txt and runs\weekly\2026-12-17-roundup\script.json
+CHECK RESULT: PASS
+wrote runs\weekly\2026-12-17-roundup\title.json: General fund has 540,000 housing consultant; 135 unit mixed-use development passes 6-1
+wrote runs\weekly\2026-12-17-roundup\article.json and runs\weekly\2026-12-17-roundup\article.md
+ROUNDUP: 4 sections, 17 paragraphs, 710 words
+CHECK RESULT: PASS
+exported: runs\weekly\exported\0035-roundup-December-11-2026-and-December-15-2026
+exported: runs\weekly\exported\0034-roundup-December-11-2026-and-December-15-2026
+skipped item 5 (roundup November 2, 2026 and November 10, 2026): status is held; only published items are exported
+skipped item 27 (roundup December 1, 2026 and December 8, 2026 and December 10, 2026 and December 11, 2026): status is review; only published items are exported
+episode: runs\weekly\2026-12-17-roundup\audio\episode.mp3 (303.34 s, -18.1 LUFS integrated, -1.7 dBTP)
+chapters: runs\weekly\2026-12-17-roundup\audio\chapters.json
+transcript: runs\weekly\2026-12-17-roundup\audio\transcript.vtt (43 cues)
+wrote runs\weekly\2026-12-17-roundup\episode.json (2026-12-15-louisville-weekly-roundup)
+2026-12-07 2026 12 07 Business Beat Roundtable (City Council): minutes: not published yet (the clerk's portal lists none for this meeting)
+2026-12-11 12/11/26 City Council Meeting: minutes: not published yet (the clerk's portal lists none for this meeting)
+2026-12-15 12/15/26 City Council Meeting: minutes: not published yet (the clerk's portal lists none for this meeting)
+roundup: done (3 meetings)
+roundup December 11, 2026 and December 15, 2026: built episode 2026-12-15-louisville-weekly-roundup
+2026-12-17T16:26:38 weekly run exit code 1
+2026-12-17T16:27:01 uploaded louisville/2026-12-15-louisville-weekly-roundup-chapters.json
+2026-12-17T16:27:04 uploaded louisville/2026-12-15-louisville-weekly-roundup.mp3
+2026-12-17T16:27:05 uploaded louisville/2026-12-15-louisville-weekly-roundup.vtt
+2026-12-17T16:27:13 deploy exit code 0

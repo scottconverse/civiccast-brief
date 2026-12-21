@@ -17,6 +17,12 @@ _ROUNDUP_DONE = re.compile(r"\broundup: done \((\d+) meetings?\)")
 _ROUNDUP_NOT_MADE = re.compile(r"\broundup: not made \((.+)\)$")
 _ROUNDUP_SKIPPED = re.compile(r"\broundup: skipped \((.+)\)$")
 _CHECK_RESULT = re.compile(r"\bCHECK RESULT:\s*(PASS|FAIL)\b")
+_CHECK_ERROR = re.compile(r"\bERROR\s+([A-Za-z_][\w-]*):\s*(.+)$", re.IGNORECASE)
+_MEETING_FAILURE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}\s+.+?):\s+(?:brief\s+)?failed:\s*(.+)$",
+    re.IGNORECASE,
+)
+_TRACEBACK_START = "Traceback (most recent call last):"
 _EXPORT_RESULT = re.compile(r"\b(\d+) exported,\s*(\d+) skipped\b")
 _MINUTES_PENDING = re.compile(r"\bminutes:\s*not published yet\b", re.IGNORECASE)
 _DEPLOYMENT_COMPLETE = re.compile(
@@ -100,6 +106,11 @@ class LogSummary:
     minutes_pending: bool = False
     deploy_url: str = ""
     source_problems: list[str] = field(default_factory=list[str])
+    check_failures: list[str] = field(default_factory=list[str])
+    check_evidence: str = ""
+    meeting_failures: list[str] = field(default_factory=list[str])
+    meeting_evidence: str = ""
+    traceback: str = ""
     model_calls: list[ModelCall] = field(default_factory=list[ModelCall])
     events: list[LogEvent] = field(default_factory=list[LogEvent])
 
@@ -135,6 +146,11 @@ class LogSummary:
             "minutes_pending": self.minutes_pending,
             "deploy_url": self.deploy_url,
             "source_problems": list(self.source_problems),
+            "check_failures": list(self.check_failures),
+            "check_evidence": self.check_evidence,
+            "meeting_failures": list(self.meeting_failures),
+            "meeting_evidence": self.meeting_evidence,
+            "traceback": self.traceback,
             "model_calls": [call.to_dict() for call in self.model_calls],
             "events": [
                 {
@@ -232,6 +248,109 @@ def _parse_fallback_call(message: str, at: datetime, source: str) -> ModelCall |
     )
 
 
+def _latest_check_failures(messages: list[str]) -> tuple[list[str], str]:
+    """The last failed check block that listed errors, with its first raw error line."""
+    failed_blocks: list[list[tuple[str, str]]] = []
+    errors: list[tuple[str, str]] = []
+    current_result = ""
+
+    def record_fail() -> None:
+        nonlocal errors
+        if errors:
+            failed_blocks.append(_dedupe_issues(errors))
+            errors = []
+
+    for message in messages:
+        result = _CHECK_RESULT.search(message)
+        if result is not None:
+            outcome = result[1].upper()
+            if current_result == "FAIL" or outcome == "FAIL":
+                record_fail()
+            else:
+                errors = []
+            current_result = outcome
+            continue
+        error = _CHECK_ERROR.search(message)
+        if error is not None:
+            errors.append((error[2].strip(), message))
+    if current_result == "FAIL":
+        record_fail()
+    if not failed_blocks:
+        return [], ""
+    latest = failed_blocks[-1]
+    return [issue for issue, _raw in latest], latest[0][1]
+
+
+def _dedupe_issues(issues: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    seen: set[str] = set()
+    unique: list[tuple[str, str]] = []
+    for message, raw in issues:
+        if message in seen:
+            continue
+        seen.add(message)
+        unique.append((message, raw))
+    return unique
+
+
+def _meeting_failures(messages: list[str]) -> tuple[list[str], str]:
+    """The first failed-meeting line, with a count of the others and its raw evidence."""
+    failed: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for message in messages:
+        match = _MEETING_FAILURE.fullmatch(message)
+        if match is None:
+            continue
+        title = match[1].strip()
+        reason = match[2].strip()
+        if not reason or (title, reason) in seen:
+            continue
+        seen.add((title, reason))
+        failed.append((title, reason, message))
+    if not failed:
+        return [], ""
+    first_title, first_reason, raw = failed[0]
+    summary = f"{first_title} failed: {first_reason}"
+    if len(failed) > 1:
+        summary += f" and {len(failed) - 1} more"
+    return [summary], raw
+
+
+def _traceback_line(lines: list[str] | tuple[str, ...]) -> str:
+    """The last meaningful line of the final Traceback in a log."""
+    active = False
+    candidate = ""
+    for raw in lines:
+        line = raw.rstrip("\r\n").lstrip("\ufeff")
+        if not line.strip():
+            continue
+        stamp = _TIMESTAMP.match(line)
+        message = stamp[2] if stamp is not None else line
+        stripped = message.strip()
+        if _TRACEBACK_START in stripped:
+            active = True
+            candidate = ""
+            continue
+        if not active:
+            continue
+        if (
+            _WEEKLY_EXIT.search(stripped)
+            or _PUBLISH_EXIT.search(stripped)
+            or _DEPLOY_EXIT.search(stripped)
+            or _ROUNDUP_FAILED.search(stripped)
+            or stripped.lower().startswith("source problem:")
+        ):
+            active = False
+            continue
+        if message.startswith((" ", "\t", "~", "^")) or stripped.startswith('File "'):
+            continue
+        if stripped.startswith(
+            ("During handling of the above exception", "The above exception was the direct cause")
+        ):
+            continue
+        candidate = stripped
+    return candidate
+
+
 def parse_log_lines(
     lines: list[str] | tuple[str, ...], *, path: Path | None = None, now: datetime | None = None
 ) -> LogSummary:
@@ -246,6 +365,7 @@ def parse_log_lines(
             pass
     last_at = fallback_time
     source = str(path) if path is not None else "log"
+    messages: list[str] = []
     for raw in lines:
         line = raw.rstrip("\r\n")
         if not line:
@@ -262,6 +382,7 @@ def parse_log_lines(
             message = line.strip()
         if not message:
             continue
+        messages.append(message)
 
         if code := _WEEKLY_EXIT.search(message):
             summary.weekly_exit_code = int(code[1])
@@ -305,6 +426,10 @@ def parse_log_lines(
             call = _parse_fallback_call(message, last_at, source)
         if call is not None:
             summary.model_calls.append(call)
+
+    summary.check_failures, summary.check_evidence = _latest_check_failures(messages)
+    summary.meeting_failures, summary.meeting_evidence = _meeting_failures(messages)
+    summary.traceback = _traceback_line(lines)
 
     if (
         summary.started_at is not None

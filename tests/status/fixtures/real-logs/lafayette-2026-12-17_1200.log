@@ -1,0 +1,40 @@
+CHECK RESULT: PASS
+CHECK RESULT: PASS
+wrote runs\weekly\2026-12-17-roundup\recap.json: 593 claims from 2 meetings
+[receipt] task=roundup body='Board of Education and City Council' provider=ollama model=deepseek-v4.1-flash:1017-cloud secs=60.2 in=38384 out=16915 effort=low secs=60.2 done_reason=stop
+wrote runs\weekly\2026-12-17-roundup\script.txt and runs\weekly\2026-12-17-roundup\script.json
+CHECK RESULT: FAIL
+  line 6 [S2: Public comment covered cemetery remains. One speaker called the rem...] ERROR name: name 'Public' is not in the cited claim(s)
+  line 34 [S1: Councilor Annmarie Jensen voted yes. Councilor Adam Gianola voted n...] ERROR partial_vote: names 1 of the 6 yes voters; name every voter on that side or give only the count
+  line 36 [S2: In the Boulder Valley board's agenda roll call, Jorge Chávez, Alex ...] ERROR name: name 'Boulder' is not in the cited claim(s)
+  line 36 [S2: In the Boulder Valley board's agenda roll call, Jorge Chávez, Alex ...] ERROR name: name 'Valley' is not in the cited claim(s)
+CHECK RESULT: FAIL
+  line 6 [S2: Public comment covered cemetery remains. One speaker called the rem...] ERROR name: name 'Public' is not in the cited claim(s)
+  line 34 [S1: Councilor Annmarie Jensen voted yes. Councilor Adam Gianola voted n...] ERROR partial_vote: names 1 of the 6 yes voters; name every voter on that side or give only the count
+  line 36 [S2: In the Boulder Valley board's agenda roll call, Jorge Chávez, Alex ...] ERROR name: name 'Boulder' is not in the cited claim(s)
+  line 36 [S2: In the Boulder Valley board's agenda roll call, Jorge Chávez, Alex ...] ERROR name: name 'Valley' is not in the cited claim(s)
+[receipt] task=roundup body='Board of Education and City Council' provider=ollama model=deepseek-v4.1-flash:1017-cloud secs=69.3 in=38661 out=18880 effort=low secs=69.3 done_reason=stop
+wrote runs\weekly\2026-12-17-roundup\script.txt and runs\weekly\2026-12-17-roundup\script.json
+CHECK RESULT: FAIL
+  line 12 [S2: Termination came seventy-six days after they reported a commander f...] ERROR name: name 'Termination' is not in the cited claim(s)
+model: ModelReceipt(provider='ollama', model='deepseek-v4.1-flash:1017-cloud', seconds=15.562000000034459, task='roundup', body='Board of Education and City Council', detail='in=27127 out=3814 effort=low secs=15.6 done_reason=stop')
+wrote runs\weekly\2026-12-17-roundup\story-recap.json
+structure: dropped an announcement from the roundup: Moving the historic Lafayette Cemetery to cremains-only burials has cost the cit
+structure: dropped an announcement from the roundup: A packet slide lists five cost items that add up to $815,000, including $200,000
+structure: dropped an announcement from the roundup: Crews moved the old cemetery soils pile, about 300 cubic yards of grave soil, fr
+structure: dropped an announcement from the roundup: Seven of the 15 public speakers addressed the cemetery, and three objected to th
+structure: dropped an announcement from the roundup: Plot holders must sign agreements by Jan. 31, 2027, with 12 cases still listed a
+structure: dropped an announcement from the roundup: Boulder sought the agreement for the Sundance Film Festival, which it expects to
+wrote runs\weekly\2026-12-17-roundup\script-final.txt and runs\weekly\2026-12-17-roundup\script-final.json
+CHECK RESULT: PASS
+wrote runs\weekly\2026-12-17-roundup\title.json: City council adopts rules, caps input at 90 minutes; consent agenda passes
+wrote runs\weekly\2026-12-17-roundup\article.json and runs\weekly\2026-12-17-roundup\article.md
+ROUNDUP: 3 sections, 14 paragraphs, 734 words
+CHECK RESULT: FAIL
+exported: runs\weekly\exported\0017-roundup-December-1-2026-and-December-8-2026
+exported: runs\weekly\exported\0016-roundup-December-1-2026-and-December-8-2026
+skipped item 23 (roundup December 15, 2026): status is review; only published items are exported
+unchanged live\episodes\2026-12-08-lafayette-weekly-roundup.json
+roundup: failed: roundup article stage failed
+2026-12-17T17:36:33 weekly run exit code 1
+2026-12-17T17:36:56 deploy exit code 0

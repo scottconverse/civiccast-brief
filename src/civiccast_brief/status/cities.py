@@ -299,6 +299,7 @@ def _empty_desk() -> dict[str, Any]:
         "last_episode_date": None,
         "roundup_item": None,
         "review_older_than_3d": None,
+        "review_items": [],
         "published_episodes": [],
     }
 
@@ -371,6 +372,7 @@ def _desk_summary(db_path: Path, now: datetime) -> dict[str, Any]:
             "last_episode_date": last_episode,
             "roundup_item": roundup_item,
             "review_older_than_3d": review_old,
+            "review_items": review_items,
             "published_episodes": published_episodes,
         }
     finally:
@@ -438,6 +440,12 @@ def _log_summary(folder: Path, city: str, now: datetime, cache: LogCache) -> dic
             "roundup_status": newest.roundup_status,
             "roundup_detail": newest.roundup_detail,
             "check_result": newest.check_result,
+            "check_failures": list(newest.check_failures),
+            "check_evidence": newest.check_evidence,
+            "meeting_failures": list(newest.meeting_failures),
+            "meeting_evidence": newest.meeting_evidence,
+            "source_problems": list(newest.source_problems),
+            "traceback": newest.traceback,
             "log": str(newest.path or ""),
         }
     last_deploy = None
@@ -510,6 +518,7 @@ class CityData:
     failed_meetings: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     desk_available: bool = False
     desk_error: str = ""
+    review_items: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
 
     def public_dict(self) -> dict[str, Any]:
         return {
@@ -605,6 +614,11 @@ def collect_cities(
             item.review_older_than_3d = cast(
                 dict[str, Any] | None, desk.get("review_older_than_3d")
             )
+            item.review_items = [
+                cast(dict[str, Any], value)
+                for value in _list(desk.get("review_items"))
+                if isinstance(value, dict)
+            ]
             item.published_episodes = [
                 str(value) for value in _list(desk.get("published_episodes")) if value
             ]
