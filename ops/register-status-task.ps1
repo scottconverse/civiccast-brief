@@ -6,7 +6,8 @@
 
 [CmdletBinding()]
 param(
-    [string]$Repo = (Split-Path -Parent $PSScriptRoot),
+    # Default set below: Windows PowerShell 5.1 leaves $PSScriptRoot empty inside param().
+    [string]$Repo = '',
     [string]$Scratch = 'C:\dev\civiccast-brief-scratch',
     [string]$Backups = 'F:\CivicCast-Brief-backups',
     [int]$Port = 8770,
@@ -18,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 
 if ($Port -lt 1 -or $Port -gt 65535) { throw 'Port must be between 1 and 65535.' }
 
+if (-not $Repo) { $Repo = Split-Path -Parent $PSScriptRoot }
 $Repo = (Resolve-Path -LiteralPath $Repo).Path
 $pythonw = Join-Path $Repo '.venv\Scripts\pythonw.exe'
 if (-not (Test-Path -LiteralPath $pythonw -PathType Leaf)) {
@@ -46,7 +48,9 @@ if (-not $edge) {
 
 $serverTaskName = 'CivicCast Brief status'
 $pageTaskName = 'CivicCast Brief status page'
-$me = "$env:USERDOMAIN\$env:USERNAME"
+# The signed-in identity from Windows itself: $env:USERDOMAIN can read WORKGROUP (an SSH
+# session, for one), and Task Scheduler cannot map WORKGROUP\<user> to an account.
+$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 
 $serverArgs = '-m civiccast_brief status --port {0} --host {1} --scratch "{2}" --backups "{3}"' -f `
     $Port, $BindHost, $Scratch, $Backups
