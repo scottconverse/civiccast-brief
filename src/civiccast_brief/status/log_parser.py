@@ -1,0 +1,364 @@
+"""Parse weekly run logs into the facts the mission-control page needs."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+_TIMESTAMP = re.compile(r"^(?:\ufeff)?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\s+(.*)$")
+_LOG_STAMP = re.compile(r"^(?:publish-)?(\d{4}-\d{2}-\d{2})_(\d{4})\.log$")
+_WEEKLY_EXIT = re.compile(r"\bweekly run exit code (-?\d+)\b")
+_PUBLISH_EXIT = re.compile(r"\bpublish exit code (-?\d+)\b")
+_DEPLOY_EXIT = re.compile(r"\bdeploy exit code (-?\d+)\b")
+_ROUNDUP_FAILED = re.compile(r"\broundup: failed:\s*(.+)$")
+_ROUNDUP_DONE = re.compile(r"\broundup: done \((\d+) meetings?\)")
+_ROUNDUP_NOT_MADE = re.compile(r"\broundup: not made \((.+)\)$")
+_ROUNDUP_SKIPPED = re.compile(r"\broundup: skipped \((.+)\)$")
+_CHECK_RESULT = re.compile(r"\bCHECK RESULT:\s*(PASS|FAIL)\b")
+_EXPORT_RESULT = re.compile(r"\b(\d+) exported,\s*(\d+) skipped\b")
+_MINUTES_PENDING = re.compile(r"\bminutes:\s*not published yet\b", re.IGNORECASE)
+_DEPLOYMENT_COMPLETE = re.compile(
+    r"Deployment complete!\s+Take a peek over at\s+(https?://[^\s\"']+)"
+)
+_SOURCE_PROBLEM = re.compile(r"^source problem:\s*(.+)$", re.IGNORECASE)
+_RECEIPT_MARKER = re.compile(r"\[receipt\]|ModelReceipt\(")
+_FALLBACK_MODEL = re.compile(
+    r"\bmodel\s+([^\s,)]+)\s+fallback_from=claude:([^\s,)]+)", re.IGNORECASE
+)
+_FALLBACK_SECONDS = re.compile(r"\((\d+(?:\.\d+)?)s,")
+
+
+def log_started_at(path: Path) -> datetime:
+    """A log's start time from its filename, else its modified time, in local time."""
+    match = _LOG_STAMP.match(path.name)
+    if match is not None:
+        try:
+            return datetime.strptime(f"{match[1]} {match[2]}", "%Y-%m-%d %H%M").astimezone()
+        except ValueError:
+            pass
+    return datetime.fromtimestamp(path.stat().st_mtime).astimezone()
+
+
+@dataclass(frozen=True)
+class ModelCall:
+    """One model call found in a log receipt."""
+
+    at: datetime
+    provider: str
+    model: str
+    task: str
+    seconds: float
+    tokens_in: int
+    tokens_out: int
+    fallback: bool
+    source: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "at": self.at.isoformat(),
+            "provider": self.provider,
+            "model": self.model,
+            "task": self.task,
+            "seconds": self.seconds,
+            "tokens_in": self.tokens_in,
+            "tokens_out": self.tokens_out,
+            "fallback": self.fallback,
+            "source": self.source,
+        }
+
+
+@dataclass(frozen=True)
+class LogEvent:
+    """A run or deploy event for the activity timeline."""
+
+    at: datetime
+    kind: str
+    ok: bool
+    label: str
+    city: str = ""
+    detail: str = ""
+
+
+@dataclass
+class LogSummary:
+    """What one weekly or publish log says."""
+
+    path: Path | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    weekly_exit_code: int | None = None
+    publish_exit_code: int | None = None
+    deploy_exit_code: int | None = None
+    roundup_status: str = ""
+    roundup_detail: str = ""
+    roundup_meetings: int | None = None
+    check_result: str = ""
+    exported: int | None = None
+    skipped: int | None = None
+    minutes_pending: bool = False
+    deploy_url: str = ""
+    source_problems: list[str] = field(default_factory=list[str])
+    model_calls: list[ModelCall] = field(default_factory=list[ModelCall])
+    events: list[LogEvent] = field(default_factory=list[LogEvent])
+
+    @property
+    def run_exit_code(self) -> int | None:
+        if self.weekly_exit_code is not None:
+            return self.weekly_exit_code
+        return self.publish_exit_code
+
+    @property
+    def failed(self) -> bool:
+        run_code = self.run_exit_code
+        return bool(
+            (run_code is not None and run_code != 0)
+            or (self.deploy_exit_code is not None and self.deploy_exit_code != 0)
+            or self.roundup_status == "failed"
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "path": str(self.path) if self.path else None,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "finished_at": self.finished_at.isoformat() if self.finished_at else None,
+            "weekly_exit_code": self.weekly_exit_code,
+            "publish_exit_code": self.publish_exit_code,
+            "deploy_exit_code": self.deploy_exit_code,
+            "roundup_status": self.roundup_status,
+            "roundup_detail": self.roundup_detail,
+            "roundup_meetings": self.roundup_meetings,
+            "check_result": self.check_result,
+            "exported": self.exported,
+            "skipped": self.skipped,
+            "minutes_pending": self.minutes_pending,
+            "deploy_url": self.deploy_url,
+            "source_problems": list(self.source_problems),
+            "model_calls": [call.to_dict() for call in self.model_calls],
+            "events": [
+                {
+                    "at": event.at.isoformat(),
+                    "kind": event.kind,
+                    "ok": event.ok,
+                    "label": event.label,
+                    "city": event.city,
+                    "detail": event.detail,
+                }
+                for event in self.events
+            ],
+        }
+
+
+def _local_moment(text: str) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment.astimezone() if moment.tzinfo is None else moment
+
+
+def _field(text: str, name: str) -> str:
+    """Read a ``name=value`` or ``name='value'`` field from a receipt line."""
+    match = re.search(rf"\b{re.escape(name)}=(?:'([^']*)'|([^\s,)]+))", text)
+    if match is None:
+        return ""
+    return next((part for part in match.groups() if part is not None), "").strip()
+
+
+def _number(text: str, name: str) -> float | None:
+    value = _field(text, name)
+    if not value:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def _int(text: str, name: str) -> int:
+    match = re.search(rf"\b{re.escape(name)}=(\d+)", text)
+    return int(match[1]) if match else 0
+
+
+def _parse_model_call(message: str, at: datetime, source: str) -> ModelCall | None:
+    if not _RECEIPT_MARKER.search(message):
+        return None
+    provider = _field(message, "provider")
+    model = _field(message, "model")
+    if not provider or not model:
+        return None
+    seconds = _number(message, "seconds")
+    if seconds is None:
+        seconds = _number(message, "secs")
+    if seconds is None:
+        seconds = 0.0
+    task = _field(message, "task")
+    tokens_in = _int(message, "in")
+    tokens_out = _int(message, "out")
+    detail = _field(message, "detail")
+    fallback = "fallback_from=claude:" in message.lower() or "fallback" in detail.lower()
+    return ModelCall(
+        at=at,
+        provider=provider.lower(),
+        model=model,
+        task=task,
+        seconds=max(0.0, seconds),
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        fallback=fallback,
+        source=source,
+    )
+
+
+def _parse_fallback_call(message: str, at: datetime, source: str) -> ModelCall | None:
+    match = _FALLBACK_MODEL.search(message)
+    if match is None:
+        return None
+    model = match[1]
+    seconds_match = _FALLBACK_SECONDS.search(message)
+    seconds = float(seconds_match[1]) if seconds_match else 0.0
+    provider = "ollama" if "deepseek" in model.lower() else "claude"
+    return ModelCall(
+        at=at,
+        provider=provider,
+        model=model,
+        task="article" if "skill run" in message.lower() else "",
+        seconds=max(0.0, seconds),
+        tokens_in=0,
+        tokens_out=0,
+        fallback=True,
+        source=source,
+    )
+
+
+def parse_log_lines(
+    lines: list[str] | tuple[str, ...], *, path: Path | None = None, now: datetime | None = None
+) -> LogSummary:
+    """Parse a complete weekly/publish log. ``now`` is used only for missing line times."""
+    summary = LogSummary(path=path)
+    fallback_time = (now or datetime.now().astimezone()).astimezone()
+    if path is not None:
+        try:
+            summary.started_at = log_started_at(path)
+            fallback_time = summary.started_at
+        except OSError:
+            pass
+    last_at = fallback_time
+    source = str(path) if path is not None else "log"
+    for raw in lines:
+        line = raw.rstrip("\r\n")
+        if not line:
+            continue
+        stamp = _TIMESTAMP.match(line)
+        if stamp is not None:
+            parsed = _local_moment(stamp[1])
+            if parsed is not None:
+                last_at = parsed
+                if summary.started_at is None:
+                    summary.started_at = parsed
+            message = stamp[2].strip()
+        else:
+            message = line.strip()
+        if not message:
+            continue
+
+        if code := _WEEKLY_EXIT.search(message):
+            summary.weekly_exit_code = int(code[1])
+            summary.finished_at = last_at
+        elif code := _PUBLISH_EXIT.search(message):
+            summary.publish_exit_code = int(code[1])
+            summary.finished_at = last_at
+        elif code := _DEPLOY_EXIT.search(message):
+            summary.deploy_exit_code = int(code[1])
+            summary.finished_at = last_at
+        elif failed := _ROUNDUP_FAILED.search(message):
+            summary.roundup_status = "failed"
+            summary.roundup_detail = failed[1].strip()
+            summary.roundup_meetings = None
+        elif done := _ROUNDUP_DONE.search(message):
+            summary.roundup_status = "done"
+            summary.roundup_meetings = int(done[1])
+            summary.roundup_detail = done[0].strip()
+        elif not_made := _ROUNDUP_NOT_MADE.search(message):
+            summary.roundup_status = "not_made"
+            summary.roundup_detail = not_made[1].strip()
+            summary.roundup_meetings = None
+        elif skipped := _ROUNDUP_SKIPPED.search(message):
+            summary.roundup_status = "skipped"
+            summary.roundup_detail = skipped[1].strip()
+            summary.roundup_meetings = None
+        elif check := _CHECK_RESULT.search(message):
+            summary.check_result = check[1].upper()
+        elif exported := _EXPORT_RESULT.search(message):
+            summary.exported = int(exported[1])
+            summary.skipped = int(exported[2])
+        elif _MINUTES_PENDING.search(message):
+            summary.minutes_pending = True
+        elif deploy := _DEPLOYMENT_COMPLETE.search(message):
+            summary.deploy_url = deploy[1].rstrip(".,)")
+        elif problem := _SOURCE_PROBLEM.search(message):
+            summary.source_problems.append(problem[1].strip())
+
+        call = _parse_model_call(message, last_at, source)
+        if call is None:
+            call = _parse_fallback_call(message, last_at, source)
+        if call is not None:
+            summary.model_calls.append(call)
+
+    if (
+        summary.started_at is not None
+        and summary.finished_at is None
+        and (summary.deploy_exit_code is not None or summary.deploy_url)
+    ):
+        # A log without a wrapper exit is still useful; the last known line marks its finish.
+        summary.finished_at = last_at
+    _append_events(summary)
+    return summary
+
+
+def _append_events(summary: LogSummary) -> None:
+    at = summary.finished_at or summary.started_at
+    if at is None:
+        return
+    path = summary.path
+    city = ""
+    is_publish = False
+    if path is not None:
+        is_publish = path.name.startswith("publish-")
+        for part in path.parts:
+            if part.startswith("weekly-"):
+                city = "longmont" if part == "weekly-real" else part.removeprefix("weekly-")
+                break
+    code = summary.run_exit_code
+    if code is not None:
+        summary.events.append(
+            LogEvent(
+                at=summary.started_at or at,
+                kind="run",
+                ok=code == 0,
+                label=f"{'Publish' if is_publish else 'Weekly'} run exit {code}",
+                city=city,
+                detail=str(path or ""),
+            )
+        )
+    if summary.deploy_exit_code is not None:
+        summary.events.append(
+            LogEvent(
+                at=at,
+                kind="deploy",
+                ok=summary.deploy_exit_code == 0,
+                label=f"Deploy exit {summary.deploy_exit_code}",
+                city=city,
+                detail=summary.deploy_url,
+            )
+        )
+
+
+def parse_log_file(path: Path, *, now: datetime | None = None) -> LogSummary:
+    """Read one log file, decoding replacement characters rather than failing."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return LogSummary(path=path, started_at=log_started_at(path) if path.exists() else now)
+    return parse_log_lines(text.splitlines(), path=path, now=now)

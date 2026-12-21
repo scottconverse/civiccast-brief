@@ -8,6 +8,9 @@
 
     python -m civiccast_brief tools [--test-video URL]
 
+    python -m civiccast_brief status [--port 8770] [--host 127.0.0.1]
+        [--scratch PATH] [--backups PATH]
+
     python -m civiccast_brief evidence (--meeting ID | --video VIDEO_ID) [--db PATH]
         [--check DRAFT.txt] [--out FILE.json]
 
@@ -201,6 +204,32 @@ def _evidence(args: argparse.Namespace) -> int:
     return 0
 
 
+def _port(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a port number: {text!r}") from exc
+    if not 0 <= value <= 65535:
+        raise argparse.ArgumentTypeError(f"port out of range: {value}")
+    return value
+
+
+def _status(args: argparse.Namespace) -> int:
+    from civiccast_brief.status import StatusConfig, serve
+
+    config = StatusConfig(
+        scratch=args.scratch.expanduser(),
+        backups=args.backups.expanduser(),
+    )
+    shown_host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    print(
+        f"status dashboard: http://{shown_host}:{args.port}/  (Ctrl+C to stop)",
+        flush=True,
+    )
+    serve(config, host=args.host, port=args.port)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m civiccast_brief")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -238,6 +267,30 @@ def main(argv: list[str] | None = None) -> int:
         help="a public YouTube meeting video with captions (default: $CIVICCAST_RECORD_TEST_VIDEO)",
     )
     cmd.set_defaults(run=_tools)
+    cmd = commands.add_parser(
+        "status", help="run the read-only CivicCast Brief mission-control dashboard"
+    )
+    cmd.add_argument(
+        "--port", type=_port, default=8770, help="local web port (default: %(default)s)"
+    )
+    cmd.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="interface to bind; loopback by default (default: %(default)s)",
+    )
+    cmd.add_argument(
+        "--scratch",
+        type=Path,
+        default=Path(r"C:\dev\civiccast-brief-scratch"),
+        help="city working-folder root (default: %(default)s)",
+    )
+    cmd.add_argument(
+        "--backups",
+        type=Path,
+        default=Path(r"F:\CivicCast-Brief-backups"),
+        help="backup root (default: %(default)s)",
+    )
+    cmd.set_defaults(run=_status)
     cmd = commands.add_parser("evidence", help="what the record holds for one meeting")
     which = cmd.add_mutually_exclusive_group(required=True)
     which.add_argument("--meeting", type=int, help="the meeting's id in the record")
@@ -247,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     cmd.add_argument("--out", type=Path, help="write the full result here as JSON")
     cmd.set_defaults(run=_evidence)
 
-    from civiccast_brief.citybuild.cli import add_commands
+    from civiccast_brief.citybuild.cli import add_commands  # pyright: ignore[reportUnknownVariableType]
 
     add_commands(commands)
     args = parser.parse_args(argv)

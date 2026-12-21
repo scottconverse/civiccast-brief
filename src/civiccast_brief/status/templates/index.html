@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>CivicCast Brief | Mission Control</title>
+  <link rel="stylesheet" href="/static/status.css">
+  <script src="/static/status.js" defer></script>
+</head>
+<body>
+  <div class="ambient-grid" aria-hidden="true"></div>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">CC</span>
+      <div>
+        <p class="eyebrow">Mission control</p>
+        <h1>CivicCast Brief</h1>
+      </div>
+    </div>
+
+    <div class="overall" id="overall" data-level="amber" role="status" aria-live="polite">
+      <span class="status-light" aria-hidden="true"><span class="status-core"></span></span>
+      <div class="overall-copy">
+        <span class="eyebrow">Overall status</span>
+        <strong id="overall-reason">Collecting status data</strong>
+      </div>
+    </div>
+
+    <dl class="header-facts">
+      <div>
+        <dt>Machine</dt>
+        <dd id="machine-name">—</dd>
+      </div>
+      <div>
+        <dt>Local time</dt>
+        <dd id="clock" class="mono">--:--:--</dd>
+      </div>
+      <div>
+        <dt>Freshness</dt>
+        <dd id="freshness" class="freshness">starting</dd>
+      </div>
+      <div class="next-run-fact">
+        <dt>Next scheduled run</dt>
+        <dd id="next-run">Checking schedule</dd>
+      </div>
+    </dl>
+  </header>
+
+  <div class="stale-banner" id="stale-banner" role="status" aria-live="polite" hidden>
+    <span class="stale-dot" aria-hidden="true"></span>
+    <span id="stale-text">Status API not answering — showing the last snapshot.</span>
+  </div>
+
+  <main>
+    <section class="panel problems-panel" id="problems-panel" aria-labelledby="problems-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">Attention queue</p>
+          <h2 id="problems-title">Problems</h2>
+        </div>
+        <span class="count-pill" id="problem-count">Checking</span>
+      </div>
+      <div class="problems-list" id="problems-list" aria-live="polite">
+        <p class="calm-line">Loading status checks…</p>
+      </div>
+    </section>
+
+    <section class="cities-section" aria-labelledby="cities-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Eight Colorado cities</p>
+          <h2 id="cities-title">Cities</h2>
+        </div>
+        <p class="section-note">Runs, editorial queue, roundups, deploys and public sites</p>
+      </div>
+      <div class="cities-grid" id="cities-grid" aria-live="polite">
+        <p class="calm-line panel">Loading city cards…</p>
+      </div>
+    </section>
+
+    <section class="panel timeline-panel" id="timeline-panel" aria-labelledby="timeline-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">Seven days back and ahead</p>
+          <h2 id="timeline-title">Activity timeline</h2>
+        </div>
+        <div class="legend" aria-label="Timeline legend">
+          <span><i class="legend-dot run"></i>Run</span>
+          <span><i class="legend-dot deploy"></i>Deploy</span>
+          <span><i class="legend-dot backup"></i>Backup</span>
+          <span><i class="legend-dot future"></i>Next run</span>
+        </div>
+      </div>
+      <div id="timeline-content" class="timeline-content">
+        <p class="calm-line">Loading activity…</p>
+      </div>
+    </section>
+
+    <div class="dashboard-grid">
+      <section class="panel" id="machine-panel" aria-labelledby="machine-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Whole PC</p>
+            <h2 id="machine-title">Machine</h2>
+          </div>
+          <span class="note-pill">GPU shared with TownCompute</span>
+        </div>
+        <div id="machine-content" class="machine-content">
+          <p class="calm-line">Loading machine gauges…</p>
+        </div>
+        <p class="panel-footnote">Metrics show total machine use, not CivicCast's share.</p>
+      </section>
+
+      <section class="panel" id="models-panel" aria-labelledby="models-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Log receipts</p>
+            <h2 id="models-title">Model usage</h2>
+          </div>
+          <span class="note-pill" id="model-note">Today · 7d · 30d</span>
+        </div>
+        <div id="models-content" class="models-content">
+          <p class="calm-line">Loading model receipts…</p>
+        </div>
+      </section>
+    </div>
+
+    <div class="dashboard-grid">
+      <section class="panel" id="output-panel" aria-labelledby="output-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Published work</p>
+            <h2 id="output-title">Output</h2>
+          </div>
+          <span class="note-pill" id="output-note">Last 8 weeks</span>
+        </div>
+        <div id="output-content">
+          <p class="calm-line">Loading output totals…</p>
+        </div>
+      </section>
+
+      <section class="panel" id="audience-panel" aria-labelledby="audience-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Cloudflare RUM + D1</p>
+            <h2 id="audience-title">Audience</h2>
+          </div>
+          <span class="note-pill" id="audience-note">Visitors · pageviews · subscribers</span>
+        </div>
+        <div id="audience-content">
+          <p class="calm-line">Loading audience…</p>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel" id="backups-panel" aria-labelledby="backups-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">Nightly recovery</p>
+          <h2 id="backups-title">Backups</h2>
+        </div>
+        <span class="note-pill" id="backup-note">Read-only view</span>
+      </div>
+      <div id="backups-content">
+        <p class="calm-line">Loading backup state…</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="page-footer">
+    <span>Read-only snapshot</span>
+    <span>Collector refreshes every 60 s</span>
+    <span>Page polls every 30 s</span>
+    <span>No city files are changed</span>
+  </footer>
+
+  <noscript>
+    <div class="noscript">JavaScript is required to display and refresh the live mission-control panels.</div>
+  </noscript>
+</body>
+</html>
