@@ -684,6 +684,7 @@ def _add_run_routes(
     *,
     editable: bool,
     allow_schedule: bool = True,
+    external_runs: bool = False,
 ) -> None:
     """The Weekly job page: last run, next run, Run now, each run's output.
 
@@ -772,7 +773,7 @@ def _add_run_routes(
     async def run_now(request: Request) -> Response:
         if await read_form(request) is None:
             return bad_token()
-        if not allow_schedule:
+        if external_runs:
             return runs_page(
                 error="This city's weekly job runs from its own Windows task, so the desk does not start it.",
                 code=409,
@@ -814,7 +815,7 @@ def _add_run_routes(
         """Run the weekly job's command for just the newest meeting, for the desk to watch."""
         if await read_form(request) is None:
             return bad_token()
-        if not allow_schedule:
+        if external_runs:
             return runs_page(
                 error="This city's weekly job runs from its own Windows task, so the desk does not start it.",
                 code=409,
@@ -845,6 +846,7 @@ def make_desk_app(
     cities: Callable[[], list[tuple[str, str]]] | None = None,
     current: str = "",
     allow_schedule: bool = True,
+    external_runs: bool = False,
     newsletter_source_dir: str | Path | None = None,
     newsletter_test_transport: Callable | None = None,
 ) -> FastAPI:
@@ -1033,6 +1035,7 @@ def make_desk_app(
             bad_token,
             editable=plain_weekly,
             allow_schedule=allow_schedule,
+            external_runs=external_runs,
         )
 
     from civiccast_brief.review.newsletter_routes import add_routes as add_newsletter_routes
@@ -1492,7 +1495,7 @@ def make_desk_app(
 
     @app.get("/sources/find", response_class=HTMLResponse)
     def find_page(request: Request) -> HTMLResponse:
-        form = _city_names(state.city_dir, state.store.path.parent)
+        form = _city_names(state.city_dir)
         # The hub links here after "Add a city", with the name and state it was given.
         name = request.query_params.get("name", "").strip()
         region = request.query_params.get("state", "").strip()
@@ -1591,7 +1594,7 @@ def make_desk_app(
                 "find.html",
                 status=400,
                 title="Find sources",
-                form=_city_names(state.city_dir, state.store.path.parent),
+                form=_city_names(state.city_dir),
                 found=None,
                 error_field="",
                 error="That search is no longer kept. Search again, then add.",
@@ -1604,7 +1607,7 @@ def make_desk_app(
                 "find.html",
                 status=400,
                 title="Find sources",
-                form=_city_names(state.city_dir, state.store.path.parent),
+                form=_city_names(state.city_dir),
                 found=found,
                 search_id=search_id,
                 bodies=_body_choices(found, state.city_dir),
@@ -1679,7 +1682,7 @@ def make_desk_app(
                 "find.html",
                 status=400,
                 title="Find sources",
-                form=_city_names(state.city_dir, state.store.path.parent),
+                form=_city_names(state.city_dir),
                 found=None,
                 error_field="",
                 error="That search is no longer kept. Search again, then add.",
@@ -1690,7 +1693,7 @@ def make_desk_app(
                 "find.html",
                 status=400,
                 title="Find sources",
-                form=_city_names(state.city_dir, state.store.path.parent),
+                form=_city_names(state.city_dir),
                 found=found,
                 search_id=search_id,
                 bodies=_body_choices(found, state.city_dir),
@@ -1903,6 +1906,7 @@ def city_desk(
     cities: Callable[[], list[tuple[str, str]]] | None = None,
     current: str = "",
     allow_schedule: bool = True,
+    external_runs: bool = False,
 ) -> tuple[FastAPI, Station]:
     """One city's plain desk and its weekly-job Station, built the same way everywhere.
 
@@ -1924,6 +1928,7 @@ def city_desk(
         cities=cities,
         current=current,
         allow_schedule=allow_schedule,
+        external_runs=external_runs,
     )
     return app, station
 

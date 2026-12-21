@@ -51,6 +51,9 @@ class RecordingStation:
     def stop(self, timeout: float = 5.0) -> None:
         self.stopped += 1
 
+    def run_now(self):
+        return 1
+
     def set_publish(self, steps) -> None:
         self.publish_steps = [list(step) for step in steps]
 
@@ -340,3 +343,26 @@ def test_weekly_layout_desk_never_starts_the_weekly_job(tmp_path, fake_station):
     lines: list[str] = []
     assert run_due(cities, out=lines.append, station_for=pytest.fail) == 0
     assert lines == ["longmont: runs from its own Windows task"]
+
+
+def test_the_setup_test_skips_weekly_run_cities(tmp_path, fake_station):
+    cities = tmp_path / "cities"
+    write_weekly_city(
+        cities, "weekly-real", "longmont", name="Longmont", title="T", slug="longmont"
+    )
+    app = make_hub_app(tmp_path / "hub.db", cities)
+    with anon(app) as client:
+        sign_up(client, app)
+        client.post("/setup/test", data={"token": app.state.hub.token}, follow_redirects=False)
+        assert app.state.hub.test_jobs.status() == []
+
+
+def test_no_schedule_still_lets_the_editor_run_a_plain_city(tmp_path, fake_station):
+    cities = tmp_path / "cities"
+    write_plain_city(cities, "alpha", name="Alpha City", title="A", schedule_on=True)
+    app = make_hub_app(tmp_path / "hub.db", cities, no_schedule=True)
+    with anon(app) as client:
+        sign_up(client, app)
+        token = app.state.hub.desks["alpha"].app.state.desk.token
+        reply = client.post("/c/alpha/runs/now", data={"token": token}, follow_redirects=False)
+        assert reply.status_code == 303, reply.text

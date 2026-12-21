@@ -352,6 +352,7 @@ class Hub:
                 cities=self.switcher,
                 current=slug,
                 allow_schedule=allow_schedule,
+                external_runs=layout.weekly_run,
             )
         except (ReviewError, StationError, OSError, sqlite3.Error):
             store.close()
@@ -1157,7 +1158,9 @@ def make_hub_app(
         form = await read_form(request)
         if form is None:
             return bad_token()
-        hub.test_jobs.start(city_specs())
+        # A weekly-run city runs from its own Windows task; the wizard does not start it.
+        weekly = {layout.slug for layout in hub.layouts() if layout.weekly_run}
+        hub.test_jobs.start([spec for spec in city_specs() if spec.slug not in weekly])
         return _redirect("/setup/test")
 
     # ----- the Every week step --------------------------------------------------------------
