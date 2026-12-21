@@ -61,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--cities",
         type=Path,
-        help="a folder of cities, each holding city/ and desk.db; one desk, several cities",
+        help="a folder of cities, plain or weekly-run layout; one desk, several cities",
     )
     run.add_argument(
         "--work",
@@ -70,6 +70,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument(
         "--port", type=_port, default=DEFAULT_PORT, help=f"port (default {DEFAULT_PORT})"
+    )
+    run.add_argument(
+        "--no-schedule",
+        action="store_true",
+        help="for --cities: do not run any city's weekly job on its in-process schedule",
     )
 
     export = commands.add_parser("export", help="write published items to a folder")
@@ -90,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "serve":
-        return _serve(args.db, args.city, args.port, args.work, args.cities)
+        return _serve(args.db, args.city, args.port, args.work, args.cities, args.no_schedule)
     if args.command == "run-due":
         return _run_due(args.cities)
     return _export(args.db, args.out)
@@ -115,6 +120,7 @@ def _serve(
     port: int,
     work: Path | None = None,
     cities: Path | None = None,
+    no_schedule: bool = False,
 ) -> int:
     if cities is not None:
         if city is not None or work is not None:
@@ -141,7 +147,7 @@ def _serve(
     try:
         if cities is not None:
             cities.mkdir(parents=True, exist_ok=True)
-            app = make_hub_app(db, cities)
+            app = make_hub_app(db, cities, no_schedule=no_schedule)
             print(f"editor desk: http://{BIND_HOST}:{port}/  (Ctrl+C to stop)", flush=True)
             serve(app, port)
             return 0

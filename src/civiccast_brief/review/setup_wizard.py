@@ -126,10 +126,11 @@ class CitySpec:
     slug: str
     folder: Path
     setup: CitySetup
+    city_folder: Path | None = None
 
     @property
     def city_dir(self) -> Path:
-        return self.folder / "city"
+        return self.city_folder if self.city_folder is not None else self.folder / "city"
 
 
 # ----- the Cities textarea -------------------------------------------------------------------
@@ -195,14 +196,14 @@ def parse_cities(text: str) -> tuple[list[ParsedCity], list[LineError]]:
 
 
 def write_setup(folder: str | Path, setup: CitySetup) -> Path:
-    """Save ``setup.json`` in the city's slug folder (``DIR/<slug>/``)."""
+    """Save ``setup.json`` in the city's desk folder."""
     out = Path(folder) / SETUP_NAME
     data = {"name": setup.name, "state": setup.state, "website": setup.website}
     out.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return out
 
 
-def read_setup(folder: str | Path) -> CitySetup:
+def read_setup(folder: str | Path, *, city_dir: str | Path | None = None) -> CitySetup:
     """The typed values, else the name and state from the city's own files."""
     folder = Path(folder)
     name = state = website = ""
@@ -215,10 +216,10 @@ def read_setup(folder: str | Path) -> CitySetup:
         state = str(data.get("state") or "").strip()
         website = str(data.get("website") or "").strip()
     if not name or not state:
-        city_dir = folder / "city"
+        source_dir = Path(city_dir) if city_dir is not None else folder / "city"
         for file_name in ("city.json", "roster.json"):
             try:
-                own = json.loads((city_dir / file_name).read_text(encoding="utf-8"))
+                own = json.loads((source_dir / file_name).read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
             if isinstance(own, dict):

@@ -1,9 +1,10 @@
 """``python -m civiccast_brief.review run-due --cities DIR``: the Windows task's command.
 
-For each city folder, in order, build its Station the same way the desk does and start its
-weekly run when one is due. The run happens in this thread (``Station.run_once`` through
-``tick``) and the command waits for it, so the next city starts only when this one is done and
-the scheduled task never leaves runs behind it.
+For each resolved city layout, in order, build its Station the same way the desk does and
+start its weekly run when one is due. Both ``DIR/<slug>/`` and weekly run folders work. The
+run happens in this thread (``Station.run_once`` through ``tick``) and the command waits for
+it, so the next city starts only when this one is done and the scheduled task never leaves
+runs behind it.
 
 Nothing else is started: a city whose schedule is off is skipped, a city with a broken
 weekly.json is reported and skipped, and a city another run is already working (an open desk)
@@ -17,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from civiccast_brief.review import weekly_job
-from civiccast_brief.review.hub import city_slugs
+from civiccast_brief.review.hub import resolve_cities
 from civiccast_brief.review.web import city_station
 from civiccast_brief.station.runner import Station
 
@@ -38,9 +39,12 @@ def run_due(
 ) -> int:
     """Run every city that is due, one at a time. Returns 0 unless the command itself failed."""
     cities = Path(cities_dir)
-    for slug in city_slugs(cities):
-        folder = cities / slug
-        city_dir = folder / "city"
+    for layout in resolve_cities(cities):
+        slug = layout.slug
+        if layout.weekly_run:
+            out(f"{slug}: runs from its own Windows task")
+            continue
+        city_dir = layout.city_dir
         try:
             settings = weekly_job.load(city_dir)
         except weekly_job.WeeklyJobError as exc:
@@ -50,9 +54,7 @@ def run_due(
             out(f"{slug}: schedule off")
             continue
         try:
-            station = station_for(
-                folder / "desk.db", city_dir, weekly_work=folder / "runs" / "weekly"
-            )
+            station = station_for(layout.db, city_dir, weekly_work=layout.weekly_work)
             out(_run_city(slug, station))
         except Exception as exc:  # noqa: BLE001 - one city's failure must not stop the rest
             out(f"{slug}: failed: {_one_line(exc)}")

@@ -533,11 +533,11 @@ def _default_fetcher() -> Any:
 MAX_SEARCHES = 5
 
 
-def _city_names(city_dir: Path | None) -> dict[str, str]:
+def _city_names(city_dir: Path | None, setup_folder: Path | None = None) -> dict[str, str]:
     """The city's name, state and website, to start the find form.
 
     ``city.json`` and ``roster.json`` hold them once the city is built; a new city has neither
-    yet, so its ``setup.json`` (in the city folder's parent) fills whatever is still missing.
+    yet, so its ``setup.json`` (in the desk folder) fills whatever is still missing.
     """
     out: dict[str, str] = {}
     if city_dir is None:
@@ -554,7 +554,8 @@ def _city_names(city_dir: Path | None) -> dict[str, str]:
     for key in ("name", "state", "website"):
         if out.get(key):
             continue
-        value = getattr(setup_wizard.read_setup(city_dir.parent), key, "")
+        folder = setup_folder if setup_folder is not None else city_dir.parent
+        value = getattr(setup_wizard.read_setup(folder, city_dir=city_dir), key, "")
         if value:
             out[key] = value
     return out
@@ -682,12 +683,15 @@ def _add_run_routes(
     bad_token: Callable[[], Response],
     *,
     editable: bool,
+    allow_schedule: bool = True,
+    external_runs: bool = False,
 ) -> None:
     """The Weekly job page: last run, next run, Run now, each run's output.
 
     ``editable`` is True in the plain desk, where the Schedule form writes the city's
     weekly.json and updates the running station. In the station the schedule comes from
-    station.json, so the page shows it read-only.
+    station.json, so the page shows it read-only. ``allow_schedule`` keeps a weekly run
+    folder's Windows-scheduled job from being turned on inside the hub.
     """
 
     def weekly_settings() -> tuple[weekly_job.WeeklyJob, str]:
@@ -769,6 +773,11 @@ def _add_run_routes(
     async def run_now(request: Request) -> Response:
         if await read_form(request) is None:
             return bad_token()
+        if external_runs:
+            return runs_page(
+                error="This city's weekly job runs from its own Windows task, so the desk does not start it.",
+                code=409,
+            )
         started = await run_in_threadpool(station.run_now)
         return _redirect("/runs?notice=" + ("started" if started is not None else "busy"))
 
@@ -797,7 +806,7 @@ def _add_run_routes(
         station.reconfigure(
             steps=weekly_job.job_steps(job, state.city_dir, state.store.path, state.weekly_work),
             schedule=job.schedule,
-            scheduled=job.enabled,
+            scheduled=job.enabled and allow_schedule,
         )
         return _redirect("/runs?notice=saved")
 
@@ -806,6 +815,11 @@ def _add_run_routes(
         """Run the weekly job's command for just the newest meeting, for the desk to watch."""
         if await read_form(request) is None:
             return bad_token()
+        if external_runs:
+            return runs_page(
+                error="This city's weekly job runs from its own Windows task, so the desk does not start it.",
+                code=409,
+            )
         if state.city_dir is None or state.weekly_work is None:
             return runs_page(
                 error="The weekly job needs the desk started with a city folder.", code=400
@@ -831,6 +845,8 @@ def make_desk_app(
     weekly_work: str | Path | None = None,
     cities: Callable[[], list[tuple[str, str]]] | None = None,
     current: str = "",
+    allow_schedule: bool = True,
+    external_runs: bool = False,
     newsletter_source_dir: str | Path | None = None,
     newsletter_test_transport: Callable | None = None,
 ) -> FastAPI:
@@ -1011,7 +1027,16 @@ def make_desk_app(
         if station is not None and not plain_weekly:
             # Only the station has publish steps; the plain desk publishes each brief that passes.
             state.on_public_change = station.request_publish
-        _add_run_routes(app, state, station, read_form, bad_token, editable=plain_weekly)
+        _add_run_routes(
+            app,
+            state,
+            station,
+            read_form,
+            bad_token,
+            editable=plain_weekly,
+            allow_schedule=allow_schedule,
+            external_runs=external_runs,
+        )
 
     from civiccast_brief.review.newsletter_routes import add_routes as add_newsletter_routes
 
@@ -1841,12 +1866,15 @@ def city_station(
     city_dir: str | Path,
     *,
     weekly_work: str | Path,
+    allow_schedule: bool = True,
 ) -> Station:
     """One city's Station, built the same way everywhere.
 
     The hub's per-city desks, ``review serve --city`` and ``review run-due`` all come through
     here, so all three read weekly.json and site.json the same way and get the same steps. A
-    broken weekly.json starts the station with the schedule off, as ``_serve`` always has."""
+    broken weekly.json starts the station with the schedule off, as ``_serve`` always has.
+    ``allow_schedule=False`` keeps the in-process schedule off while leaving Run now and the
+    publish queue working."""
     weekly_work = Path(weekly_work)
     weekly_work.mkdir(parents=True, exist_ok=True)
     settings = weekly_job.DEFAULT
@@ -1862,7 +1890,7 @@ def city_station(
         weekly_job.job_steps(settings, city_dir, db, weekly_work),
         settings.schedule,
         cwd=Path(db).parent,
-        scheduled=settings.enabled,
+        scheduled=settings.enabled and allow_schedule,
         publish=site_settings.publish_steps(site, city_dir, db, weekly_work),
     )
 
@@ -1877,13 +1905,17 @@ def city_desk(
     writer: desk.Writer | None = None,
     cities: Callable[[], list[tuple[str, str]]] | None = None,
     current: str = "",
+    allow_schedule: bool = True,
+    external_runs: bool = False,
 ) -> tuple[FastAPI, Station]:
     """One city's plain desk and its weekly-job Station, built the same way everywhere.
 
     ``review serve --city`` and the hub's per-city desks both come through here, so the two
     read weekly.json, make the Station and mount the desk with the same code. The Station
     itself comes from :func:`city_station`, which ``review run-due`` also uses."""
-    station = city_station(store.path, city_dir, weekly_work=weekly_work)
+    station = city_station(
+        store.path, city_dir, weekly_work=weekly_work, allow_schedule=allow_schedule
+    )
     app = make_desk_app(
         store,
         city_dir=city_dir,
@@ -1895,6 +1927,8 @@ def city_desk(
         weekly_work=weekly_work,
         cities=cities,
         current=current,
+        allow_schedule=allow_schedule,
+        external_runs=external_runs,
     )
     return app, station
 
@@ -1903,4 +1937,4 @@ def serve(app: FastAPI, port: int = DEFAULT_PORT) -> None:
     """Run the desk on 127.0.0.1 until Ctrl+C."""
     import uvicorn
 
-    uvicorn.run(app, host=BIND_HOST, port=port, log_level="warning")
+    uvicorn.run(app, host=BIND_HOST, port=port, log_level="warning", log_config=None)
