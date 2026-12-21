@@ -177,4 +177,6 @@ def serve(config: StatusConfig, *, host: str = BIND_HOST, port: int = DEFAULT_PO
     import uvicorn
 
     app = create_app(config)
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    # No console logging config: under pythonw.exe (the logon task) sys.stdout is None and
+    # uvicorn's default formatter would fail on stdout.isatty() before the server starts.
+    uvicorn.run(app, host=host, port=port, log_level="warning", log_config=None)

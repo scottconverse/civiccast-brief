@@ -285,3 +285,15 @@ def test_page_static_assets_and_security_headers_are_local_and_complete(tmp_path
     ]
     assert 'snapshot.next_run_note === "No enabled weekly runs"' in render_clock
     assert '"No scheduled run found"' in render_clock
+
+
+def test_serve_sets_no_console_logging_config(monkeypatch: Any, tmp_path: Path) -> None:
+    """Under pythonw.exe sys.stdout is None; uvicorn's default log config would crash."""
+    import uvicorn
+
+    from civiccast_brief.status.app import serve
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: seen.update(kwargs))
+    serve(StatusConfig(scratch=tmp_path, backups=tmp_path), host="127.0.0.1", port=8770)
+    assert "log_config" in seen and seen["log_config"] is None
