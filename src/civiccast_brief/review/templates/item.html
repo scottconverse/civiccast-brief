@@ -130,7 +130,7 @@
     <div class="decision-option publish">
       <div>
         <h4>Publish</h4>
-        <p>Marks it published. It goes out with the next weekly run for {{ city_name or "this city" }}.</p>
+        {% if publishes_now %}<p>Marks it published. This desk starts publishing the website about 30 seconds later, if a website is set up.</p>{% else %}<p>Marks it published. It goes out with the next weekly run for {{ city_name or "this city" }}.</p>{% endif %}
       </div>
       <form method="post" action="{{ root }}/items/{{ saved.id }}/publish">
         <input type="hidden" name="token" value="{{ token }}">

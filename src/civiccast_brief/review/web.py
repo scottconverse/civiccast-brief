@@ -296,6 +296,7 @@ class DeskApp:
             notice=notice[0] if notice else None,
             notice_error=bool(notice and notice[1]),
             has_writer=self.writer is not None,
+            publishes_now=self.on_public_change is not None,
         )
 
     def run_action(self, action: str, item: DeskItem, form: Mapping[str, str]) -> str:

@@ -880,3 +880,13 @@ def test_the_voices_page_shows_the_saved_empty_fallback_as_none(store, city):
 def test_the_voices_page_starts_on_lfm3_when_there_is_no_voices_json(store, city):
     page = client_for(store, city).get("/voices")
     assert '<option value="lfm3" selected>' in page.text
+
+
+def test_the_publish_note_matches_how_this_desk_publishes(store):
+    item = add_episode(store)
+    client = client_for(store)
+    weekly = client.get(f"/items/{item.id}").text
+    assert "next weekly run" in weekly and "30 seconds later" not in weekly
+    client.app.state.desk.on_public_change = lambda: None
+    quick = client.get(f"/items/{item.id}").text
+    assert "30 seconds later" in quick and "next weekly run" not in quick
