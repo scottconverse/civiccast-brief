@@ -19,15 +19,6 @@ from civiccast_brief.status.tasks import TaskInfo
 
 FIXTURES = Path(__file__).parent / "fixtures" / "real-logs"
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
-LOUISVILLE_LASERFICHE = (
-    "https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8973&dbid=0&repo=Louisville",
-    "https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8974&dbid=0&repo=Louisville",
-    "https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8979&dbid=0&repo=Louisville",
-    "https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8983&dbid=0&repo=Louisville",
-    "https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8985&dbid=0&repo=Louisville",
-    "https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8986&dbid=0&repo=Louisville",
-    "https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=89486&dbid=0&repo=Louisville",
-)
 
 
 class _StaticMachine:
@@ -76,34 +67,41 @@ def _healthy_tasks(*city_names: str) -> dict[str, TaskInfo]:
     return tasks
 
 
-def _louisville_source_problem_lines() -> list[str]:
-    # The supplied Louisville excerpt has no source-problem lines. Recreate the seven
-    # production lines from the configured Laserfiche folders and the FetchError wording.
-    return [
-        f"source problem: laserfiche:{url}: {url}: the site stopped Chrome with a challenge page"
-        for url in LOUISVILLE_LASERFICHE
-    ]
-
-
 def test_real_roundup_logs_explain_check_failure(tmp_path: Path) -> None:
     scratch = tmp_path / "scratch"
     cases = (
-        ("superior", "Superior", "superior-2026-12-16_0600.log", "2026-12-16_0600.log", "Still"),
+        (
+            "superior",
+            "superior-2026-12-16_0600.log",
+            "2026-12-16_0600.log",
+            1,
+            "name 'Speaker' is not in the cited claims",
+            "headline name: name 'Speaker' is not in the cited claims",
+            "Still",
+        ),
         (
             "lafayette",
-            "Lafayette",
             "lafayette-2026-12-17_1200.log",
             "2026-12-17_1200.log",
+            2,
+            "name 'April' is not in the cited claims",
+            "headline name: name 'April' is not in the cited claims",
             "Termination",
         ),
     )
-    for city, _name, fixture_name, installed_name, _word in cases:
-        _install_log(
-            scratch,
-            city,
-            installed_name,
-            (FIXTURES / fixture_name).read_text(encoding="utf-8"),
-        )
+    for city, fixture_name, installed_name, _count, _first, _evidence, _repaired in cases:
+        text = (FIXTURES / fixture_name).read_text(encoding="utf-8")
+        _install_log(scratch, city, installed_name, text)
+        summary = parse_log_lines(text.splitlines(), path=FIXTURES / fixture_name)
+        assert summary.check_result == "FAIL"
+        assert len(summary.check_failures) == _count
+        assert summary.check_failures[0] == _first
+        assert summary.check_evidence == _evidence
+        assert _repaired not in " ".join(summary.check_failures)
+        if _count > 1:
+            assert summary.check_failures[1].startswith(
+                "the headline, dek or first paragraph must state the meeting's biggest news"
+            )
 
     collection = collect_cities(scratch, now=NOW, cities=("superior", "lafayette"))
     cities = {city.slug: city for city in collection.cities}
@@ -121,19 +119,20 @@ def test_real_roundup_logs_explain_check_failure(tmp_path: Path) -> None:
         now=NOW,
     )
 
-    for city, _name, _fixture_name, installed_name, word in cases:
+    for city, _fixture_name, installed_name, count, first, evidence, repaired in cases:
         roundup = next(
             problem for problem in problems if problem.city == city and problem.source == "roundup"
         )
+        more = f" and {count - 1} more" if count > 1 else ""
+        assert roundup.severity == "red"
+        assert roundup.reason == f"article check failed: {first}{more}"
+        assert roundup.evidence == evidence
+        assert repaired not in roundup.reason
+        assert repaired not in roundup.evidence
+        assert roundup.log == str(scratch / f"weekly-{city}" / "live" / "logs" / installed_name)
         run = next(
             problem for problem in problems if problem.city == city and problem.source == "run"
         )
-        assert roundup.severity == "red"
-        assert roundup.reason == (
-            f"article check failed: name '{word}' is not in the cited claim(s)"
-        )
-        assert "ERROR name:" in roundup.evidence and word in roundup.evidence
-        assert roundup.log == str(scratch / f"weekly-{city}" / "live" / "logs" / installed_name)
         assert run.severity == "red"
         assert run.reason == roundup.reason
 
@@ -143,17 +142,25 @@ def test_louisville_source_problems_are_grouped_by_host_without_changing_severit
 ) -> None:
     scratch = tmp_path / "scratch"
     louisville = (FIXTURES / "louisville-2026-12-17_1000.log").read_text(encoding="utf-8")
-    text = "\n".join([*_louisville_source_problem_lines(), louisville]) + "\n"
-    log_path = _install_log(scratch, "louisville", "2026-12-17_1000.log", text)
+    log_path = _install_log(scratch, "louisville", "2026-12-17_1000.log", louisville)
 
     collection = collect_cities(scratch, now=NOW, cities=("louisville",))
     city = collection.cities[0]
     assert city.last_run is not None
     assert city.last_run["check_result"] == "PASS"
+    assert city.last_run["roundup_status"] == "done"
     assert len(city.last_run["source_problems"]) == 7
+    assert all(
+        "laserfiche.louisvilleco.gov" in problem for problem in city.last_run["source_problems"]
+    )
 
+    failed_city = _city(
+        "Louisville",
+        "louisville",
+        last_run={**city.last_run, "status": "failed", "exit_code": 1},
+    )
     problems = build_problems(
-        cities=collection.cities,
+        cities=[failed_city],
         tasks=_healthy_tasks("Louisville"),
         backups=_healthy_backups(),
         machine={"disk": {}},
@@ -242,9 +249,15 @@ def test_review_problems_list_titles_and_waiting_time() -> None:
 
 def test_other_log_causes_cover_more_issues_meeting_failures_and_tracebacks() -> None:
     lafayette = (FIXTURES / "lafayette-2026-12-17_1200.log").read_text(encoding="utf-8")
-    check = parse_log_lines(lafayette.splitlines()[:15], path=FIXTURES / "lafayette.log")
+    check = parse_log_lines(lafayette.splitlines(), path=FIXTURES / "lafayette.log")
     assert check.check_result == "FAIL"
-    assert len(check.check_failures) == 4
+    assert len(check.check_failures) == 2
+    assert check.check_failures[0] == "name 'April' is not in the cited claims"
+    assert check.check_failures[1].startswith(
+        "the headline, dek or first paragraph must state the meeting's biggest news"
+    )
+    assert check.check_evidence == "headline name: name 'April' is not in the cited claims"
+    assert "Termination" not in " ".join(check.check_failures)
 
     city = _city(
         "Lafayette",
@@ -271,7 +284,7 @@ def test_other_log_causes_cover_more_issues_meeting_failures_and_tracebacks() ->
     )
     run = next(problem for problem in problems if problem.source == "run")
     assert run.reason == (
-        "article check failed: name 'Public' is not in the cited claim(s) and 3 more"
+        "article check failed: name 'April' is not in the cited claims and 1 more"
     )
 
     meeting = parse_log_lines(
@@ -338,7 +351,8 @@ def test_api_problems_carry_reason_evidence_and_log(tmp_path: Path) -> None:
         assert isinstance(problem["reason"], str) and problem["reason"]
         assert isinstance(problem["evidence"], str)
         assert isinstance(problem["log"], str)
-    run = next(problem for problem in problems if problem["source"] == "run")
-    assert "Still" in cast(str, run["reason"])
-    assert "ERROR name:" in cast(str, run["evidence"])
-    assert run["log"] == str(log_path)
+    roundup = next(problem for problem in problems if problem["source"] == "roundup")
+    assert "Speaker" in cast(str, roundup["reason"])
+    assert "headline name:" in cast(str, roundup["evidence"])
+    assert "Still" not in cast(str, roundup["reason"])
+    assert roundup["log"] == str(log_path)

@@ -126,3 +126,62 @@ def test_powershell_utf8_bom_and_crlf_log_file(tmp_path: Path) -> None:
     assert summary.roundup_status == "failed"
     assert summary.roundup_detail == "script repair failed"
     assert summary.started_at is not None and summary.started_at.hour == 7
+
+
+def test_check_blocks_accept_script_and_article_issues_after_the_result() -> None:
+    script = parse_log_lines(
+        [
+            "CHECK RESULT: FAIL",
+            "Script: 20 lines (18 speech, 2 chapter), 240 spoken words",
+            "Deterministic: 1 error(s), 0 warning(s)",
+            "",
+            (
+                "  line 19 [S2: Earlier claim] ERROR name: "
+                "name 'Termination' is not in the cited claim(s)"
+            ),
+            "roundup: failed: script repair failed",
+        ]
+    )
+
+    assert script.check_result == "FAIL"
+    assert script.check_failures == ["name 'Termination' is not in the cited claim(s)"]
+    assert script.check_evidence == (
+        "line 19 [S2: Earlier claim] ERROR name: name 'Termination' is not in the cited claim(s)"
+    )
+
+    article = parse_log_lines(
+        [
+            "CHECK RESULT: FAIL",
+            ("Article: 2 sections, 10 paragraphs, 400 words, 10 claims cited, 0 votes, 0 quotes"),
+            "  headline name: name 'Speaker' is not in the cited claims",
+            (
+                "  lead news_lead: the headline, dek or first paragraph must state "
+                "the meeting's biggest news (claim m1: earlier)"
+            ),
+            "exported: runs\\weekly\\exported\\item",
+            "roundup: failed: roundup article stage failed",
+        ]
+    )
+
+    assert article.check_failures == [
+        "name 'Speaker' is not in the cited claims",
+        (
+            "the headline, dek or first paragraph must state the meeting's biggest news "
+            "(claim m1: earlier)"
+        ),
+    ]
+    assert article.check_evidence == "headline name: name 'Speaker' is not in the cited claims"
+
+
+def test_a_later_pass_clears_an_earlier_failed_check_block() -> None:
+    summary = parse_log_lines(
+        [
+            "CHECK RESULT: FAIL",
+            "  headline name: name 'Still' is not in the cited claims",
+            "CHECK RESULT: PASS",
+            "roundup: failed: roundup article stage failed",
+        ]
+    )
+
+    assert summary.check_failures == []
+    assert summary.check_evidence == ""

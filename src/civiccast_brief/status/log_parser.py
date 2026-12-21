@@ -18,6 +18,11 @@ _ROUNDUP_NOT_MADE = re.compile(r"\broundup: not made \((.+)\)$")
 _ROUNDUP_SKIPPED = re.compile(r"\broundup: skipped \((.+)\)$")
 _CHECK_RESULT = re.compile(r"\bCHECK RESULT:\s*(PASS|FAIL)\b")
 _CHECK_ERROR = re.compile(r"\bERROR\s+([A-Za-z_][\w-]*):\s*(.+)$", re.IGNORECASE)
+_CHECK_SUMMARY = re.compile(r"^(?:Article|Script|Deterministic|Model check):", re.IGNORECASE)
+_CHECK_SCRIPT_LINE = re.compile(r"^line\s+\d+\s+\[", re.IGNORECASE)
+_CHECK_ARTICLE_ISSUE = re.compile(
+    r"^(?P<where>\S(?:.*?\S)?)\s+(?P<code>[A-Za-z_][\w-]*):\s*(?P<message>.+)$"
+)
 _MEETING_FAILURE = re.compile(
     r"^(\d{4}-\d{2}-\d{2}\s+.+?):\s+(?:brief\s+)?failed:\s*(.+)$",
     re.IGNORECASE,
@@ -248,37 +253,76 @@ def _parse_fallback_call(message: str, at: datetime, source: str) -> ModelCall |
     )
 
 
-def _latest_check_failures(messages: list[str]) -> tuple[list[str], str]:
-    """The last failed check block that listed errors, with its first raw error line."""
-    failed_blocks: list[list[tuple[str, str]]] = []
-    errors: list[tuple[str, str]] = []
-    current_result = ""
+def _parse_check_issue(message: str) -> tuple[str, str] | None:
+    """One indented check issue: its summary text and the issue line."""
+    line = message.strip()
+    error = _CHECK_ERROR.search(line)
+    if error is not None:
+        return error[2].strip(), line
+    if _CHECK_SCRIPT_LINE.match(line):
+        return None
+    article = _CHECK_ARTICLE_ISSUE.fullmatch(line)
+    if article is not None:
+        return article["message"].strip(), line
+    return None
 
-    def record_fail() -> None:
-        nonlocal errors
-        if errors:
-            failed_blocks.append(_dedupe_issues(errors))
-            errors = []
 
-    for message in messages:
-        result = _CHECK_RESULT.search(message)
-        if result is not None:
-            outcome = result[1].upper()
-            if current_result == "FAIL" or outcome == "FAIL":
-                record_fail()
-            else:
-                errors = []
-            current_result = outcome
+def _latest_check_failures(
+    messages: list[str], *, before: int | None = None
+) -> tuple[list[str], str]:
+    """The last FAIL check block before ``before``; a later PASS clears an earlier fail."""
+    blocks: list[tuple[int, str, list[tuple[str, str]]]] = []
+    outcome = ""
+    issues: list[tuple[str, str]] = []
+    start = 0
+    in_block = False
+    saw_indented = False
+
+    def finish_block() -> None:
+        nonlocal in_block, issues, saw_indented
+        if in_block:
+            blocks.append((start, outcome, _dedupe_issues(issues)))
+        issues = []
+        in_block = False
+        saw_indented = False
+
+    for index, message in enumerate(messages):
+        line = message.strip()
+        if not line:
             continue
-        error = _CHECK_ERROR.search(message)
-        if error is not None:
-            errors.append((error[2].strip(), message))
-    if current_result == "FAIL":
-        record_fail()
-    if not failed_blocks:
+        result = _CHECK_RESULT.search(line)
+        if result is not None:
+            finish_block()
+            start = index
+            outcome = result[1].upper()
+            issues = []
+            in_block = True
+            saw_indented = False
+            continue
+        if not in_block:
+            continue
+        if not saw_indented and _CHECK_SUMMARY.match(line):
+            continue
+        if message[:1].isspace():
+            saw_indented = True
+            issue = _parse_check_issue(message)
+            if issue is not None:
+                issues.append(issue)
+            continue
+        finish_block()
+    finish_block()
+
+    chosen: list[tuple[str, str]] | None = None
+    for index, block_outcome, block_issues in blocks:
+        if before is not None and index >= before:
+            break
+        if block_outcome == "PASS":
+            chosen = None
+        elif block_outcome == "FAIL":
+            chosen = block_issues
+    if not chosen:
         return [], ""
-    latest = failed_blocks[-1]
-    return [issue for issue, _raw in latest], latest[0][1]
+    return [issue for issue, _raw in chosen], chosen[0][1]
 
 
 def _dedupe_issues(issues: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -366,11 +410,13 @@ def parse_log_lines(
     last_at = fallback_time
     source = str(path) if path is not None else "log"
     messages: list[str] = []
+    check_messages: list[str] = []
     for raw in lines:
         line = raw.rstrip("\r\n")
         if not line:
             continue
-        stamp = _TIMESTAMP.match(line)
+        content_line = line.lstrip("\ufeff")
+        stamp = _TIMESTAMP.match(content_line)
         if stamp is not None:
             parsed = _local_moment(stamp[1])
             if parsed is not None:
@@ -378,11 +424,15 @@ def parse_log_lines(
                 if summary.started_at is None:
                     summary.started_at = parsed
             message = stamp[2].strip()
+            remainder = content_line[len(stamp[1]) :]
+            check_message = remainder[1:] if remainder[:1].isspace() else remainder
         else:
-            message = line.strip()
+            message = content_line.strip()
+            check_message = content_line
         if not message:
             continue
         messages.append(message)
+        check_messages.append(check_message)
 
         if code := _WEEKLY_EXIT.search(message):
             summary.weekly_exit_code = int(code[1])
@@ -427,7 +477,14 @@ def parse_log_lines(
         if call is not None:
             summary.model_calls.append(call)
 
-    summary.check_failures, summary.check_evidence = _latest_check_failures(messages)
+    check_before: int | None = None
+    if summary.roundup_status == "failed":
+        for index, content in enumerate(check_messages):
+            if _ROUNDUP_FAILED.search(content.strip()):
+                check_before = index
+    summary.check_failures, summary.check_evidence = _latest_check_failures(
+        check_messages, before=check_before
+    )
     summary.meeting_failures, summary.meeting_evidence = _meeting_failures(messages)
     summary.traceback = _traceback_line(lines)
 
