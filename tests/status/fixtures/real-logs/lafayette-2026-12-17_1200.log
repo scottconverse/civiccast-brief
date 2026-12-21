@@ -1,0 +1,71 @@
+CHECK RESULT: FAIL
+Script: 50 lines (40 speech, 10 chapter), 1015 spoken words
+CHECK RESULT: FAIL
+Script: 50 lines (40 speech, 10 chapter), 1015 spoken words
+CHECK RESULT: FAIL
+Article: 2 sections, 36 paragraphs, 1457 words, 37 claims cited, 0 votes, 0 quotes
+  dek name: name 'Device' is not in the cited claims
+CHECK RESULT: FAIL
+Article: 2 sections, 34 paragraphs, 1316 words, 63 claims cited, 0 votes, 0 quotes
+  paragraph 9 number: number 1 is not in the cited claims
+CHECK RESULT: PASS
+Script: 47 lines (37 speech, 10 chapter), 930 spoken words
+CHECK RESULT: PASS
+Article: 2 sections, 36 paragraphs, 1457 words, 37 claims cited, 0 votes, 0 quotes
+CHECK RESULT: PASS
+Article: 2 sections, 36 paragraphs, 1457 words, 37 claims cited, 0 votes, 0 quotes
+CHECK RESULT: FAIL
+Script: 47 lines (40 speech, 7 chapter), 1003 spoken words
+CHECK RESULT: FAIL
+Script: 47 lines (40 speech, 7 chapter), 1003 spoken words
+CHECK RESULT: FAIL
+Script: 47 lines (40 speech, 7 chapter), 995 spoken words
+CHECK RESULT: FAIL
+Article: 2 sections, 38 paragraphs, 1834 words, 70 claims cited, 0 votes, 0 quotes
+  paragraph 12 number: number 2 is not in the cited claims
+CHECK RESULT: PASS
+Script: 45 lines (38 speech, 7 chapter), 934 spoken words
+CHECK RESULT: PASS
+Article: 2 sections, 38 paragraphs, 1856 words, 71 claims cited, 0 votes, 0 quotes
+CHECK RESULT: PASS
+Article: 2 sections, 38 paragraphs, 1856 words, 71 claims cited, 0 votes, 0 quotes
+CHECK RESULT: PASS
+Article: 2 sections, 9 paragraphs, 303 words, 19 claims cited, 0 votes, 0 quotes
+CHECK RESULT: PASS
+Article: 2 sections, 9 paragraphs, 303 words, 19 claims cited, 0 votes, 0 quotes
+CHECK RESULT: FAIL
+Script: 55 lines (45 speech, 10 chapter), 972 spoken words
+CHECK RESULT: FAIL
+Script: 55 lines (45 speech, 10 chapter), 972 spoken words
+CHECK RESULT: FAIL
+Script: 67 lines (56 speech, 11 chapter), 941 spoken words
+CHECK RESULT: PASS
+Script: 66 lines (55 speech, 11 chapter), 929 spoken words
+ROUNDUP: 3 sections, 14 paragraphs, 734 words
+CHECK RESULT: FAIL
+Article: 3 sections, 14 paragraphs, 561 words, 29 claims cited, 0 votes, 0 quotes
+  headline name: name 'April' is not in the cited claims
+  lead news_lead: the headline, dek or first paragraph must state the meeting's biggest news (claim m1-s02: A council member moved to approve Resolution 2026-43 adopting city council rules of conduct and procedure with amendments stated by the mayor.)
+exported: runs\weekly\exported\0006-dfQ44-yL-ac
+exported: runs\weekly\exported\0005-dfQ44-yL-ac
+exported: runs\weekly\exported\0004-qKVc7qT2KgQ
+exported: runs\weekly\exported\0003-qKVc7qT2KgQ
+exported: runs\weekly\exported\0014-civicplus-www-lafayetteco-gov-2026-12-09-December-9-2026
+exported: runs\weekly\exported\0013-bMqOTdjycHQ
+exported: runs\weekly\exported\0012-bMqOTdjycHQ
+exported: runs\weekly\exported\0011-civicplus-www-lafayetteco-gov-2026-12-07-December-7-2026
+exported: runs\weekly\exported\0010-civicplus-www-lafayetteco-gov-2026-12-02-December-2-2026-Age
+exported: runs\weekly\exported\0022-civicplus-www-lafayetteco-gov-2026-12-16-December-16-2026
+exported: runs\weekly\exported\0021-bcS2AM0cSE
+exported: runs\weekly\exported\0020-bcS2AM0cSE
+exported: runs\weekly\exported\0019-BAE9K3O-WKo
+exported: runs\weekly\exported\0018-BAE9K3O-WKo
+exported: runs\weekly\exported\0015-civicplus-www-lafayetteco-gov-2026-12-10-December-10-2026-Ag
+exported: runs\weekly\exported\0017-roundup-December-1-2026-and-December-8-2026
+exported: runs\weekly\exported\0016-roundup-December-1-2026-and-December-8-2026
+exported: runs\weekly\exported\0009-civicplus-www-lafayetteco-gov-2026-12-01-December-1-2026-Age
+exported: runs\weekly\exported\0008-TaMlpIthfec
+exported: runs\weekly\exported\0007-TaMlpIthfec
+roundup: failed: roundup article stage failed
+2026-12-17T17:36:33 weekly run exit code 1
+2026-12-17T17:36:56 deploy exit code 0

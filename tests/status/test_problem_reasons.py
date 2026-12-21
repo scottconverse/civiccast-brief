@@ -1,0 +1,358 @@
+"""Problem reasons and evidence taken from the run's own records."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, cast
+
+from fastapi.testclient import TestClient
+
+from civiccast_brief.status.app import create_app
+from civiccast_brief.status.audience import not_connected
+from civiccast_brief.status.cities import CityData, collect_cities
+from civiccast_brief.status.collector import StatusCollector, StatusConfig
+from civiccast_brief.status.log_parser import parse_log_lines
+from civiccast_brief.status.models import BACKUP_TASK, DESK_TASK, WEEKLY_TASK_PREFIX
+from civiccast_brief.status.problems import build_problems
+from civiccast_brief.status.tasks import TaskInfo
+
+FIXTURES = Path(__file__).parent / "fixtures" / "real-logs"
+NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+
+
+class _StaticMachine:
+    def collect(self, *, now: datetime | None = None) -> dict[str, Any]:
+        del now
+        return {"available": True, "disk": {}}
+
+
+def _install_log(scratch: Path, city: str, filename: str, text: str) -> Path:
+    logs = scratch / f"weekly-{city}" / "live" / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    path = logs / filename
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _city(name: str, slug: str, **kw: Any) -> CityData:
+    return CityData(
+        slug=slug,
+        name=name,
+        folder=f"C:/fixture/weekly-{slug}",
+        folder_exists=True,
+        site_url="",
+        available=True,
+        **kw,
+    )
+
+
+def _healthy_backups() -> dict[str, Any]:
+    return {
+        "available": True,
+        "last_result": {"status": "OK", "at": "2026-12-20T23:01:00-07:00"},
+        "age_hours": 1.0,
+    }
+
+
+def _ready_task(name: str) -> TaskInfo:
+    return TaskInfo(name=name, installed=True, state="Ready")
+
+
+def _healthy_tasks(*city_names: str) -> dict[str, TaskInfo]:
+    tasks = {DESK_TASK: _ready_task(DESK_TASK), BACKUP_TASK: _ready_task(BACKUP_TASK)}
+    for name in city_names:
+        task_name = f"{WEEKLY_TASK_PREFIX} ({name})"
+        tasks[task_name] = _ready_task(task_name)
+    return tasks
+
+
+def test_real_roundup_logs_explain_check_failure(tmp_path: Path) -> None:
+    scratch = tmp_path / "scratch"
+    cases = (
+        (
+            "superior",
+            "superior-2026-12-16_0600.log",
+            "2026-12-16_0600.log",
+            1,
+            "name 'Speaker' is not in the cited claims",
+            "headline name: name 'Speaker' is not in the cited claims",
+            "Still",
+        ),
+        (
+            "lafayette",
+            "lafayette-2026-12-17_1200.log",
+            "2026-12-17_1200.log",
+            2,
+            "name 'April' is not in the cited claims",
+            "headline name: name 'April' is not in the cited claims",
+            "Termination",
+        ),
+    )
+    for city, fixture_name, installed_name, _count, _first, _evidence, _repaired in cases:
+        text = (FIXTURES / fixture_name).read_text(encoding="utf-8")
+        _install_log(scratch, city, installed_name, text)
+        summary = parse_log_lines(text.splitlines(), path=FIXTURES / fixture_name)
+        assert summary.check_result == "FAIL"
+        assert len(summary.check_failures) == _count
+        assert summary.check_failures[0] == _first
+        assert summary.check_evidence == _evidence
+        assert _repaired not in " ".join(summary.check_failures)
+        if _count > 1:
+            assert summary.check_failures[1].startswith(
+                "the headline, dek or first paragraph must state the meeting's biggest news"
+            )
+
+    collection = collect_cities(scratch, now=NOW, cities=("superior", "lafayette"))
+    cities = {city.slug: city for city in collection.cities}
+    assert cities["superior"].last_run is not None
+    assert cities["superior"].last_run["check_result"] == "FAIL"
+    assert cities["lafayette"].last_run is not None
+    assert cities["lafayette"].last_run["check_result"] == "FAIL"
+
+    problems = build_problems(
+        cities=collection.cities,
+        tasks=_healthy_tasks("Superior", "Lafayette"),
+        backups=_healthy_backups(),
+        machine={"disk": {}},
+        desk={"ok": True},
+        now=NOW,
+    )
+
+    for city, _fixture_name, installed_name, count, first, evidence, repaired in cases:
+        roundup = next(
+            problem for problem in problems if problem.city == city and problem.source == "roundup"
+        )
+        more = f" and {count - 1} more" if count > 1 else ""
+        assert roundup.severity == "red"
+        assert roundup.reason == f"article check failed: {first}{more}"
+        assert roundup.evidence == evidence
+        assert repaired not in roundup.reason
+        assert repaired not in roundup.evidence
+        assert roundup.log == str(scratch / f"weekly-{city}" / "live" / "logs" / installed_name)
+        run = next(
+            problem for problem in problems if problem.city == city and problem.source == "run"
+        )
+        assert run.severity == "red"
+        assert run.reason == roundup.reason
+
+
+def test_louisville_source_problems_are_grouped_by_host_without_changing_severity(
+    tmp_path: Path,
+) -> None:
+    scratch = tmp_path / "scratch"
+    louisville = (FIXTURES / "louisville-2026-12-17_1000.log").read_text(encoding="utf-8")
+    log_path = _install_log(scratch, "louisville", "2026-12-17_1000.log", louisville)
+
+    collection = collect_cities(scratch, now=NOW, cities=("louisville",))
+    city = collection.cities[0]
+    assert city.last_run is not None
+    assert city.last_run["check_result"] == "PASS"
+    assert city.last_run["roundup_status"] == "done"
+    assert len(city.last_run["source_problems"]) == 7
+    assert all(
+        "laserfiche.louisvilleco.gov" in problem for problem in city.last_run["source_problems"]
+    )
+
+    failed_city = _city(
+        "Louisville",
+        "louisville",
+        last_run={**city.last_run, "status": "failed", "exit_code": 1},
+    )
+    problems = build_problems(
+        cities=[failed_city],
+        tasks=_healthy_tasks("Louisville"),
+        backups=_healthy_backups(),
+        machine={"disk": {}},
+        desk={"ok": True},
+        now=NOW,
+    )
+    run = next(
+        problem for problem in problems if problem.city == "louisville" and problem.source == "run"
+    )
+    assert run.severity == "red"
+    assert "laserfiche.louisvilleco.gov" in run.reason
+    assert "records site blocked downloads with a bot check: 7 documents" in run.reason
+    assert run.evidence.startswith("source problem: laserfiche:https://laserfiche.louisvilleco.gov")
+    assert len(run.evidence) <= 160
+    assert run.log == str(log_path)
+    assert not any(problem.source == "roundup" for problem in problems)
+
+
+def test_failure_without_a_recognisable_line_names_the_log(tmp_path: Path) -> None:
+    scratch = tmp_path / "scratch"
+    text = (
+        "2026-12-16T07:05:40 weekly run started\n"
+        "2026-12-14 Town Council Meeting: minutes: not published yet "
+        "(the clerk's portal lists none for this meeting)\n"
+        "2026-12-16T07:05:41 finished with an unexplained status\n"
+        "2026-12-16T07:05:42 weekly run exit code 1\n"
+    )
+    log_path = _install_log(scratch, "superior", "2026-12-16_0705.log", text)
+    collection = collect_cities(scratch, now=NOW, cities=("superior",))
+    problems = build_problems(
+        cities=collection.cities,
+        tasks=_healthy_tasks("Superior"),
+        backups=_healthy_backups(),
+        machine={"disk": {}},
+        desk={"ok": True},
+        now=NOW,
+    )
+
+    run = next(problem for problem in problems if problem.source == "run")
+    assert run.severity == "red"
+    assert run.reason == "no reason in the log (2026-12-16_0705.log)"
+    assert "minutes" not in run.reason.lower()
+    assert run.evidence == ""
+    assert run.log == str(log_path)
+
+
+def test_review_problems_list_titles_and_waiting_time() -> None:
+    longmont = _city(
+        "Longmont",
+        "longmont",
+        roundup_item={
+            "status": "review",
+            "title": "Longmont weekly roundup",
+            "updated_at": "2026-12-19T12:00:00+00:00",
+        },
+        review_older_than_3d={
+            "count": 2,
+            "oldest_title": "Budget story",
+            "oldest_since": "2026-12-16T12:00:00+00:00",
+        },
+        review_items=[
+            {"title": "Budget story", "updated_at": "2026-12-16T12:00:00+00:00"},
+            {"title": "Council story", "updated_at": "2026-12-17T12:00:00+00:00"},
+        ],
+    )
+    problems = build_problems(
+        cities=[longmont],
+        tasks=_healthy_tasks("Longmont"),
+        backups=_healthy_backups(),
+        machine={"disk": {}},
+        desk={"ok": True},
+        now=NOW,
+    )
+
+    roundup = next(problem for problem in problems if problem.source == "desk")
+    assert roundup.message == "Longmont: roundup waiting in review"
+    assert roundup.reason == 'Waiting in review: "Longmont weekly roundup" (2 days)'
+    assert roundup.evidence == "updated_at: 2026-12-19T12:00:00+00:00"
+
+    old = next(problem for problem in problems if problem.source == "review")
+    assert old.message == "Longmont: 2 items waiting in review > 3 days"
+    assert old.reason.startswith("Waiting in review:")
+    assert '"Budget story" (5 days)' in old.reason
+    assert '"Council story" (4 days)' in old.reason
+
+
+def test_other_log_causes_cover_more_issues_meeting_failures_and_tracebacks() -> None:
+    lafayette = (FIXTURES / "lafayette-2026-12-17_1200.log").read_text(encoding="utf-8")
+    check = parse_log_lines(lafayette.splitlines(), path=FIXTURES / "lafayette.log")
+    assert check.check_result == "FAIL"
+    assert len(check.check_failures) == 2
+    assert check.check_failures[0] == "name 'April' is not in the cited claims"
+    assert check.check_failures[1].startswith(
+        "the headline, dek or first paragraph must state the meeting's biggest news"
+    )
+    assert check.check_evidence == "headline name: name 'April' is not in the cited claims"
+    assert "Termination" not in " ".join(check.check_failures)
+
+    city = _city(
+        "Lafayette",
+        "lafayette",
+        last_run={
+            "status": "failed",
+            "exit_code": 1,
+            "check_result": check.check_result,
+            "check_failures": check.check_failures,
+            "check_evidence": check.check_evidence,
+            "meeting_failures": [],
+            "source_problems": [],
+            "traceback": "",
+            "log": "C:/logs/lafayette.log",
+        },
+    )
+    problems = build_problems(
+        cities=[city],
+        tasks=_healthy_tasks("Lafayette"),
+        backups=_healthy_backups(),
+        machine={"disk": {}},
+        desk={"ok": True},
+        now=NOW,
+    )
+    run = next(problem for problem in problems if problem.source == "run")
+    assert run.reason == (
+        "article check failed: name 'April' is not in the cited claims and 1 more"
+    )
+
+    meeting = parse_log_lines(
+        [
+            "2026-12-15 Town Council: failed: meeting run failed: recap coverage incomplete",
+            "2026-12-16T07:05:40 weekly run exit code 1",
+        ]
+    )
+    assert meeting.meeting_failures == [
+        "2026-12-15 Town Council failed: meeting run failed: recap coverage incomplete"
+    ]
+
+    trace = parse_log_lines(
+        [
+            "Traceback (most recent call last):",
+            '  File "weekly.py", line 12, in <module>',
+            "RuntimeError: network down",
+            "2026-12-16T07:05:40 weekly run exit code 1",
+        ]
+    )
+    assert trace.traceback == "RuntimeError: network down"
+
+
+def test_api_problems_carry_reason_evidence_and_log(tmp_path: Path) -> None:
+    scratch = tmp_path / "scratch"
+    log_path = _install_log(
+        scratch,
+        "superior",
+        "2026-12-16_0600.log",
+        (FIXTURES / "superior-2026-12-16_0600.log").read_text(encoding="utf-8"),
+    )
+    config = StatusConfig(
+        scratch=scratch,
+        backups=tmp_path / "backups",
+        machine_name="fixture-box",
+        cities=("superior",),
+    )
+    collector = StatusCollector(
+        config,
+        site_probe=lambda url: {
+            "available": True,
+            "ok": True,
+            "status_code": 200,
+            "ms": 1.0,
+            "url": url,
+        },
+        desk_probe=lambda url: {"ok": True, "status_code": 200, "ms": 1.0, "url": url},
+        task_reader=lambda: _healthy_tasks("Superior"),
+        backup_reader=_healthy_backups,
+        audience_reader=lambda sites: not_connected(),
+        machine_collector=_StaticMachine(),
+        clock=lambda: NOW,
+    )
+    app = create_app(config, start_collector=False, collector=collector)
+    with TestClient(app) as client:
+        response = client.get("/api/status")
+
+    assert response.status_code == 200
+    data = cast(dict[str, Any], response.json())
+    assert data["ready"] is True
+    problems = cast(list[dict[str, Any]], data["problems"])
+    assert problems
+    for problem in problems:
+        assert isinstance(problem["reason"], str) and problem["reason"]
+        assert isinstance(problem["evidence"], str)
+        assert isinstance(problem["log"], str)
+    roundup = next(problem for problem in problems if problem["source"] == "roundup")
+    assert "Speaker" in cast(str, roundup["reason"])
+    assert "headline name:" in cast(str, roundup["evidence"])
+    assert "Still" not in cast(str, roundup["reason"])
+    assert roundup["log"] == str(log_path)

@@ -1,0 +1,89 @@
+source problem: laserfiche:https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8973&dbid=0&repo=Louisville: https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8973&dbid=0&repo=Louisville: the site stopped Chrome with a challenge page (HTTP 403)
+source problem: laserfiche:https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8974&dbid=0&repo=Louisville: https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8974&dbid=0&repo=Louisville: the site stopped Chrome with a challenge page (HTTP 403)
+source problem: laserfiche:https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8979&dbid=0&repo=Louisville: https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8979&dbid=0&repo=Louisville: the site stopped Chrome with a challenge page (HTTP 403)
+source problem: laserfiche:https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8983&dbid=0&repo=Louisville: https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8983&dbid=0&repo=Louisville: the site stopped Chrome with a challenge page (HTTP 403)
+source problem: laserfiche:https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8985&dbid=0&repo=Louisville: https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8985&dbid=0&repo=Louisville: the site stopped Chrome with a challenge page (HTTP 403)
+source problem: laserfiche:https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8986&dbid=0&repo=Louisville: https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=8986&dbid=0&repo=Louisville: the site stopped Chrome with a challenge page (HTTP 403)
+source problem: laserfiche:https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=89486&dbid=0&repo=Louisville: https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id=89486&dbid=0&repo=Louisville: the site stopped Chrome with a challenge page (HTTP 403)
+CHECK RESULT: FAIL
+Script: 23 lines (22 speech, 1 chapter), 303 spoken words
+CHECK RESULT: FAIL
+Script: 23 lines (22 speech, 1 chapter), 303 spoken words
+CHECK RESULT: FAIL
+Article: 1 sections, 12 paragraphs, 481 words, 21 claims cited, 0 votes, 0 quotes
+  paragraph 11 same_speaker: the text joins claims to one speaker, but the claims are not all the record's same named speaker; say who spoke for each claim instead
+CHECK RESULT: PASS
+Script: 19 lines (18 speech, 1 chapter), 228 spoken words
+CHECK RESULT: PASS
+Article: 1 sections, 17 paragraphs, 491 words, 24 claims cited, 0 votes, 0 quotes
+CHECK RESULT: PASS
+Article: 1 sections, 17 paragraphs, 491 words, 24 claims cited, 0 votes, 0 quotes
+CHECK RESULT: FAIL
+Script: 143 lines (128 speech, 15 chapter), 2925 spoken words
+CHECK RESULT: FAIL
+Script: 143 lines (128 speech, 15 chapter), 2925 spoken words
+CHECK RESULT: FAIL
+Script: 65 lines (54 speech, 11 chapter), 2127 spoken words
+CHECK RESULT: FAIL
+Article: 2 sections, 24 paragraphs, 1083 words, 43 claims cited, 0 votes, 0 quotes
+  paragraph 21 number: number 2 is not in the cited claims
+CHECK RESULT: FAIL
+Article: 2 sections, 31 paragraphs, 1365 words, 49 claims cited, 0 votes, 0 quotes
+  paragraph 7 name: name 'January' is not in the cited claims
+  dek name: name 'AI' is not in the cited claims
+CHECK RESULT: PASS
+Script: 60 lines (50 speech, 10 chapter), 1972 spoken words
+CHECK RESULT: PASS
+Article: 2 sections, 24 paragraphs, 1076 words, 43 claims cited, 0 votes, 0 quotes
+CHECK RESULT: PASS
+Article: 2 sections, 24 paragraphs, 1076 words, 43 claims cited, 0 votes, 0 quotes
+CHECK RESULT: FAIL
+Script: 55 lines (46 speech, 9 chapter), 1027 spoken words
+CHECK RESULT: FAIL
+Script: 55 lines (46 speech, 9 chapter), 1027 spoken words
+CHECK RESULT: PASS
+Script: 59 lines (48 speech, 11 chapter), 1013 spoken words
+CHECK RESULT: PASS
+Article: 2 sections, 26 paragraphs, 1261 words, 52 claims cited, 0 votes, 0 quotes
+CHECK RESULT: PASS
+Article: 2 sections, 26 paragraphs, 1261 words, 52 claims cited, 0 votes, 0 quotes
+CHECK RESULT: FAIL
+Script: 65 lines (62 speech, 3 chapter), 985 spoken words
+CHECK RESULT: FAIL
+Script: 65 lines (62 speech, 3 chapter), 985 spoken words
+CHECK RESULT: PASS
+Script: 46 lines (43 speech, 3 chapter), 913 spoken words
+ROUNDUP: 4 sections, 17 paragraphs, 710 words
+CHECK RESULT: PASS
+Article: 4 sections, 16 paragraphs, 646 words, 27 claims cited, 0 votes, 0 quotes
+exported: runs\weekly\exported\0015-civicclerk-louisvilleco-2026-11-30-Recreation-Advisory-Board
+exported: runs\weekly\exported\0014-civicclerk-louisvilleco-2026-11-30-Local-Licensing-Authority
+exported: runs\weekly\exported\0011-dfQ44-yL-ac
+exported: runs\weekly\exported\0010-dfQ44-yL-ac
+exported: runs\weekly\exported\0007-B7gtXBdTqQ
+exported: runs\weekly\exported\0006-B7gtXBdTqQ
+exported: runs\weekly\exported\0021-civicclerk-louisvilleco-2026-12-08-City-Council-Meeting-City
+exported: runs\weekly\exported\0020-bMqOTdjycHQ
+exported: runs\weekly\exported\0019-bMqOTdjycHQ
+exported: runs\weekly\exported\0018-civicclerk-louisvilleco-2026-12-03-Youth-Advisory-Board-Yout
+exported: runs\weekly\exported\0017-civicclerk-louisvilleco-2026-12-02-Parks-Public-Landscaping-
+exported: runs\weekly\exported\0016-civicclerk-louisvilleco-2026-12-02-Bee-City-Subcommittee-Bee
+exported: runs\weekly\exported\0033-tz5cjFyTW-w
+exported: runs\weekly\exported\0032-tz5cjFyTW-w
+exported: runs\weekly\exported\0031-BAE9K3O-WKo
+exported: runs\weekly\exported\0030-BAE9K3O-WKo
+exported: runs\weekly\exported\0035-roundup-December-11-2026-and-December-15-2026
+exported: runs\weekly\exported\0034-roundup-December-11-2026-and-December-15-2026
+exported: runs\weekly\exported\0029-XFJeYHBWtyI
+exported: runs\weekly\exported\0028-XFJeYHBWtyI
+exported: runs\weekly\exported\0026-fuJWNaIkxis
+exported: runs\weekly\exported\0025-fuJWNaIkxis
+exported: runs\weekly\exported\0024-wRbUArWg168
+exported: runs\weekly\exported\0023-wRbUArWg168
+exported: runs\weekly\exported\0022-civicclerk-louisvilleco-2026-12-10-City-Council-Economic-Vit
+exported: runs\weekly\exported\0013-xOGKDVKfI1Q
+exported: runs\weekly\exported\0012-xOGKDVKfI1Q
+2026-12-07 2026 12 07 Business Beat Roundtable (City Council): minutes: not published yet (the clerk's portal lists none for this meeting)
+2026-12-11 12/11/26 City Council Meeting: minutes: not published yet (the clerk's portal lists none for this meeting)
+2026-12-15 12/15/26 City Council Meeting: minutes: not published yet (the clerk's portal lists none for this meeting)
+roundup: done (3 meetings)

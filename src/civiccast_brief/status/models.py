@@ -59,6 +59,9 @@ class Problem:
     message: str
     source: str
     city: str = ""
+    reason: str = ""
+    evidence: str = ""
+    log: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -67,4 +70,7 @@ class Problem:
             "message": self.message,
             "source": self.source,
             "city": self.city,
+            "reason": self.reason,
+            "evidence": self.evidence,
+            "log": self.log,
         }

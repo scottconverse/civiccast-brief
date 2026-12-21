@@ -288,7 +288,14 @@ main {
   letter-spacing: 0.08em;
 }
 .problem-row.amber .severity-badge { background: var(--amber); color: #1f1602; }
+.problem-copy { min-width: 0; display: grid; gap: 3px; }
 .problem-message { color: var(--text); font-size: 0.86rem; font-weight: 560; }
+.problem-reason { color: var(--text-soft); font-size: 0.75rem; line-height: 1.35; }
+.problem-evidence {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font: 0.65rem/1.35 var(--mono);
+}
 
 .calm-line,
 .calm-state {
