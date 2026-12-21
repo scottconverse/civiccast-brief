@@ -318,6 +318,13 @@ def test_english_lexicon_keeps_unknown_and_ambiguous_sentence_openers():
         "name 'Quorbex' is not in the cited claim(s)"
     ]
     assert _name_errors(recap, "Price voted no.") == ["name 'Price' is not in the cited claim(s)"]
+    # An all-caps acronym is a law or program, not a word capitalised by the sentence start.
+    assert _name_errors(recap, "TABOR limits revenue.") == [
+        "name 'TABOR' is not in the cited claim(s)"
+    ]
+    assert _name_errors(recap, "SNAP provides food assistance.") == [
+        "name 'SNAP' is not in the cited claim(s)"
+    ]
 
 
 def test_english_lexicon_keeps_capitalised_words_mid_sentence():

@@ -479,6 +479,10 @@ _ROLE_WORDS_LOWER = frozenset(word.lower() for word in ROLE_WORDS)
 
 def _is_ordinary_opener(word: str) -> bool:
     """Whether a sentence-opening word is ordinary English and not also a proper name."""
+    # Only sentence case ("Still") is a capital the sentence start explains; an all-caps
+    # acronym ("TABOR", "SNAP") names a law or program and stays checked.
+    if not word[1:].islower():
+        return False
     base = word.lower().split("-", 1)[0].removesuffix("'s")
     # An office title ("Mayor", "Trustee") gives someone an office the claim must print.
     if base in _ROLE_WORDS_LOWER:
