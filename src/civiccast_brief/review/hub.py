@@ -1,24 +1,34 @@
 """Several cities in one desk window, with one sign-in.
 
-Layout: ``--cities DIR`` holds one subfolder per city::
+``--cities DIR`` holds one subfolder per city. A plain city folder keeps the original layout::
 
     DIR/<slug>/city/            the city folder (city.json, roster.json, sources.json)
     DIR/<slug>/desk.db          that city's items, and its weekly job's runs
     DIR/<slug>/runs/weekly/     that city's weekly work folder
 
-``<slug>`` is the city folder's short web name (``city.py``'s rule). The hub's own ``--db``
-holds only the accounts; every city desk shares one :class:`DeskAuth`, and the session cookie
-is ``Path=/``, so signing in at the hub covers every city.
+A weekly run folder instead holds one city under ``cities/``::
+
+    DIR/weekly-<name>/cities/<city>/    the city folder
+    DIR/weekly-<name>/desk.db           that city's items
+    DIR/weekly-<name>/runs/weekly/      that city's weekly work folder
+
+The slug is the city folder's slug (``city.json``'s slug, else its folder name), so
+``weekly-real/cities/longmont`` is served as ``longmont``. Every path the hub uses comes from
+:func:`resolve_cities`. The hub's own ``--db`` holds only the accounts; every city desk shares
+one :class:`DeskAuth`, and the session cookie is ``Path=/``, so signing in at the hub covers
+every city.
 
 Each city is mounted at ``/c/<slug>/`` through a small dispatcher: it looks the slug up when
 the request arrives, so a city added while the hub runs answers without a restart. The hub
 starts and stops each city's Station itself, because Starlette does not run a mounted app's
-lifespan.
+lifespan. A weekly run folder keeps its Station off the weekly schedule, because the
+per-city Windows tasks already run that job; editor-driven runs and publishes still work.
 """
 
 from __future__ import annotations
 
 import hmac
+import logging
 import re
 import secrets
 import sqlite3
@@ -57,6 +67,8 @@ from civiccast_brief.review.web import (
 )
 from civiccast_brief.station.runner import WEEKDAYS, Station, StationError
 
+logger = logging.getLogger(__name__)
+
 
 class HubError(ValueError):
     """A city cannot be added; the message says why."""
@@ -70,19 +82,47 @@ WEEKLY_NOTICES: Final = {
 }
 
 
+@dataclass(frozen=True)
+class CityLayout:
+    """One city's paths, resolved from either supported folder layout."""
+
+    slug: str
+    folder: Path
+    city_dir: Path
+    db: Path
+    weekly_work: Path
+    weekly_run: bool = False
+
+
 @dataclass
 class CityDesk:
     """One city's open store, its Station and its mounted desk app."""
 
-    slug: str
-    folder: Path
+    layout: CityLayout
     store: ReviewStore
     station: Station
     app: FastAPI
+    allow_schedule: bool = True
+
+    @property
+    def slug(self) -> str:
+        return self.layout.slug
+
+    @property
+    def folder(self) -> Path:
+        return self.layout.folder
 
     @property
     def city_dir(self) -> Path:
-        return self.folder / "city"
+        return self.layout.city_dir
+
+    @property
+    def db(self) -> Path:
+        return self.layout.db
+
+    @property
+    def weekly_work(self) -> Path:
+        return self.layout.weekly_work
 
 
 def slug_from_name(name: str) -> str:
@@ -90,28 +130,111 @@ def slug_from_name(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")
 
 
-def city_slugs(cities_dir: str | Path) -> list[str]:
-    """Every subfolder that holds a ``city/`` folder and a valid slug, by folder name.
+def _plain_paths(folder: Path, slug: str | None = None) -> CityLayout:
+    """The original DIR/<slug>/ paths for one city; the one place they are built."""
+    return CityLayout(
+        slug=slug if slug is not None else folder.name,
+        folder=folder,
+        city_dir=folder / "city",
+        db=folder / "desk.db",
+        weekly_work=folder / "runs" / "weekly",
+    )
 
-    ``_left-out`` holds cities the wizard left out, so it is never one of them."""
+
+def _plain_layout(entry: Path) -> CityLayout | None:
+    """The original DIR/<slug>/ layout, unchanged, or None."""
+    if not city_file._SLUG_RE.match(entry.name) or not (entry / "city").is_dir():
+        return None
+    return _plain_paths(entry)
+
+
+def _weekly_run_layout(entry: Path) -> CityLayout | None:
+    """A weekly run folder with one city under cities/, or None."""
+    db = entry / "desk.db"
+    cities = entry / "cities"
+    if not db.is_file() or not cities.is_dir():
+        return None
+    try:
+        city_dirs = sorted(
+            child
+            for child in cities.iterdir()
+            if child.is_dir() and (child / "city.json").is_file()
+        )
+    except OSError:
+        return None
+    if len(city_dirs) != 1:
+        return None
+    city_dir = city_dirs[0]
+    slug = site_settings.city_slug(city_dir)
+    if not city_file._SLUG_RE.match(slug):
+        return None
+    return CityLayout(
+        slug=slug,
+        folder=entry,
+        city_dir=city_dir,
+        db=db,
+        weekly_work=entry / "runs" / "weekly",
+        weekly_run=True,
+    )
+
+
+def _layout_for(entry: Path) -> CityLayout | None:
+    plain = _plain_layout(entry)
+    if plain is not None:
+        return plain
+    return _weekly_run_layout(entry)
+
+
+def resolve_cities(cities_dir: str | Path) -> list[CityLayout]:
+    """Every city under ``cities_dir``, in sorted child-folder order.
+
+    A plain ``DIR/<slug>/city/`` folder keeps the original layout first. Otherwise a child
+    with ``desk.db`` and exactly one ``cities/<city>/city.json`` is a weekly run folder.
+    Anything else is skipped. A duplicate slug keeps the first child and logs a warning.
+    """
     try:
         entries = sorted(Path(cities_dir).iterdir())
     except OSError:
         return []
-    return [
-        entry.name
-        for entry in entries
-        if entry.is_dir() and city_file._SLUG_RE.match(entry.name) and (entry / "city").is_dir()
-    ]
+    layouts: list[CityLayout] = []
+    by_slug: dict[str, CityLayout] = {}
+    for entry in entries:
+        try:
+            layout = _layout_for(entry)
+        except OSError:
+            continue
+        if layout is None:
+            continue
+        first = by_slug.get(layout.slug)
+        if first is not None:
+            logger.warning(
+                "duplicate city slug %r: keeping %s and skipping %s",
+                layout.slug,
+                first.folder,
+                layout.folder,
+            )
+            continue
+        by_slug[layout.slug] = layout
+        layouts.append(layout)
+    return layouts
+
+
+def city_slugs(cities_dir: str | Path) -> list[str]:
+    """Every resolved city slug, in sorted child-folder order."""
+    return [layout.slug for layout in resolve_cities(cities_dir)]
 
 
 class Hub:
     """The cities and their desks, discovered from the folder and opened when needed."""
 
-    def __init__(self, hub_db: str | Path, cities_dir: str | Path) -> None:
+    def __init__(
+        self, hub_db: str | Path, cities_dir: str | Path, *, no_schedule: bool = False
+    ) -> None:
         self.hub_db = Path(hub_db)
         self.cities_dir = Path(cities_dir)
         self.cities_dir.mkdir(parents=True, exist_ok=True)
+        #: True turns the scheduler off for every city; weekly run folders are always off.
+        self.no_schedule = no_schedule
         #: One account store for every city desk; the session cookie is Path=/.
         self.accounts = DeskAuth(self.hub_db)
         self.token = secrets.token_urlsafe(24)
@@ -136,19 +259,27 @@ class Hub:
 
     # ----- discovery ------------------------------------------------------------------------
 
+    def layouts(self) -> list[CityLayout]:
+        """Every city in either supported layout, in sorted child-folder order."""
+        return resolve_cities(self.cities_dir)
+
+    def layout(self, slug: str) -> CityLayout | None:
+        """The first layout for ``slug``, or None when the hub has no such city."""
+        return next((layout for layout in self.layouts() if layout.slug == slug), None)
+
     def slugs(self) -> list[str]:
-        """Every subfolder that holds a ``city/`` folder and a valid slug, by folder name."""
-        return city_slugs(self.cities_dir)
+        """Every resolved city slug, in sorted child-folder order."""
+        return [layout.slug for layout in self.layouts()]
 
     def rows(self) -> list[dict[str, str]]:
         """The city list page's rows: name and state from city.read_identity, else the slug."""
         out: list[dict[str, str]] = []
-        for slug in self.slugs():
-            identity = city_file.read_identity(self.cities_dir / slug / "city")
+        for layout in self.layouts():
+            identity = city_file.read_identity(layout.city_dir)
             out.append(
                 {
-                    "slug": slug,
-                    "name": identity.get("name") or slug,
+                    "slug": layout.slug,
+                    "name": identity.get("name") or layout.slug,
                     "state": identity.get("state", ""),
                 }
             )
@@ -167,9 +298,7 @@ class Hub:
             settings = weekly_job.load(desk.city_dir)
         except weekly_job.WeeklyJobError:
             settings = weekly_job.DEFAULT
-        return weekly_job.test_steps(
-            settings, desk.city_dir, desk.store.path, desk.folder / "runs" / "weekly"
-        )
+        return weekly_job.test_steps(settings, desk.city_dir, desk.store.path, desk.weekly_work)
 
     def _review_count(self, city: setup_wizard.CitySpec) -> int:
         return len(self.load(city.slug).store.list_items("review"))
@@ -207,41 +336,52 @@ class Hub:
 
     # ----- cities ---------------------------------------------------------------------------
 
-    def load(self, slug: str) -> CityDesk:
-        """Open a city's store and build its desk app, once. A newly loaded Station starts at
-        once when the hub is already running."""
+    def _load_layout(self, layout: CityLayout) -> CityDesk:
+        slug = layout.slug
         if slug in self.desks:
             return self.desks[slug]
-        folder = self.cities_dir / slug
-        store = ReviewStore(folder / "desk.db")
+        store = ReviewStore(layout.db)
+        allow_schedule = not (self.no_schedule or layout.weekly_run)
         try:
             app, station = city_desk(
                 store,
-                folder / "city",
-                weekly_work=folder / "runs" / "weekly",
+                layout.city_dir,
+                weekly_work=layout.weekly_work,
                 auth=self.accounts,
                 root=f"/c/{slug}",
                 cities=self.switcher,
                 current=slug,
+                allow_schedule=allow_schedule,
             )
         except (ReviewError, StationError, OSError, sqlite3.Error):
             store.close()
             raise
-        desk = CityDesk(slug, folder, store, station, app)
+        desk = CityDesk(layout, store, station, app, allow_schedule)
         self.desks[slug] = desk
         if self.running:
             station.start()
         return desk
 
+    def load(self, slug: str) -> CityDesk:
+        """Open a city's store and build its desk app, once. A newly loaded Station starts at
+        once when the hub is already running."""
+        if slug in self.desks:
+            return self.desks[slug]
+        layout = self.layout(slug)
+        if layout is None:
+            raise HubError(f"No city {slug!r} is here.")
+        return self._load_layout(layout)
+
     def ensure(self, slug: str) -> CityDesk | None:
-        """A city's desk, opening it if its folder is valid; None for an unknown slug."""
+        """A city's desk, opening it if its layout is valid; None for an unknown slug."""
         if slug in self.desks:
             return self.desks[slug]
         if not city_file._SLUG_RE.match(slug):
             return None
-        if not (self.cities_dir / slug / "city").is_dir():
+        layout = self.layout(slug)
+        if layout is None:
             return None
-        return self.load(slug)
+        return self._load_layout(layout)
 
     def add(self, name: str, state: str = "") -> str:
         """Make a new city's folders and mount it; returns its slug. ``state`` only prefills
@@ -252,11 +392,11 @@ class Hub:
                 "Enter the city's name, like Longmont or Fort Collins. The folder name is made "
                 "from it with lowercase letters, digits and single hyphens."
             )
-        folder = self.cities_dir / slug
-        if folder.exists():
+        layout = _plain_paths(self.cities_dir / slug, slug)
+        if self.layout(slug) is not None or layout.folder.exists():
             raise HubError(f"A city named {name.strip()!r} is already here ({slug}).")
-        (folder / "city").mkdir(parents=True)
-        (folder / "runs" / "weekly").mkdir(parents=True)
+        layout.city_dir.mkdir(parents=True)
+        layout.weekly_work.mkdir(parents=True)
         self.load(slug)
         return slug
 
@@ -313,13 +453,17 @@ class CityDispatcher:
         await desk.app(child, receive, send)
 
 
-def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
+def make_hub_app(
+    hub_db: str | Path, cities_dir: str | Path, *, no_schedule: bool = False
+) -> FastAPI:
     """The desk for several cities: a city list, Add a city, and ``/c/<slug>/`` per city.
 
     ``hub_db`` holds the accounts only; each city's items live in its own ``desk.db``. One
     sign-in covers every city. The lifespan starts each city's Station and stops them all, and
-    closes every store, on shutdown."""
-    hub = Hub(hub_db, cities_dir)
+    closes every store, on shutdown. ``no_schedule`` keeps every city's weekly job off its
+    in-process schedule; weekly run folders always keep it off because their Windows tasks run
+    it. Editor-driven runs and publishes still work."""
+    hub = Hub(hub_db, cities_dir, no_schedule=no_schedule)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -511,12 +655,18 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
     # ----- the setup wizard -----------------------------------------------------------------
 
     def city_specs() -> list[setup_wizard.CitySpec]:
-        return [
-            setup_wizard.CitySpec(
-                slug, hub.cities_dir / slug, setup_wizard.read_setup(hub.cities_dir / slug)
+        specs: list[setup_wizard.CitySpec] = []
+        for layout in hub.layouts():
+            setup = setup_wizard.read_setup(layout.folder, city_dir=layout.city_dir)
+            specs.append(
+                setup_wizard.CitySpec(
+                    layout.slug,
+                    layout.folder,
+                    setup,
+                    city_folder=layout.city_dir,
+                )
             )
-            for slug in hub.slugs()
-        ]
+        return specs
 
     def display_name(spec: setup_wizard.CitySpec) -> str:
         return spec.setup.name or spec.slug
@@ -615,9 +765,8 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
         kept: list[str] = []
         failed: list[str] = []
         for city in good:
-            folder = hub.cities_dir / slug_from_name(city.name)
-            if (folder / "city").is_dir():
-                slug = folder.name
+            layout = hub.layout(slug_from_name(city.name))
+            if layout is not None:
                 kept.append(city.name)
             else:
                 try:
@@ -626,10 +775,14 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
                     failed.append(f"{city.name} ({exc})")
                     continue
                 added.append(city.name)
+                layout = hub.layout(slug)
+                if layout is None:
+                    failed.append(f"{city.name} (its folder could not be read back)")
+                    continue
             # Keep a website already saved for this city when the typed line leaves it out.
-            previous = setup_wizard.read_setup(hub.cities_dir / slug)
+            previous = setup_wizard.read_setup(layout.folder, city_dir=layout.city_dir)
             setup_wizard.write_setup(
-                hub.cities_dir / slug,
+                layout.folder,
                 setup_wizard.CitySetup(city.name, city.state, city.website or previous.website),
             )
         return cities_step(
@@ -738,7 +891,8 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
             return bad_token()
         if form.get("action") == "leave-out":
             slug = form.get("slug", "")
-            if slug not in hub.slugs():
+            layout = hub.layout(slug)
+            if layout is None:
                 return check_step(error=f"No city {slug!r} is here.", status=404)
             if hub.setup_jobs.running():
                 return check_step(
@@ -747,7 +901,7 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
                 )
             left_out = hub.cities_dir / "_left-out"
             left_out.mkdir(exist_ok=True)
-            target = left_out / slug
+            target = left_out / layout.folder.name
             if target.exists():
                 return check_step(error=f"{target} is already there.", status=400)
             desk = hub.desks.pop(slug, None)
@@ -755,7 +909,7 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
                 desk.station.stop()
                 desk.store.close()
             try:
-                (hub.cities_dir / slug).rename(target)
+                layout.folder.rename(target)
             except OSError as exc:
                 # Put the city back so its desk and Station work again.
                 with suppress(ReviewError, StationError, OSError, sqlite3.Error):
@@ -957,10 +1111,9 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
             site_settings.save(spec.folder / site_settings.SETTINGS_NAME, settings)
             desk = hub.desks.get(spec.slug)
             if desk is not None:
-                weekly_work = desk.folder / "runs" / "weekly"
                 desk.station.set_publish(
                     site_settings.publish_steps(
-                        settings, spec.city_dir, desk.store.path, weekly_work
+                        settings, spec.city_dir, desk.store.path, desk.weekly_work
                     )
                 )
         return _redirect("/setup/website?notice=saved")
@@ -1155,10 +1308,10 @@ def make_hub_app(hub_db: str | Path, cities_dir: str | Path) -> FastAPI:
             if desk is not None:
                 desk.station.reconfigure(
                     steps=weekly_job.job_steps(
-                        job, desk.city_dir, desk.store.path, desk.folder / "runs" / "weekly"
+                        job, desk.city_dir, desk.store.path, desk.weekly_work
                     ),
                     schedule=job.schedule,
-                    scheduled=True,
+                    scheduled=desk.allow_schedule,
                 )
         return _redirect("/setup/weekly?notice=saved")
 
