@@ -301,6 +301,55 @@ def test_council_mid_sentence_is_still_a_name():
     assert any("'Council'" in message for message in messages)
 
 
+def test_english_lexicon_skips_ordinary_sentence_openers():
+    recap = _opener_recap("Louisville", "The group met on Griffith Street.")
+    for text in (
+        "Still, one speaker recommended being careful.",
+        "Termination came seventy-six days after they reported a commander.",
+        "By last check, about five hundred thousand people in the world had changed.",
+        "Public comment included praise for a speed bump on Griffith Street.",
+    ):
+        assert _name_errors(recap, text) == [], text
+
+
+def test_english_lexicon_keeps_unknown_and_ambiguous_sentence_openers():
+    recap = _opener_recap("Louisville", "The group met on Griffith Street.")
+    assert _name_errors(recap, "Quorbex said the plan was late.") == [
+        "name 'Quorbex' is not in the cited claim(s)"
+    ]
+    assert _name_errors(recap, "Price voted no.") == ["name 'Price' is not in the cited claim(s)"]
+    # An all-caps acronym is a law or program, not a word capitalised by the sentence start.
+    assert _name_errors(recap, "TABOR limits revenue.") == [
+        "name 'TABOR' is not in the cited claim(s)"
+    ]
+    assert _name_errors(recap, "SNAP provides food assistance.") == [
+        "name 'SNAP' is not in the cited claim(s)"
+    ]
+
+
+def test_english_lexicon_keeps_capitalised_words_mid_sentence():
+    recap = _opener_recap("Louisville", "The group met on Griffith Street.")
+    assert _name_errors(recap, "The vote, Still argued, split the room.") == [
+        "name 'Still' is not in the cited claim(s)"
+    ]
+
+
+def test_english_lexicon_uses_base_word_for_possessive_and_hyphen_openers():
+    from civiccast_brief.script.checker import _proper_nouns
+
+    assert _proper_nouns("Public's comment was brief.") == []
+    assert _proper_nouns("Public-facing comments were brief.") == []
+    assert _proper_nouns("Price's comment was brief.") == ["Price's"]
+
+
+def test_english_word_lists_load():
+    from civiccast_brief.script.checker import _english_words
+
+    ordinary, proper = _english_words()
+    assert {"still", "termination", "public", "by"} <= ordinary
+    assert "bush" in proper
+
+
 def test_the_recap_city_is_never_an_invented_name():
     recap = _opener_recap("Golden", "The group presented.")
     messages = _name_errors(recap, "Then Hunger Free Golden presented.")

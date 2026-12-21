@@ -122,6 +122,36 @@ def test_the_check_fails_a_name_the_record_does_not_hold() -> None:
     assert any(issue.code == "name_spelling" for issue in report.issues)
 
 
+def test_article_name_check_skips_ordinary_sentence_openers() -> None:
+    recap = Recap(
+        city="Superior",
+        body="Town Council",
+        meeting_date="October 20, 2026",
+        video_id="abcdefghijk",
+        claims=(
+            Claim(
+                "c01",
+                "Meeting",
+                "The group met on Griffith Street.",
+                "0:00:00",
+                "",
+            ),
+        ),
+    )
+    for text in (
+        "Still, one speaker recommended being careful.",
+        "Termination came seventy-six days after they reported a commander.",
+        "By last check, about five hundred thousand people in the world had changed.",
+        "Public comment included praise for a speed bump on Griffith Street.",
+    ):
+        article = Article(
+            headline="The group met.",
+            sections=(Section(None, (Paragraph(text, ("c01",)),)),),
+        )
+        report = check_article(recap, article)
+        assert [issue for issue in report.issues if issue.code == "name"] == [], report.render()
+
+
 def test_a_quote_word_name_is_repaired_too() -> None:
     recap = Recap(
         city="Superior",

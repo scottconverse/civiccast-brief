@@ -8,3 +8,7 @@ licensed under the Apache License, Version 2.0.
 The record package (src/civiccast_brief/record) is copied from TownRecord at commit feecd4d,
 and the speech package (src/civiccast_brief/speech) from textflowkit at commit 4c57e6e.
 Both are Copyright 2026 Scott Converse and licensed under the Apache License, Version 2.0.
+
+The script checker's English word lists are generated from SCOWL / Hunspell
+en_US 2020.12.07. The dictionary licence and credits are in
+src/civiccast_brief/script/data/SCOWL-LICENSE.txt.

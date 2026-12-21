@@ -23,8 +23,16 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cache
+from importlib import resources
 
-from civiccast_brief.article.names import People, Person, is_plural_civic_title, spans
+from civiccast_brief.article.names import (
+    ROLE_WORDS,
+    People,
+    Person,
+    is_plural_civic_title,
+    spans,
+)
 from civiccast_brief.meeting.roster import Roster
 from civiccast_brief.script.numbers import NUMBER_WORDS, number_atoms
 from civiccast_brief.script.recap import (
@@ -48,6 +56,20 @@ _NAME_RE = re.compile(r"\b[A-Z][A-Za-z]+(?:'[A-Za-z]+)?\b")
 _WORD_RE = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
 _DIGIT_RE = re.compile(r"\d")
 _SPOKEN_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?")
+
+
+@cache
+def _english_words() -> tuple[frozenset[str], frozenset[str]]:
+    """The generated ordinary-word and proper-name stems from SCOWL/Hunspell en_US."""
+    text = (
+        resources.files("civiccast_brief.script")
+        .joinpath("data", "english_words.txt")
+        .read_text(encoding="utf-8")
+    )
+    lines = text.splitlines()
+    proper_at = lines.index("PROPER")
+    return frozenset(lines[1:proper_at]), frozenset(lines[proper_at + 1 :])
+
 
 # Names the show itself uses. Everything else must come from a cited claim. The old host
 # names stay allowed so a saved script that still says them passes the check.
@@ -452,12 +474,38 @@ def _normalise(text: str) -> str:
     return text.replace("St.", "Saint")
 
 
+_ROLE_WORDS_LOWER = frozenset(word.lower() for word in ROLE_WORDS)
+
+
+def _is_ordinary_opener(word: str) -> bool:
+    """Whether a sentence-opening word is ordinary English and not also a proper name."""
+    # Only sentence case ("Still") is a capital the sentence start explains; an all-caps
+    # acronym ("TABOR", "SNAP") names a law or program and stays checked.
+    if not word[1:].islower():
+        return False
+    base = word.lower().split("-", 1)[0].removesuffix("'s")
+    # An office title ("Mayor", "Trustee") gives someone an office the claim must print.
+    if base in _ROLE_WORDS_LOWER:
+        return False
+    ordinary, proper = _english_words()
+    return base in ordinary and base not in proper
+
+
+def _starts_capitalised_phrase(text: str, matches: list[re.Match[str]], index: int) -> bool:
+    """Whether the next capitalised word follows this one with only a space between."""
+    if index + 1 >= len(matches):
+        return False
+    gap = text[matches[index].end() : matches[index + 1].start()]
+    return gap == " "
+
+
 def _proper_nouns(text: str, *, skip_plural_titles: bool = False) -> list[str]:
     """The capitalised words a text treats as names.
 
     ``skip_plural_titles`` drops a plural civic title ("Council Members", "Trustees") at any
     position: a plural title describes a group and gives no one a specific office, so the claim
-    need not print it. A singular title ("Mayor", "Member") names an office and is checked.
+    need not print it. A singular title ("Mayor", "Member") names an office and is checked,
+    except when the lexicon rule below treats it as an ordinary sentence opener.
     """
     cleaned = _normalise(text)
     names = []
@@ -475,6 +523,15 @@ def _proper_nouns(text: str, *, skip_plural_titles: bool = False) -> list[str]:
         ):
             continue
         if opener and word.lower() in _COMMON_OPENERS:
+            continue
+        # An ordinary word is title case at a sentence start unless it is also a proper name.
+        # A capitalised word right after it makes a phrase ("Mayor Rob Kaplan", "Public Works"):
+        # that phrase is a title or a name, so it stays checked.
+        if (
+            opener
+            and _is_ordinary_opener(word)
+            and not _starts_capitalised_phrase(cleaned, matches, index)
+        ):
             continue
         names.append(word)
     return names
