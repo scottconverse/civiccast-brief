@@ -678,6 +678,24 @@ def test_failed_roundup_within_21_days_is_retried_with_its_own_key_and_meetings(
     assert after["folder"] == before["folder"]
 
 
+class _Killed(BaseException):
+    """Stands in for the station task's hard time limit ending the process mid-roundup."""
+
+
+def test_a_roundup_cut_off_mid_run_is_retried_next_week(tmp_path):
+    settings, fake = _settings(tmp_path, rosters=(COUNCIL, PZ)), Fake()
+    kill = lambda argv: (
+        (_ for _ in ()).throw(_Killed) if argv[0] == "from-stories" else fake.article(argv)
+    )
+    with pytest.raises(_Killed):
+        run_week(settings, [COUNCIL_MEETING, PZ_MEETING], LAST, replace(fake.steps(), article=kill))
+    data = json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
+    assert data["roundups"][LAST.isoformat()]["status"] == "failed"
+    report = run_week(settings, [], date(2026, 11, 17), Fake().steps())
+    assert report.failed == 0, report.lines
+    assert "roundup 2026-11-10 (retry 2): done (2 meetings)" in report.lines
+
+
 def test_meetings_from_failed_roundup_stay_out_of_current_roundup(tmp_path):
     settings, _, _ = _failed_roundup(tmp_path)
     fake = Fake()

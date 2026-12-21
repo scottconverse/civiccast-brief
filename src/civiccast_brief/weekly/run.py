@@ -829,6 +829,9 @@ def _attempt_roundup(
 ) -> tuple[str, bool]:
     """Count and run one roundup attempt. Returns its report line and whether it failed."""
     entry["attempts"] = int(entry.get("attempts", 1 if retry else 0)) + 1
+    # Saved as failed until it finishes: a run cut off mid-roundup (the task's time limit)
+    # leaves an entry the next run retries, not one whose meetings count as covered.
+    entry.update(status="failed", error="interrupted before the roundup finished")
     state.save()
     label = f"roundup {key} (retry {entry['attempts']})" if retry else "roundup"
     try:
