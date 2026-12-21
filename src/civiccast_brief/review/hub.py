@@ -34,7 +34,7 @@ import secrets
 import sqlite3
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, closing, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -185,11 +185,21 @@ def _layout_for(entry: Path) -> CityLayout | None:
     return _weekly_run_layout(entry)
 
 
-def _changed(layout: CityLayout) -> float:
+def _changed(layout: CityLayout) -> str:
+    """When the desk's items last changed, read-only; a WAL-only change counts. Opening a desk
+    touches its -wal/-shm files, so their times say nothing; the file time is the fallback."""
     try:
-        return layout.db.stat().st_mtime
+        uri = layout.db.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
+            row = conn.execute("SELECT MAX(updated_at) FROM items").fetchone()
+        if row and row[0]:
+            return str(row[0])[:19]
+    except (OSError, sqlite3.Error):
+        pass
+    try:
+        return datetime.fromtimestamp(layout.db.stat().st_mtime).isoformat(timespec="seconds")
     except OSError:
-        return 0.0
+        return ""
 
 
 def resolve_cities(cities_dir: str | Path) -> list[CityLayout]:

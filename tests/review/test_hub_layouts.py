@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -252,9 +253,13 @@ def test_duplicate_slugs_keep_the_newest_desk_and_log_a_warning(tmp_path, fake_s
         name="Second Longmont",
         title="SECOND DUPLICATE STORY",
     )
-    # An old copy sorted first (a dry run) must not win over the live, newer desk.
-    os.utime(first / "desk.db", (1_000_000, 1_000_000))
-    os.utime(second / "desk.db", (2_000_000, 2_000_000))
+    # An old copy sorted first (a dry run) must not win over the live desk. The items decide,
+    # even when the old copy's file time is newer (opening a desk touches its files).
+    for folder, stamp in ((first, "2026-12-15T09:58:11"), (second, "2026-12-17T10:32:00")):
+        with sqlite3.connect(folder / "desk.db") as conn:
+            conn.execute("UPDATE items SET updated_at = ?", (stamp,))
+    os.utime(first / "desk.db", (2_000_000_000, 2_000_000_000))
+    os.utime(second / "desk.db", (1_000_000_000, 1_000_000_000))
     app = make_hub_app(tmp_path / "hub.db", cities)
 
     with caplog.at_level(logging.WARNING, logger="civiccast_brief.review.hub"), anon(app) as client:
