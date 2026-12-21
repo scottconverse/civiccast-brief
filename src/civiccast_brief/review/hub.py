@@ -34,7 +34,7 @@ import secrets
 import sqlite3
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, closing, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -185,12 +185,30 @@ def _layout_for(entry: Path) -> CityLayout | None:
     return _weekly_run_layout(entry)
 
 
+def _changed(layout: CityLayout) -> str:
+    """When the desk's items last changed, read-only; a WAL-only change counts. Opening a desk
+    touches its -wal/-shm files, so their times say nothing; the file time is the fallback."""
+    try:
+        uri = layout.db.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
+            row = conn.execute("SELECT MAX(updated_at) FROM items").fetchone()
+        if row and row[0]:
+            return str(row[0])[:19]
+    except (OSError, sqlite3.Error):
+        pass
+    try:
+        return datetime.fromtimestamp(layout.db.stat().st_mtime).isoformat(timespec="seconds")
+    except OSError:
+        return ""
+
+
 def resolve_cities(cities_dir: str | Path) -> list[CityLayout]:
     """Every city under ``cities_dir``, in sorted child-folder order.
 
     A plain ``DIR/<slug>/city/`` folder keeps the original layout first. Otherwise a child
     with ``desk.db`` and exactly one ``cities/<city>/city.json`` is a weekly run folder.
-    Anything else is skipped. A duplicate slug keeps the first child and logs a warning.
+    Anything else is skipped. A duplicate slug keeps the child whose ``desk.db`` changed most
+    recently (the live one, not an old copy; ties keep the first) and logs a warning.
     """
     try:
         entries = sorted(Path(cities_dir).iterdir())
@@ -207,12 +225,15 @@ def resolve_cities(cities_dir: str | Path) -> list[CityLayout]:
             continue
         first = by_slug.get(layout.slug)
         if first is not None:
+            keep, skip = (layout, first) if _changed(layout) > _changed(first) else (first, layout)
             logger.warning(
                 "duplicate city slug %r: keeping %s and skipping %s",
                 layout.slug,
-                first.folder,
-                layout.folder,
+                keep.folder,
+                skip.folder,
             )
+            if keep is layout:
+                layouts[layouts.index(first)] = by_slug[layout.slug] = layout
             continue
         by_slug[layout.slug] = layout
         layouts.append(layout)

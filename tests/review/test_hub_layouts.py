@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -235,9 +237,7 @@ def test_mixed_layout_serves_both_and_skips_other_children(tmp_path, fake_statio
         assert bravo_desk.station.scheduled is False
 
 
-def test_duplicate_slugs_keep_the_first_sorted_child_and_log_a_warning(
-    tmp_path, fake_station, caplog
-):
+def test_duplicate_slugs_keep_the_newest_desk_and_log_a_warning(tmp_path, fake_station, caplog):
     cities = tmp_path / "cities"
     first = write_weekly_city(
         cities,
@@ -246,22 +246,29 @@ def test_duplicate_slugs_keep_the_first_sorted_child_and_log_a_warning(
         name="First Longmont",
         title="FIRST DUPLICATE STORY",
     )
-    write_weekly_city(
+    second = write_weekly_city(
         cities,
         "z-weekly",
         "longmont",
         name="Second Longmont",
         title="SECOND DUPLICATE STORY",
     )
+    # An old copy sorted first (a dry run) must not win over the live desk. The items decide,
+    # even when the old copy's file time is newer (opening a desk touches its files).
+    for folder, stamp in ((first, "2026-12-15T09:58:11"), (second, "2026-12-17T10:32:00")):
+        with sqlite3.connect(folder / "desk.db") as conn:
+            conn.execute("UPDATE items SET updated_at = ?", (stamp,))
+    os.utime(first / "desk.db", (2_000_000_000, 2_000_000_000))
+    os.utime(second / "desk.db", (1_000_000_000, 1_000_000_000))
     app = make_hub_app(tmp_path / "hub.db", cities)
 
     with caplog.at_level(logging.WARNING, logger="civiccast_brief.review.hub"), anon(app) as client:
         sign_up(client, app)
         page = client.get("/c/longmont/")
         assert page.status_code == 200, page.text
-        assert "FIRST DUPLICATE STORY" in page.text
-        assert "SECOND DUPLICATE STORY" not in page.text
-        assert app.state.hub.desks["longmont"].store.path == first / "desk.db"
+        assert "SECOND DUPLICATE STORY" in page.text
+        assert "FIRST DUPLICATE STORY" not in page.text
+        assert app.state.hub.desks["longmont"].store.path == second / "desk.db"
 
     assert "duplicate city slug 'longmont'" in caplog.text
     assert "a-weekly" in caplog.text
