@@ -398,3 +398,13 @@ def test_closed_wal_database_does_not_gain_sidecars_and_live_wal_is_readable(
     finally:
         reader.close()
         writer.close()
+
+
+def test_date_text_reads_the_desks_written_out_dates() -> None:
+    """The desk stores "November 19, 2026"; cutting it at 10 characters gave "November 1"."""
+    from civiccast_brief.status.cities import _date_text
+
+    assert _date_text("November 19, 2026") == "2026-11-19"
+    assert _date_text("December 7, 2026 and December 14, 2026") == "2026-12-14"
+    assert _date_text("2026-12-17T09:36:02-07:00") == "2026-12-17"
+    assert _date_text("") == ""
