@@ -1,81 +1,135 @@
 {% extends "base.html" %}
 {% set nav = "items" %}
+{% macro status_label(value) -%}
+  {%- if value == "review" -%}Waiting for review
+  {%- elif value == "held" -%}Held
+  {%- elif value == "published" -%}Published
+  {%- elif value == "killed" -%}Killed
+  {%- else -%}{{ value|capitalize }}{%- endif -%}
+{%- endmacro %}
 {% block content %}
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
-{% if setup %}
-<section class="setup" aria-labelledby="setup-title">
-  <h2 id="setup-title">Set up {{ setup.city or "your city" }}</h2>
-  <p><a href="{{ root }}/setup/computer">First, check this computer</a></p>
-  <p class="muted">{{ setup.required_done }} of {{ setup.required_total }} required steps done.</p>
-  <ol class="setup-steps">
-  {% for step in setup.steps %}
-    <li class="{% if step.done %}done{% else %}todo{% endif %}">
-      <span class="mark" aria-hidden="true">{% if step.done %}✓{% else %}☐{% endif %}</span>
-      <span class="sr-only">{% if step.done %}Done{% else %}To do{% endif %}:</span>
-      {% if step.href %}<a href="{{ root }}{{ step.href }}">{{ step.title }}</a>{% else %}<strong>{{ step.title }}</strong>{% endif %}
-      {% if step.optional %}<span class="muted">(optional)</span>{% endif %}
-      <br><span class="muted hint">{{ step.hint }}</span>
-    </li>
-  {% endfor %}
-  </ol>
-</section>
-{% endif %}
 {% if not current and not error %}
-<h2>Control room</h2>
-{% if job %}
-<p>Weekly job: {% if job.running %}<strong>running</strong> since {{ job.running.started_at|when }}{% elif job.last %}last run <span class="status {{ job.last.status }}">{{ job.last.status }}</span> {{ job.last.started_at|when }}{% else %}no run yet{% endif %}
-  &middot; {% if job.scheduled %}next run {{ job.next_at|when }}{% else %}schedule off{% endif %}{% if job.publish_at %} &middot; <strong>publish queued</strong> for {{ job.publish_at|when }}{% endif %}
-  &middot; <a href="{{ root }}/runs">Weekly job and Run now</a></p>
+{% set review_items = items|selectattr("status", "equalto", "review")|list %}
+{% set held_items = items|selectattr("status", "equalto", "held")|list %}
+{% set waiting_items = review_items + held_items %}
+<section aria-labelledby="waiting-title">
+  <div class="section-head">
+    <h2 id="waiting-title">Waiting for you</h2>
+    <p class="section-note">{{ waiting_items|length }} item{{ "" if waiting_items|length == 1 else "s" }} need{{ "s" if waiting_items|length == 1 else "" }} a decision.</p>
+  </div>
+  {% if waiting_items %}
+  <ul class="wait-list">
+    {% for item in waiting_items %}
+    <li class="wait-item">
+      <div>
+        <div class="item-meta">
+          <span class="status {{ item.status }}">{{ status_label(item.status) }}</span>
+          <span class="muted small">{{ item.kind }}</span>
+        </div>
+        <h3><a href="{{ root }}/items/{{ item.id }}">{{ item.headline or item.title }}</a></h3>
+        <p class="wait-reason">
+          {% if item.status == "held" %}{{ latest_history.get(item.id)|held_reason }}{% else %}Waiting for your review and decision.{% endif %}
+          {{ item|check_summary }}
+        </p>
+        <ul class="docket" aria-label="Item details">
+          <li><span class="docket-label">Body</span><strong>{{ item.body or "no body" }}</strong></li>
+          <li><span class="docket-label">Date</span><strong>{{ item.meeting_date }}</strong></li>
+        </ul>
+      </div>
+      <a class="button-link primary" href="{{ root }}/items/{{ item.id }}">Read and decide</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty-state">Nothing is waiting for a decision right now.</p>
+  {% endif %}
+</section>
+
+{% if setup and not external_runs %}
+<details class="setup-disclosure">
+  <summary id="setup-title">Set up {{ setup.city or "your city" }}</summary>
+  <div class="setup">
+    <p><a href="{{ root }}/setup/computer">First, check this computer</a></p>
+    <p class="muted">{{ setup.required_done }} of {{ setup.required_total }} required steps done.</p>
+    <ol class="setup-steps">
+    {% for step in setup.steps %}
+      <li class="{% if step.done %}done{% else %}todo{% endif %}">
+        <span class="mark" aria-hidden="true">{% if step.done %}✓{% else %}☐{% endif %}</span>
+        <span class="sr-only">{% if step.done %}Done{% else %}To do{% endif %}:</span>
+        {% if step.href %}<a href="{{ root }}{{ step.href }}">{{ step.title }}</a>{% else %}<strong>{{ step.title }}</strong>{% endif %}
+        {% if step.optional %}<span class="muted">(optional)</span>{% endif %}
+        <br><span class="muted hint">{{ step.hint }}</span>
+      </li>
+    {% endfor %}
+    </ol>
+  </div>
+</details>
 {% endif %}
-{% if weekly_summary %}{% include "weekly_summary.html" %}{% endif %}
-<h3>Problems ({{ problems|length }})</h3>
-{% if problems %}
-<ul class="problems">
-  {% for p in problems %}
-  <li><a href="{{ root }}{{ p.href }}">{{ p.what }}</a>: {{ p.why }}</li>
-  {% endfor %}
-</ul>
-{% else %}
-<p class="muted">Nothing needs you.</p>
-{% endif %}
+
+<details class="control-room">
+  <summary>Control room</summary>
+  <div class="panel panel-quiet">
+    {% if job %}
+    <p>Weekly job: {% if job.running %}<strong>running</strong> since {{ job.running.started_at|when }}{% elif job.last %}last run <span class="status {{ job.last.status }}">{{ job.last.status }}</span> {{ job.last.started_at|when }}{% else %}no run yet{% endif %}
+      &middot; {% if job.scheduled %}next run {{ job.next_at|when }}{% else %}schedule off{% endif %}{% if job.publish_at %} &middot; <strong>publish queued</strong> for {{ job.publish_at|when }}{% endif %}
+      &middot; <a href="{{ root }}/runs">Weekly job{% if not external_runs %} and Run now{% endif %}</a></p>
+    {% endif %}
+    <h3>Problems ({{ problems|length }})</h3>
+    {% if problems %}
+    <ul class="problems">
+      {% for p in problems %}
+      <li><a href="{{ root }}{{ p.href }}">{{ p.what }}</a>: {{ p.why }}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">Nothing needs you.</p>
+    {% endif %}
+    {% if weekly_summary %}{% include "weekly_summary.html" %}{% endif %}
+  </div>
+</details>
+
 <h3>What went out ({{ went_out|length }})</h3>
 {% if went_out %}
-<table>
-  <thead><tr><th>Item</th><th>Published</th><th></th></tr></thead>
-  <tbody>
+<div class="wait-list">
   {% for item in went_out %}
-    <tr>
-      <td>{{ item.headline or item.title }}<br><span class="muted">{{ item.kind }} &middot; {{ item.body or "no body" }} &middot; {{ item.meeting_date }}</span></td>
-      <td>{{ item.published_at|localtime }}<br><span class="muted">{{ item.published_by }}</span></td>
-      <td class="actions">
-        <a href="{{ root }}/items/{{ item.id }}">Edit</a>
-        <form method="post" action="{{ root }}/items/{{ item.id }}/unpublish">
-          <input type="hidden" name="token" value="{{ token }}">
-          <button type="submit" data-busy="Unpublishing…">Unpublish</button>
-        </form>
-        <form method="post" action="{{ root }}/items/{{ item.id }}/kill">
-          <input type="hidden" name="token" value="{{ token }}">
-          <button type="submit" data-busy="Killing…">Kill</button>
-        </form>
-      </td>
-    </tr>
+  <article class="wait-item">
+    <div>
+      <div class="item-meta"><span class="status published">Published</span></div>
+      <h4><a href="{{ root }}/items/{{ item.id }}">{{ item.headline or item.title }}</a></h4>
+      <p class="muted small">{{ item.kind }} &middot; {{ item.body or "no body" }} &middot; {{ item.meeting_date }}</p>
+      <p class="muted small">Published {{ item.published_at|localtime }} by {{ item.published_by }}</p>
+    </div>
+    <div class="actions">
+      <a href="{{ root }}/items/{{ item.id }}">Edit</a>
+      <form method="post" action="{{ root }}/items/{{ item.id }}/unpublish">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" data-busy="Unpublishing…">Unpublish</button>
+      </form>
+      <form method="post" action="{{ root }}/items/{{ item.id }}/kill">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" class="danger" data-busy="Killing…">Kill</button>
+      </form>
+    </div>
+  </article>
   {% endfor %}
-  </tbody>
-</table>
+</div>
 {% else %}
-<p class="muted">Nothing is published yet.</p>
+<p class="empty-state">Nothing is published yet.</p>
 {% endif %}
 {% endif %}
+
 <h2>All items</h2>
 <p class="tabs">
   <a href="{{ root }}/" {% if not current %}aria-current="page"{% endif %}>All</a>
   {% for s in statuses %}
-  <a href="{{ root }}/?status={{ s }}" {% if current == s %}aria-current="page"{% endif %}>{{ s|capitalize }} ({{ counts.get(s, 0) }})</a>
+  <a href="{{ root }}/?status={{ s }}" {% if current == s %}aria-current="page"{% endif %}>{{ status_label(s) }} ({{ counts.get(s, 0) }})</a>
   {% endfor %}
 </p>
 <p class="muted">The export writes published items whose text is unchanged since publishing, and nothing else:
 <code>python -m civiccast_brief.review export --db PATH --out DIR</code></p>
 {% if items %}
+<div class="table-wrap">
 <table>
   <thead>
     <tr><th>Item</th><th>Body</th><th>Date</th><th>State</th><th>Checks</th><th></th></tr>
@@ -83,17 +137,18 @@
   <tbody>
   {% for item in items %}
     <tr>
-      <td>{{ item.headline or item.title }}<br><span class="muted">{{ item.kind }} &middot; {{ item.meeting_id }}</span></td>
+      <td>{{ item.headline or item.title }}<br><span class="muted">{{ item.kind }}</span></td>
       <td>{{ item.body or "—" }}</td>
       <td>{{ item.meeting_date }}</td>
-      <td><span class="status {{ item.status }}">{{ item.status }}</span>{% if item.published_at %}<br><span class="muted">{{ item.published_at|localtime }}</span>{% endif %}</td>
+      <td><span class="status {{ item.status }}">{{ status_label(item.status) }}</span>{% if item.published_at %}<br><span class="muted">{{ item.published_at|localtime }}</span>{% endif %}</td>
       <td>{% if item.checks_passed is none %}<span class="muted">not run</span>{% elif item.checks_passed %}passed{% else %}failed{% endif %}</td>
       <td><a href="{{ root }}/items/{{ item.id }}">Open</a></td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% else %}
-<p>No items{% if current %} in {{ current }}{% endif %}.</p>
+<p class="empty-state">No items{% if current %} in {{ current }}{% endif %}.</p>
 {% endif %}
 {% endblock %}

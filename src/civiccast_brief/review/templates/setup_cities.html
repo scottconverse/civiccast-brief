@@ -1,10 +1,14 @@
 {% extends "base.html" %}
 {% block content %}
 {% include "_setup_steps.html" %}
-<h2>Cities</h2>
-<p class="muted">Type one city per line: <code>City, ST</code> or
-<code>City, ST, https://website</code>. Paste a whole county's towns if you like. The state can be
-CO or Colorado.</p>
+<div class="page-head">
+  <div>
+    <h2>Cities</h2>
+    <p class="page-lede">Type one city per line: <code>City, ST</code> or
+    <code>City, ST, https://website</code>. Paste a whole county's towns if you like. The state can be
+    CO or Colorado.</p>
+  </div>
+</div>
 {% if errors %}
 <div class="notice error" role="alert">
   <p>{{ errors | length }} line{{ "" if errors | length == 1 else "s" }} could not be used:</p>
@@ -23,15 +27,23 @@ CO or Colorado.</p>
   {% if failed %}<p>Not added: {{ failed | join("; ") }}.</p>{% endif %}
 </div>
 {% endif %}
-<form method="post" action="/setup/cities">
-  <input type="hidden" name="token" value="{{ token }}">
-  <label for="cities">Cities</label>
-  <textarea id="cities" name="cities" class="tall"
-            placeholder="Longmont, CO&#10;Lyons, CO, https://www.lyonscolorado.com">{{ text }}</textarea>
-  <p><button type="submit" class="primary" data-busy="Adding the cities…">Add these cities</button></p>
-</form>
-<h2>Cities already here</h2>
+<section class="panel" aria-labelledby="add-cities-title">
+  <h3 id="add-cities-title">Add cities</h3>
+  <form method="post" action="/setup/cities">
+    <input type="hidden" name="token" value="{{ token }}">
+    <label for="cities">Cities</label>
+    <textarea id="cities" name="cities" class="tall"
+              placeholder="Longmont, CO&#10;Lyons, CO, https://www.lyonscolorado.com">{{ text }}</textarea>
+    <div class="actions">
+      <button type="submit" class="primary" data-busy="Adding the cities…">Add these cities</button>
+    </div>
+  </form>
+</section>
+<div class="section-head">
+  <h2>Cities already here</h2>
+</div>
 {% if city_rows %}
+<div class="table-wrap">
 <table>
   <thead><tr><th>City</th><th>State</th></tr></thead>
   <tbody>
@@ -40,8 +52,9 @@ CO or Colorado.</p>
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% else %}
-<p class="muted">None yet.</p>
+<p class="empty-state">None yet.</p>
 {% endif %}
 <div class="next">
   <a href="/setup/computer">&larr; Back</a>

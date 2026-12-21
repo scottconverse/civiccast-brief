@@ -1,53 +1,106 @@
 {% extends "base.html" %}
 {% set nav = "runs" %}
-{% block head %}{% if job and (job.running or job.publish_at) %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block head %}{% if not external_runs and job and (job.running or job.publish_at) %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
-<h2>Weekly job</h2>
+<div class="page-head">
+  <div>
+    <h2>Weekly job</h2>
+    <p class="page-lede">{% if external_runs %}How this city's weekly job runs.{% else %}See what is running, when the job runs next, and how recent runs ended.{% endif %}</p>
+  </div>
+  {% if not external_runs and job and not editable %}<p class="section-note">Schedule: {{ job.schedule }}. <span class="muted">Set in station.json.</span></p>{% endif %}
+</div>
 {% if notice %}<p class="notice{% if notice_bad %} error{% endif %}" role="{{ 'alert' if notice_bad else 'status' }}">{{ notice }}</p>{% endif %}
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
-{% if weekly_summary %}{% include "weekly_summary.html" %}{% endif %}
-{% if editable %}
-<h3>Test one meeting</h3>
-<p>Runs the newest meeting from the last {{ days }} days, the same way the weekly job does: captions,
-recap, story and script. Everything it makes waits in Items for review, even if it
-passes its checks. Nothing is published, and the website is not built or deployed.</p>
-<form method="post" action="{{ root }}/runs/test" class="actions">
-  <input type="hidden" name="token" value="{{ token }}">
-  <button type="submit" data-busy="Starting…"{% if job and job.running %} disabled{% endif %}>Test one meeting</button>
-  {% if job and job.running %}<span class="muted">A run is going; Test one meeting comes back when it ends.</span>{% endif %}
-</form>
+{% if external_runs %}
+<section class="panel" aria-label="Weekly job">
+  <p>{{ city_name or "This city" }}'s weekly job runs from its own Windows task on this computer. The desk does not start it.</p>
+</section>
+{% else %}
+{% if weekly_summary %}<div class="panel panel-quiet">{% include "weekly_summary.html" %}</div>{% endif %}
+{% if job %}
+<section class="panel" aria-labelledby="job-status-title">
+  <div class="section-head">
+    <h3 id="job-status-title">Job status</h3>
+  </div>
+  {% if editable %}
+  <p>It finds the week's meetings and writes each brief. A brief that passes its checks is published on this desk at once; one that fails a check waits in Items for review. {% if publishes %}After the briefs, it builds the website and puts it online, as the setup's Website step set it.{% else %}It does not build the website: set that up on the setup's Website step.{% endif %}</p>
+  {% else %}
+  <p>It runs {{ job.schedule }}: it finds the week's meetings, makes each brief, and publishes it.</p>
+  {% endif %}
+  <dl class="facts">
+    <dt>Now</dt>
+    <dd>{% if job.running %}<strong>Running</strong> since {{ job.running.started_at|when }} &middot; <a href="{{ root }}/runs/{{ job.running.id }}">watch its output</a>{% else %}Idle{% endif %}</dd>
+    <dt>Last run</dt>
+    <dd>{% if job.last %}<span class="status {{ job.last.status }}">{{ job.last.status }}</span> {{ job.last.started_at|when }}{% if job.last.seconds is not none %}, took {{ job.last.seconds|duration }}{% endif %} &middot; <a href="{{ root }}/runs/{{ job.last.id }}">output</a>{% else %}None yet{% endif %}</dd>
+    <dt>Next run</dt>
+    <dd>{% if job.scheduled %}{{ job.next_at|when }}{% else %}<span class="muted">Off; use Run now.</span>{% endif %}</dd>
+    {% if job.publish_at %}<dt>Publish</dt>
+    <dd><strong>Queued</strong>: the site goes out at {{ job.publish_at|when }}{% if job.running %}, or when this run ends{% endif %}.</dd>{% endif %}
+  </dl>
+  <form method="post" action="{{ root }}/runs/now" class="actions">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button type="submit" data-busy="Starting…"{% if job.running %} disabled{% endif %}>Run now</button>
+    {% if job.running %}<span class="muted">A run is going; Run now comes back when it ends.</span>{% endif %}
+  </form>
+</section>
 {% endif %}
-{% if job and not editable %}
-<p>Schedule: {{ job.schedule }}. <span class="muted">Set in station.json.</span></p>
-{% elif no_city %}
-<p class="muted">The weekly job needs the desk started with a city folder. Start it with
-<code>python -m civiccast_brief.review serve --db PATH --city CITY_FOLDER</code> to set a schedule and
-run it.</p>
+{% if editable %}
+<section class="panel" aria-labelledby="test-meeting-title">
+  <h3 id="test-meeting-title">Test one meeting</h3>
+  <p>Runs the newest meeting from the last {{ days }} days, the same way the weekly job does: captions,
+  recap, story and script. Everything it makes waits in Items for review, even if it
+  passes its checks. Nothing is published, and the website is not built or deployed.</p>
+  <form method="post" action="{{ root }}/runs/test" class="actions">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button type="submit" data-busy="Starting…"{% if job and job.running %} disabled{% endif %}>Test one meeting</button>
+    {% if job and job.running %}<span class="muted">A run is going; Test one meeting comes back when it ends.</span>{% endif %}
+  </form>
+</section>
+{% endif %}
+{% if not (job and not editable) %}
+{% if no_city %}
+<section class="panel panel-quiet">
+  <p class="muted">The weekly job needs the desk started with a city folder. Start it with
+  <code>python -m civiccast_brief.review serve --db PATH --city CITY_FOLDER</code> to set a schedule and
+  run it.</p>
+</section>
 {% elif editable %}
 <form method="post" action="{{ root }}/runs/schedule" novalidate>
   <input type="hidden" name="token" value="{{ token }}">
   <fieldset>
     <legend>Schedule</legend>
-    <p><label><input type="checkbox" name="enabled" value="1" {% if schedule_form.get("enabled") %}checked{% endif %}> Run every week</label></p>
-    <p><label for="day">Day</label><br>
-      <select id="day" name="day" {% if error_field == "day" %}aria-invalid="true"{% endif %}>
-        {% for d in weekdays %}<option value="{{ d }}" {% if schedule_form.get("day") == d %}selected{% endif %}>{{ d|capitalize }}</option>{% endfor %}
-      </select></p>
-    <p><label for="time">Time</label><br>
-      <input id="time" type="time" name="time" value="{{ schedule_form.get("time", "") }}"
-             {% if error_field == "time" %}aria-invalid="true"{% endif %}></p>
-    {% if error_field == "time" %}<p class="field-error">Write the time as 06:00.</p>{% endif %}
-    <p><label for="timezone">Time zone</label><br>
-      <input id="timezone" type="text" name="timezone" value="{{ schedule_form.get("timezone", "") }}" placeholder="America/Denver"
-             {% if error_field == "timezone" %}aria-invalid="true"{% endif %}></p>
-    {% if error_field == "timezone" %}<p class="field-error">That is not a time zone, such as America/Denver.</p>{% endif %}
-    <p><label for="days">Days back</label><br>
-      <input id="days" type="number" name="days" min="1" max="60" value="{{ schedule_form.get("days", "") }}"
-             {% if error_field == "days" %}aria-invalid="true"{% endif %}></p>
-    {% if error_field == "days" %}<p class="field-error">Days back must be from 1 to 60.</p>{% endif %}
-    <p><label><input type="checkbox" name="diarize" value="1" {% if schedule_form.get("diarize") %}checked{% endif %}> Label speakers by voice (diarize)</label></p>
-    {% if error_field == "day" %}<p class="field-error">Choose a day of the week.</p>{% endif %}
-    <button type="submit" class="primary" data-busy="Saving…">Save the schedule</button>
+    <label><input type="checkbox" name="enabled" value="1" {% if schedule_form.get("enabled") %}checked{% endif %}> Run every week</label>
+    <div class="form-grid">
+      <div>
+        <label for="day">Day</label>
+        <select id="day" name="day" {% if error_field == "day" %}aria-invalid="true"{% endif %}>
+          {% for d in weekdays %}<option value="{{ d }}" {% if schedule_form.get("day") == d %}selected{% endif %}>{{ d|capitalize }}</option>{% endfor %}
+        </select>
+        {% if error_field == "day" %}<p class="field-error">Choose a day of the week.</p>{% endif %}
+      </div>
+      <div>
+        <label for="time">Time</label>
+        <input id="time" type="time" name="time" value="{{ schedule_form.get("time", "") }}"
+               {% if error_field == "time" %}aria-invalid="true"{% endif %}>
+        {% if error_field == "time" %}<p class="field-error">Write the time as 06:00.</p>{% endif %}
+      </div>
+      <div>
+        <label for="timezone">Time zone</label>
+        <input id="timezone" type="text" name="timezone" value="{{ schedule_form.get("timezone", "") }}" placeholder="America/Denver"
+               {% if error_field == "timezone" %}aria-invalid="true"{% endif %}>
+        {% if error_field == "timezone" %}<p class="field-error">That is not a time zone, such as America/Denver.</p>{% endif %}
+      </div>
+      <div>
+        <label for="days">Days back</label>
+        <input id="days" type="number" name="days" min="1" max="60" value="{{ schedule_form.get("days", "") }}"
+               {% if error_field == "days" %}aria-invalid="true"{% endif %}>
+        {% if error_field == "days" %}<p class="field-error">Days back must be from 1 to 60.</p>{% endif %}
+      </div>
+    </div>
+    <label><input type="checkbox" name="diarize" value="1" {% if schedule_form.get("diarize") %}checked{% endif %}> Label speakers by voice (diarize)</label>
+    <div class="actions">
+      <button type="submit" class="primary" data-busy="Saving…">Save the schedule</button>
+    </div>
   </fieldset>
 </form>
 <details>
@@ -56,43 +109,29 @@ run it.</p>
   <pre>{{ command }}</pre>
 </details>
 {% endif %}
-{% if job %}
-{% if editable %}
-<p>It finds the week's meetings and writes each brief. A brief that passes its checks is published on this desk at once; one that fails a check waits in Items for review. {% if publishes %}After the briefs, it builds the website and puts it online, as the setup's Website step set it.{% else %}It does not build the website: set that up on the setup's Website step.{% endif %}</p>
-{% else %}
-<p>It runs {{ job.schedule }}: it finds the week's meetings, makes each brief, and publishes it.</p>
 {% endif %}
-<dl class="facts">
-  <dt>Now</dt>
-  <dd>{% if job.running %}<strong>Running</strong> since {{ job.running.started_at|when }} &middot; <a href="{{ root }}/runs/{{ job.running.id }}">watch its output</a>{% else %}Idle{% endif %}</dd>
-  <dt>Last run</dt>
-  <dd>{% if job.last %}<span class="status {{ job.last.status }}">{{ job.last.status }}</span> {{ job.last.started_at|when }}{% if job.last.seconds is not none %}, took {{ job.last.seconds|duration }}{% endif %} &middot; <a href="{{ root }}/runs/{{ job.last.id }}">output</a>{% else %}None yet{% endif %}</dd>
-  <dt>Next run</dt>
-  <dd>{% if job.scheduled %}{{ job.next_at|when }}{% else %}<span class="muted">Off; use Run now.</span>{% endif %}</dd>
-  {% if job.publish_at %}<dt>Publish</dt>
-  <dd><strong>Queued</strong>: the site goes out at {{ job.publish_at|when }}{% if job.running %}, or when this run ends{% endif %}.</dd>{% endif %}
-</dl>
-<form method="post" action="{{ root }}/runs/now" class="actions">
-  <input type="hidden" name="token" value="{{ token }}">
-  <button type="submit" data-busy="Starting…"{% if job.running %} disabled{% endif %}>Run now</button>
-  {% if job.running %}<span class="muted">A run is going; Run now comes back when it ends.</span>{% endif %}
-</form>
-{% if job.runs %}
-<h3>Recent runs</h3>
-<table>
-  <thead><tr><th>Started</th><th>How</th><th>State</th><th>Took</th><th></th></tr></thead>
-  <tbody>
-  {% for run in job.runs %}
-    <tr>
-      <td>{{ run.started_at|when }}</td>
-      <td>{{ run.trigger|trigger }}</td>
-      <td><span class="status {{ run.status }}">{{ run.status }}</span></td>
-      <td>{% if run.seconds is not none %}{{ run.seconds|duration }}{% else %}—{% endif %}</td>
-      <td><a href="{{ root }}/runs/{{ run.id }}">Output</a></td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
+{% if job and job.runs %}
+<section aria-labelledby="recent-runs-title">
+  <div class="section-head">
+    <h3 id="recent-runs-title">Recent runs</h3>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Started</th><th>How</th><th>State</th><th>Took</th><th></th></tr></thead>
+      <tbody>
+      {% for run in job.runs %}
+        <tr>
+          <td>{{ run.started_at|when }}</td>
+          <td>{{ run.trigger|trigger }}</td>
+          <td><span class="status {{ run.status }}">{{ run.status }}</span></td>
+          <td>{% if run.seconds is not none %}{{ run.seconds|duration }}{% else %}—{% endif %}</td>
+          <td><a href="{{ root }}/runs/{{ run.id }}">Output</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endif %}
 {% endif %}
 {% endblock %}

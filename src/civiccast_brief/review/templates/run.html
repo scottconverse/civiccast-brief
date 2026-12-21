@@ -2,12 +2,27 @@
 {% set nav = "runs" %}
 {% block head %}{% if run.status == "running" %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
-<p><a href="{{ root }}/runs">&larr; Weekly job</a></p>
-<h2>Run {{ run.id }}</h2>
-<p><span class="status {{ run.status }}">{{ run.status }}</span>
-  &middot; {{ run.trigger|trigger }}
-  &middot; started {{ run.started_at|when }}{% if run.seconds is not none %}, took {{ run.seconds|duration }}{% endif %}
-  {% if run.exit_code %}&middot; ended with code {{ run.exit_code }}{% endif %}</p>
-{% if run.status == "running" %}<p class="muted" role="status">Still running. This page refreshes every 5 seconds.</p>{% endif %}
-<pre>{{ run.log or "No output yet." }}</pre>
+<p class="back-link"><a href="{{ root }}/runs">&larr; Weekly job</a></p>
+<div class="page-head">
+  <div>
+    <h2>Run {{ run.id }}</h2>
+    <p class="page-lede">What this run did and the output it wrote.</p>
+  </div>
+</div>
+<section class="panel" aria-labelledby="run-status-title">
+  <div class="section-head">
+    <h3 id="run-status-title">Run status</h3>
+  </div>
+  <p><span class="status {{ run.status }}">{{ run.status }}</span>
+    &middot; {{ run.trigger|trigger }}
+    &middot; started {{ run.started_at|when }}{% if run.seconds is not none %}, took {{ run.seconds|duration }}{% endif %}
+    {% if run.exit_code %}&middot; ended with code {{ run.exit_code }}{% endif %}</p>
+  {% if run.status == "running" %}<p class="muted" role="status">Still running. This page refreshes every 5 seconds.</p>{% endif %}
+</section>
+<section class="sheet" aria-labelledby="run-output-title">
+  <div class="section-head">
+    <h3 id="run-output-title">Run output</h3>
+  </div>
+  <pre>{{ run.log or "No output yet." }}</pre>
+</section>
 {% endblock %}

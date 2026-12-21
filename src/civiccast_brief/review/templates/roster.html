@@ -1,66 +1,95 @@
 {% extends "base.html" %}
 {% set nav = "roster" %}
 {% block content %}
-<h2>Roster</h2>
+<div class="page-head">
+  <div>
+    <h2>Roster</h2>
+    <p class="page-lede">The weekly run fills names in from each meeting's records. When a board's records or website list no members, add them here with the link where you read each name.</p>
+  </div>
+</div>
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
-<p class="muted">The weekly run fills names in from each meeting's records. When a board's records or
-  website list no members, add them here with the link where you read each name.</p>
 {% if city_dir is none %}
-<p>This desk was started without a city folder. Start it with
+<p class="notice info">This desk was started without a city folder. Start it with
 <code>python -m civiccast_brief.review serve --db PATH --city CITY_FOLDER</code> to see the roster.</p>
 {% else %}
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
-<form method="post" action="{{ root }}/roster/add" class="actions" novalidate>
-  <input type="hidden" name="token" value="{{ token }}">
-  <label>Body
-    <select name="body">
-      {% for r in rows %}
-      <option value="{{ r.body }}"{% if form.body == r.body %} selected{% endif %}>{{ r.body }}</option>
-      {% endfor %}
-    </select>
-  </label>
-  <label>Name <input type="text" name="name" value="{{ form.name or '' }}" minlength="2" maxlength="80" required></label>
-  <label>Title <input type="text" name="role" value="{{ form.role or '' }}" placeholder="Member"></label>
-  <label>Source link <input type="url" name="source" value="{{ form.source or '' }}" placeholder="https://" required></label>
-  <button type="submit" class="primary" data-busy="Adding...">Add member</button>
-</form>
+<section aria-labelledby="add-member-title">
+  <div class="section-head">
+    <h3 id="add-member-title">Add a member</h3>
+  </div>
+  <form method="post" action="{{ root }}/roster/add" novalidate>
+    <input type="hidden" name="token" value="{{ token }}">
+    <fieldset>
+      <legend>Member details</legend>
+      <div class="form-grid">
+        <div>
+          <label for="roster-body">Body</label>
+          <select id="roster-body" name="body">
+            {% for r in rows %}
+            <option value="{{ r.body }}"{% if form.body == r.body %} selected{% endif %}>{{ r.body }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="roster-name">Name</label>
+          <input id="roster-name" type="text" name="name" value="{{ form.name or '' }}" minlength="2" maxlength="80" required>
+        </div>
+        <div>
+          <label for="roster-role">Title</label>
+          <input id="roster-role" type="text" name="role" value="{{ form.role or '' }}" placeholder="Member">
+        </div>
+        <div>
+          <label for="roster-source">Source link</label>
+          <input id="roster-source" type="url" name="source" value="{{ form.source or '' }}" placeholder="https://" required>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="submit" class="primary" data-busy="Adding...">Add member</button>
+      </div>
+    </fieldset>
+  </form>
+</section>
 {% if not rosters and not rows %}
-<p>No roster file yet. The first weekly run that reads a meeting's roll call writes it.</p>
+<p class="empty-state">No roster file yet. The first weekly run that reads a meeting's roll call writes it.</p>
 {% endif %}
 {% for r in rows %}
 {% set roster = (rosters | selectattr("file", "equalto", r.file) | first) if r.file else none %}
-<h3>{{ r.body or (roster.body if roster else r.file) }}{% if r.file %} <span class="muted">({{ r.file }})</span>{% endif %}</h3>
+<div class="section-head">
+  <h3>{{ r.body or (roster.body if roster else r.file) }}{% if r.file %} <span class="muted">({{ r.file }})</span>{% endif %}</h3>
+</div>
 {% if roster and roster.members %}
-<table>
-  <thead><tr><th>Member</th><th>Title</th><th>Where the records print them</th><th></th></tr></thead>
-  <tbody>
-  {% for m in roster.members %}
-    <tr>
-      <td>{{ m.name }}</td>
-      <td>{{ m.role }}</td>
-      <td>{% if m.records %}
-        {% for rec in m.records %}
-          <div>{{ rec.date }}: {{ rec.document }}{% if rec.page %}, page {{ rec.page }}{% endif %}, line {{ rec.line }}
-            ({{ rec.status }}{% if rec.title %} as {{ rec.title }}{% endif %}){% if rec.url.startswith("http") %}
-            <a href="{{ rec.url }}" rel="noopener noreferrer">open</a>{% endif %}</div>
-        {% endfor %}
-      {% elif m.source %}
-        <a href="{{ m.source }}" rel="noopener noreferrer">open</a>
-      {% else %}<span class="muted">Entered by hand; no record read yet.</span>{% endif %}</td>
-      <td>{% if m.source %}
-        <form method="post" action="{{ root }}/roster/remove" class="actions">
-          <input type="hidden" name="token" value="{{ token }}">
-          <input type="hidden" name="body" value="{{ r.body }}">
-          <input type="hidden" name="name" value="{{ m.name }}">
-          <button type="submit" data-busy="Removing..." data-confirm="Remove {{ m.name }} from this roster?">Remove</button>
-        </form>
-      {% endif %}</td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Member</th><th>Title</th><th>Where the records print them</th><th></th></tr></thead>
+    <tbody>
+    {% for m in roster.members %}
+      <tr>
+        <td>{{ m.name }}</td>
+        <td>{{ m.role }}</td>
+        <td>{% if m.records %}
+          {% for rec in m.records %}
+            <div>{{ rec.date }}: {{ rec.document }}{% if rec.page %}, page {{ rec.page }}{% endif %}, line {{ rec.line }}
+              ({{ rec.status }}{% if rec.title %} as {{ rec.title }}{% endif %}){% if rec.url.startswith("http") %}
+              <a href="{{ rec.url }}" rel="noopener noreferrer">open</a>{% endif %}</div>
+          {% endfor %}
+        {% elif m.source %}
+          <a href="{{ m.source }}" rel="noopener noreferrer">open</a>
+        {% else %}<span class="muted">Entered by hand; no record read yet.</span>{% endif %}</td>
+        <td>{% if m.source %}
+          <form method="post" action="{{ root }}/roster/remove" class="actions">
+            <input type="hidden" name="token" value="{{ token }}">
+            <input type="hidden" name="body" value="{{ r.body }}">
+            <input type="hidden" name="name" value="{{ m.name }}">
+            <button type="submit" class="danger" data-busy="Removing..." data-confirm="Remove {{ m.name }} from this roster?">Remove</button>
+          </form>
+        {% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% else %}
-<p>No members yet. The weekly run fills them in when a meeting's records list them, or add them above.</p>
+<p class="empty-state">No members yet. The weekly run fills them in when a meeting's records list them, or add them above.</p>
 {% endif %}
 {% endfor %}
 {% endif %}

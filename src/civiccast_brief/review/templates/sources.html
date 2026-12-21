@@ -3,151 +3,233 @@
 {% macro field_error(name) %}{% if error_field == name %}<p class="field-error" id="{{ name }}-error">{{ error }}</p>{% endif %}{% endmacro %}
 {% macro invalid(name) %}{% if error_field == name %}aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}{% endmacro %}
 {% block content %}
-<h2>Sources</h2>
+<div class="page-head">
+  <div>
+    <h2>Sources</h2>
+    <p class="page-lede">Where the city's meetings come from.</p>
+  </div>
+  {% if city_dir is not none %}
+  <p class="section-note"><a href="{{ root }}/sources/find">Find a city's sources</a>: search the city's website and the meeting platforms, then pick what to add.</p>
+  {% endif %}
+</div>
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 {% if city_dir is none %}
-<p>This desk was started without a city folder. Start it with
+<p class="notice info">This desk was started without a city folder. Start it with
 <code>python -m civiccast_brief.review serve --db PATH --city CITY_FOLDER</code> to add sources.</p>
 {% else %}
-<p class="muted">Where the city's meetings come from. Saved to <code>{{ path }}</code>.</p>
-<p><a href="{{ root }}/sources/find">Find a city's sources</a>: search the city's website and the meeting platforms, then pick what to add.</p>
-
 {% if sources %}
-<form method="post" action="{{ root }}/sources/check">
-  <input type="hidden" name="token" value="{{ token }}">
-  <button type="submit" data-busy="Checking… this reads each source once and can take a minute">Check all sources</button>
-  <span class="muted">Reads the newest meeting of each body, the same as <code>city check</code>.</span>
-</form>
-<table>
-  <thead><tr><th>Kind</th><th>Address</th><th>Bodies</th><th></th></tr></thead>
-  <tbody>
-  {% for s in sources %}
-    <tr>
-      <td>{{ kind_labels[s.kind] }}</td>
-      <td>{{ s.address }}</td>
-      <td>{{ s.bodies|join(", ") }}</td>
-      <td>
-        <a href="{{ root }}/sources?edit={{ s.id|urlencode }}">Edit</a>
-        <form method="post" action="{{ root }}/sources/check">
-          <input type="hidden" name="token" value="{{ token }}">
-          <input type="hidden" name="source_id" value="{{ s.id }}">
-          <button type="submit" data-busy="Checking… this reads the source once and can take a minute">Check</button>
-        </form>
-        <form method="post" action="{{ root }}/sources/remove">
-          <input type="hidden" name="token" value="{{ token }}">
-          <input type="hidden" name="source_id" value="{{ s.id }}">
-          <button type="submit" data-busy="Removing…" data-confirm="Remove {{ s.address }} for {{ s.bodies|join(", ") }}? The weekly run stops reading it.">Remove</button>
-        </form>
-      </td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
+<section aria-labelledby="saved-sources-title">
+  <div class="section-head">
+    <h3 id="saved-sources-title">Saved sources</h3>
+    <p class="section-note">Check, edit or remove the places this city's meetings come from.</p>
+  </div>
+  <form method="post" action="{{ root }}/sources/check" class="actions">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button type="submit" data-busy="Checking… this reads each source once and can take a minute">Check all sources</button>
+    <span class="help">Reads the newest meeting of each body.</span>
+  </form>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kind</th><th>Address</th><th>Bodies</th><th></th></tr></thead>
+      <tbody>
+      {% for s in sources %}
+        <tr>
+          <td>{{ kind_labels[s.kind] }}</td>
+          <td>{{ s.address }}</td>
+          <td>{{ s.bodies|join(", ") }}</td>
+          <td>
+            <div class="actions">
+              <a href="{{ root }}/sources?edit={{ s.id|urlencode }}">Edit</a>
+              <form method="post" action="{{ root }}/sources/check">
+                <input type="hidden" name="token" value="{{ token }}">
+                <input type="hidden" name="source_id" value="{{ s.id }}">
+                <button type="submit" class="quiet" data-busy="Checking… this reads the source once and can take a minute">Check</button>
+              </form>
+              <form method="post" action="{{ root }}/sources/remove">
+                <input type="hidden" name="token" value="{{ token }}">
+                <input type="hidden" name="source_id" value="{{ s.id }}">
+                <button type="submit" class="danger" data-busy="Removing…" data-confirm="Remove {{ s.address }} for {{ s.bodies|join(", ") }}? The weekly run stops reading it.">Remove</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% else %}
-<p>No sources yet. Add the first one below.</p>
+<p class="empty-state">No sources yet. Add the first one below.</p>
 {% endif %}
 
 <form method="post" action="{{ root }}/sources/{{ "edit" if editing else "add" }}" novalidate>
-  <input type="hidden" name="token" value="{{ token }}">
-  {% if editing %}<input type="hidden" name="source_id" value="{{ editing }}">{% endif %}
-  <fieldset>
-    <legend>{{ "Edit source" if editing else "Add a source" }}</legend>
-    <p><label for="kind">Kind</label><br>
-      <select id="kind" name="kind" {{ invalid("kind") }}>
-        {% for k in kinds %}
-        <option value="{{ k }}" {% if form.get("kind", "primegov") == k %}selected{% endif %}>{{ kind_labels[k] }}</option>
-        {% endfor %}
-      </select></p>
-    {{ field_error("kind") }}
-    <div data-kind="primegov">
-      <p><label for="url">PrimeGov portal address</label><br>
-        <input class="wide" id="url" type="text" name="url" value="{{ form.get("url", "") }}"
-               placeholder="https://yourcity.primegov.com" {{ invalid("url") }}></p>
-      {{ field_error("url") }}
-    </div>
-    <div data-kind="youtube">
-      <p><label for="channel_id">YouTube channel id (starts with UC, 24 characters), or paste the channel's address or @handle</label><br>
-        <input class="wide" id="channel_id" type="text" name="channel_id" value="{{ form.get("channel_id", "") }}"
-               placeholder="UCxxxxxxxxxxxxxxxxxxxxxx or https://www.youtube.com/@YourCity" {{ invalid("channel_id") }}></p>
-      {{ field_error("channel_id") }}
-    </div>
-    <div data-kind="granicus">
-      <p><label for="host">Granicus host</label><br>
-        <input class="wide" id="host" type="text" name="host" value="{{ form.get("host", "") }}"
-               placeholder="yourcity.granicus.com" {{ invalid("host") }}></p>
-      {{ field_error("host") }}
-      <p><label for="view_id">View id (the number after view_id=)</label><br>
-        <input id="view_id" type="text" name="view_id" value="{{ form.get("view_id", "") }}"
-               placeholder="2" inputmode="numeric" {{ invalid("view_id") }}></p>
-      {{ field_error("view_id") }}
-    </div>
-    <div data-kind="cablecast">
-      <p><label for="cablecast_host">Cablecast host</label><br>
-        <input class="wide" id="cablecast_host" type="text" name="cablecast_host" value="{{ form.get("cablecast_host", "") }}"
-               placeholder="reflect-yourcity.cablecast.tv" {{ invalid("cablecast_host") }}></p>
-      {{ field_error("cablecast_host") }}
-      <p><button type="submit" formaction="{{ root }}/sources/cablecast-titles" data-busy="Reading the host's show list…">Show recent titles</button>
-        <span class="muted">Lists the names its recent shows use, so you can type a matching body name.</span></p>
-      {% if cablecast_titles %}
-      <p>Body names in the recent show titles (the date is left off; the number is how many shows):</p>
-      <ul>
-        {% for name, count in cablecast_titles %}<li>{{ name }} ({{ count }})</li>{% endfor %}
-      </ul>
-      {% endif %}
-    </div>
-    <div data-kind="webpage">
-      <p><label for="page_url">Address of the page that links the meeting documents</label><br>
-        <input class="wide" id="page_url" type="text" name="page_url" value="{{ form.get("page_url", "") }}"
-               placeholder="https://www.yourdistrict.org/board/meetings/" {{ invalid("page_url") }}></p>
-      {{ field_error("page_url") }}
-      <p><label for="follow">Meeting pages start with (optional, when the page links one page per meeting)</label><br>
-        <input id="follow" type="text" name="follow" value="{{ form.get("follow", "") }}"
-               placeholder="/boardmeetings/" {{ invalid("follow") }}></p>
-      {{ field_error("follow") }}
-    </div>
-    <div data-kind="gdrive">
-      <p><label for="folder_id">Google Drive folder address or id</label><br>
-        <input class="wide" id="folder_id" type="text" name="folder_id" value="{{ form.get("folder_id", "") }}"
-               placeholder="https://drive.google.com/drive/folders/..." {{ invalid("folder_id") }}></p>
-      {{ field_error("folder_id") }}
-    </div>
-    <div data-kind="civicclerk">
-      <p><label for="clerk_tenant">CivicClerk portal address or tenant</label><br>
-        <input class="wide" id="clerk_tenant" type="text" name="clerk_tenant" value="{{ form.get("clerk_tenant", "") }}"
-               placeholder="https://yourtown.portal.civicclerk.com" {{ invalid("clerk_tenant") }}></p>
-      {{ field_error("clerk_tenant") }}
-    </div>
-    <div data-kind="escribe">
-      <p><label for="escribe_tenant">eScribe meetings address or tenant</label><br>
-        <input class="wide" id="escribe_tenant" type="text" name="escribe_tenant" value="{{ form.get("escribe_tenant", "") }}"
-               placeholder="https://pub-yourcounty.escribemeetings.com" {{ invalid("escribe_tenant") }}></p>
-      {{ field_error("escribe_tenant") }}
-    </div>
-    <div data-kind="civicweb">
-      <p><label for="civicweb_tenant">CivicWeb portal address or tenant</label><br>
-        <input class="wide" id="civicweb_tenant" type="text" name="civicweb_tenant" value="{{ form.get("civicweb_tenant", "") }}"
-               placeholder="https://yourtown.civicweb.net" {{ invalid("civicweb_tenant") }}></p>
-      {{ field_error("civicweb_tenant") }}
-    </div>
-    <div data-kind="civicplus">
-      <p><label for="site">Town site address (the one with the Agenda Center or Archive Center)</label><br>
-        <input class="wide" id="site" type="text" name="site" value="{{ form.get("site", "") }}"
-               placeholder="https://www.yourtown.gov" {{ invalid("site") }}></p>
-      {{ field_error("site") }}
-    </div>
-    <div data-kind="laserfiche">
-      <p><label for="laserfiche_url">Address of the body's Laserfiche WebLink folder (it opens in Google Chrome when read)</label><br>
-        <input class="wide" id="laserfiche_url" type="text" name="laserfiche_url" value="{{ form.get("laserfiche_url", "") }}"
-               placeholder="https://records.yourtown.gov/WebLink/Browse.aspx?id=123&amp;dbid=0&amp;repo=YourTown" {{ invalid("laserfiche_url") }}></p>
-      {{ field_error("laserfiche_url") }}
-    </div>
-    <p><label for="bodies">Bodies it covers (one per line, or commas between)</label><br>
-      <textarea id="bodies" name="bodies" placeholder="City Council" {{ invalid("bodies") }}>{{ form.get("bodies", "") }}</textarea></p>
-    {{ field_error("bodies") }}
-    <button type="submit" class="primary" data-busy="Checking and saving…">{{ "Save changes" if editing else "Add source" }}</button>
-    {% if editing %}<a href="{{ root }}/sources">Cancel</a>{% endif %}
-  </fieldset>
+    <input type="hidden" name="token" value="{{ token }}">
+    {% if editing %}<input type="hidden" name="source_id" value="{{ editing }}">{% endif %}
+    <fieldset>
+      <legend>{{ "Edit source" if editing else "Add a source" }}</legend>
+      <div class="form-grid">
+        <div>
+          <label for="kind">Kind</label>
+          <select id="kind" name="kind" {{ invalid("kind") }}>
+            {% for k in kinds %}
+            <option value="{{ k }}" {% if form.get("kind", "primegov") == k %}selected{% endif %}>{{ kind_labels[k] }}</option>
+            {% endfor %}
+          </select>
+          {{ field_error("kind") }}
+        </div>
+      </div>
+      <div data-kind="primegov">
+        <div class="form-grid">
+          <div>
+            <label for="url">PrimeGov portal address</label>
+            <input class="wide" id="url" type="text" name="url" value="{{ form.get("url", "") }}"
+                   placeholder="https://yourcity.primegov.com" {{ invalid("url") }}>
+            {{ field_error("url") }}
+          </div>
+        </div>
+      </div>
+      <div data-kind="youtube">
+        <div class="form-grid">
+          <div>
+            <label for="channel_id">YouTube channel id (starts with UC, 24 characters), or paste the channel's address or @handle</label>
+            <input class="wide" id="channel_id" type="text" name="channel_id" value="{{ form.get("channel_id", "") }}"
+                   placeholder="UCxxxxxxxxxxxxxxxxxxxxxx or https://www.youtube.com/@YourCity" {{ invalid("channel_id") }}>
+            {{ field_error("channel_id") }}
+          </div>
+        </div>
+      </div>
+      <div data-kind="granicus">
+        <div class="form-grid">
+          <div>
+            <label for="host">Granicus host</label>
+            <input class="wide" id="host" type="text" name="host" value="{{ form.get("host", "") }}"
+                   placeholder="yourcity.granicus.com" {{ invalid("host") }}>
+            {{ field_error("host") }}
+          </div>
+          <div>
+            <label for="view_id">View id (the number after view_id=)</label>
+            <input id="view_id" type="text" name="view_id" value="{{ form.get("view_id", "") }}"
+                   placeholder="2" inputmode="numeric" {{ invalid("view_id") }}>
+            {{ field_error("view_id") }}
+          </div>
+        </div>
+      </div>
+      <div data-kind="cablecast">
+        <div class="form-grid">
+          <div>
+            <label for="cablecast_host">Cablecast host</label>
+            <input class="wide" id="cablecast_host" type="text" name="cablecast_host" value="{{ form.get("cablecast_host", "") }}"
+                   placeholder="reflect-yourcity.cablecast.tv" {{ invalid("cablecast_host") }}>
+            {{ field_error("cablecast_host") }}
+          </div>
+        </div>
+        <div class="actions">
+          <button type="submit" formaction="{{ root }}/sources/cablecast-titles" data-busy="Reading the host's show list…">Show recent titles</button>
+          <span class="help">Lists the names its recent shows use, so you can type a matching body name.</span>
+        </div>
+        {% if cablecast_titles %}
+        <div class="notice info">
+          <p>Body names in the recent show titles (the date is left off; the number is how many shows):</p>
+          <ul>
+            {% for name, count in cablecast_titles %}<li>{{ name }} ({{ count }})</li>{% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+      </div>
+      <div data-kind="webpage">
+        <div class="form-grid">
+          <div>
+            <label for="page_url">Address of the page that links the meeting documents</label>
+            <input class="wide" id="page_url" type="text" name="page_url" value="{{ form.get("page_url", "") }}"
+                   placeholder="https://www.yourdistrict.org/board/meetings/" {{ invalid("page_url") }}>
+            {{ field_error("page_url") }}
+          </div>
+          <div>
+            <label for="follow">Meeting pages start with (optional, when the page links one page per meeting)</label>
+            <input id="follow" type="text" name="follow" value="{{ form.get("follow", "") }}"
+                   placeholder="/boardmeetings/" {{ invalid("follow") }}>
+            {{ field_error("follow") }}
+          </div>
+        </div>
+      </div>
+      <div data-kind="gdrive">
+        <div class="form-grid">
+          <div>
+            <label for="folder_id">Google Drive folder address or id</label>
+            <input class="wide" id="folder_id" type="text" name="folder_id" value="{{ form.get("folder_id", "") }}"
+                   placeholder="https://drive.google.com/drive/folders/..." {{ invalid("folder_id") }}>
+            {{ field_error("folder_id") }}
+          </div>
+        </div>
+      </div>
+      <div data-kind="civicclerk">
+        <div class="form-grid">
+          <div>
+            <label for="clerk_tenant">CivicClerk portal address or tenant</label>
+            <input class="wide" id="clerk_tenant" type="text" name="clerk_tenant" value="{{ form.get("clerk_tenant", "") }}"
+                   placeholder="https://yourtown.portal.civicclerk.com" {{ invalid("clerk_tenant") }}>
+            {{ field_error("clerk_tenant") }}
+          </div>
+        </div>
+      </div>
+      <div data-kind="escribe">
+        <div class="form-grid">
+          <div>
+            <label for="escribe_tenant">eScribe meetings address or tenant</label>
+            <input class="wide" id="escribe_tenant" type="text" name="escribe_tenant" value="{{ form.get("escribe_tenant", "") }}"
+                   placeholder="https://pub-yourcounty.escribemeetings.com" {{ invalid("escribe_tenant") }}>
+            {{ field_error("escribe_tenant") }}
+          </div>
+        </div>
+      </div>
+      <div data-kind="civicweb">
+        <div class="form-grid">
+          <div>
+            <label for="civicweb_tenant">CivicWeb portal address or tenant</label>
+            <input class="wide" id="civicweb_tenant" type="text" name="civicweb_tenant" value="{{ form.get("civicweb_tenant", "") }}"
+                   placeholder="https://yourtown.civicweb.net" {{ invalid("civicweb_tenant") }}>
+            {{ field_error("civicweb_tenant") }}
+          </div>
+        </div>
+      </div>
+      <div data-kind="civicplus">
+        <div class="form-grid">
+          <div>
+            <label for="site">Town site address (the one with the Agenda Center or Archive Center)</label>
+            <input class="wide" id="site" type="text" name="site" value="{{ form.get("site", "") }}"
+                   placeholder="https://www.yourtown.gov" {{ invalid("site") }}>
+            {{ field_error("site") }}
+          </div>
+        </div>
+      </div>
+      <div data-kind="laserfiche">
+        <div class="form-grid">
+          <div>
+            <label for="laserfiche_url">Address of the body's Laserfiche WebLink folder (it opens in Google Chrome when read)</label>
+            <input class="wide" id="laserfiche_url" type="text" name="laserfiche_url" value="{{ form.get("laserfiche_url", "") }}"
+                   placeholder="https://records.yourtown.gov/WebLink/Browse.aspx?id=123&amp;dbid=0&amp;repo=YourTown" {{ invalid("laserfiche_url") }}>
+            {{ field_error("laserfiche_url") }}
+          </div>
+        </div>
+      </div>
+      <div class="form-grid">
+        <div>
+          <label for="bodies">Bodies it covers (one per line, or commas between)</label>
+          <textarea id="bodies" name="bodies" placeholder="City Council" {{ invalid("bodies") }}>{{ form.get("bodies", "") }}</textarea>
+          {{ field_error("bodies") }}
+        </div>
+      </div>
+      <div class="actions">
+        <button type="submit" class="primary" data-busy="Checking and saving…">{{ "Save changes" if editing else "Add source" }}</button>
+        {% if editing %}<a href="{{ root }}/sources">Cancel</a>{% endif %}
+      </div>
+    </fieldset>
 </form>
+<details class="source-details">
+  <summary>Source file and check command</summary>
+  <p>Saved to <code>{{ path }}</code>.</p>
+  <p>Checking all sources reads the newest meeting of each body, the same as <code>city check</code>.</p>
+</details>
 {% endif %}
 {% endblock %}

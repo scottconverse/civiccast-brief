@@ -2,19 +2,27 @@
 {% block head %}{% if running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
 {% include "_setup_steps.html" %}
-<h2>Test</h2>
+<div class="page-head">
+  <div>
+    <h2>Test</h2>
+    <p class="page-lede">This runs <strong>the city's real models</strong> on its newest meeting — captions,
+    recap, story and script — so it can take several minutes for each city. Cities run one at a time,
+    and this page refreshes itself while they do. Everything it makes waits in Items for review;
+    nothing is published, and no website is built.</p>
+  </div>
+</div>
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
-<p class="muted">This runs <strong>the city's real models</strong> on its newest meeting — captions,
-recap, story and script — so it can take several minutes for each city. Cities run one at a time,
-and this page refreshes itself while they do. Everything it makes waits in Items for review;
-nothing is published, and no website is built.</p>
 <form method="post" action="/setup/test" class="actions">
   <input type="hidden" name="token" value="{{ token }}">
   <input type="hidden" name="action" value="test">
   <button type="submit" class="primary" data-busy="Testing every city…">Test every city</button>
   {% if running %}<span class="muted">A test is running. Pressing again does nothing.</span>{% endif %}
 </form>
+<div class="section-head">
+  <h2>City tests</h2>
+</div>
+<div class="table-wrap">
 <table>
   <thead><tr><th>City</th><th>Status</th><th>Results</th></tr></thead>
   <tbody>
@@ -37,6 +45,7 @@ nothing is published, and no website is built.</p>
   {% endfor %}
   </tbody>
 </table>
+</div>
 <div class="next">
   <a href="/setup/website">&larr; Back</a>
   {% if setup_next_ready %}<a href="/setup/weekly">Next: Every week &rarr;</a>

@@ -1,24 +1,31 @@
 {% extends "base.html" %}
 {% block content %}
-{% if first %}
-<h2>Create the desk's account</h2>
-<p>No one has signed up on this desk yet. The first account owns it. After that, sign-up is closed.</p>
-{% else %}
-<h2>Sign in</h2>
-{% endif %}
-{% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
-<form method="post" action="{{ root }}{{ '/sign-up' if first else '/sign-in' }}">
-  <input type="hidden" name="token" value="{{ token }}">
-  <label for="email">Email</label>
-  <input type="email" id="email" name="email" value="{{ email }}" autocomplete="username" required>
-  <label for="password">Password{% if first %} (8 to 128 characters){% endif %}</label>
-  <input type="password" id="password" name="password" minlength="8" maxlength="128"
-         autocomplete="{{ 'new-password' if first else 'current-password' }}" required>
-  {% if first %}
-  <label for="confirm">Password again</label>
-  <input type="password" id="confirm" name="confirm" minlength="8" maxlength="128"
-         autocomplete="new-password" required>
-  {% endif %}
-  <p><button type="submit" class="primary">{{ "Create account" if first else "Sign in" }}</button></p>
-</form>
+<section class="signin-wrap" aria-labelledby="signin-title">
+  <div class="sheet">
+    {% if first %}
+    <h1 id="signin-title">Create the desk's account</h1>
+    <p class="lede">No one has signed up on this desk yet. The first account owns it. After that, sign-up is closed.</p>
+    {% else %}
+    <h1 id="signin-title">Sign in</h1>
+    <p class="lede">Sign in to read what is waiting and make the decision.</p>
+    {% endif %}
+    {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="{{ root }}{{ '/sign-up' if first else '/sign-in' }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <label for="email">Email</label>
+      <input type="email" id="email" name="email" value="{{ email }}" autocomplete="username" required>
+      <label for="password">Password{% if first %} (8 to 128 characters){% endif %}</label>
+      <input type="password" id="password" name="password" minlength="8" maxlength="128"
+             autocomplete="{{ 'new-password' if first else 'current-password' }}" required>
+      {% if first %}
+      <label for="confirm">Password again</label>
+      <input type="password" id="confirm" name="confirm" minlength="8" maxlength="128"
+             autocomplete="new-password" required>
+      {% endif %}
+      <div class="actions">
+        <button type="submit" class="primary">{{ "Create account" if first else "Sign in" }}</button>
+      </div>
+    </form>
+  </div>
+</section>
 {% endblock %}

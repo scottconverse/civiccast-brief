@@ -188,6 +188,9 @@ def test_the_items_page_shows_the_panel_until_the_required_steps_are_done(tmp_pa
         assert "Set up your city" in page.text
         assert "0 of 6 required steps done." in page.text
         assert "To do" in page.text
+        assert page.text.index("Waiting for you") < page.text.index("Set up your city")
+        assert '<details class="setup-disclosure">' in page.text
+        assert '<summary id="setup-title">Set up your city</summary>' in page.text
 
         write_city(city)
         write_sources(city)
