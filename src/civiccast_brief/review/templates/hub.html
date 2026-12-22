@@ -19,6 +19,7 @@
     <div class="city-counts" aria-label="Items waiting in {{ c.name }}">
       <span class="count-chip{% if c.review %} has-review{% endif %}"><strong>{{ c.review }}</strong> waiting for review</span>
       <span class="count-chip{% if c.held %} has-held{% endif %}"><strong>{{ c.held }}</strong> held</span>
+      <span class="open-city" aria-hidden="true"><strong>Open</strong> &rarr;</span>
     </div>
   </article>
   {% endfor %}
