@@ -93,7 +93,7 @@ def test_item_buttons_each_end_on_a_page_that_says_what_happened(store):
     assert len(store.list_audio_requests(item.id)) == 1
     no_writer = client.post(f"/items/{item.id}/redraft", data={"token": t, "note": "Shorter."})
     assert (
-        no_writer.status_code == 400 and "Redraft isn't available on this desk." in no_writer.text
+        no_writer.status_code == 400 and "Redraft is not available on this desk." in no_writer.text
     )
     assert "--work" not in no_writer.text
 
@@ -123,9 +123,8 @@ def test_an_automatically_held_item_states_the_real_reason_and_keeps_raw_checks_
     client = client_for(store)
     page = client.get(f"/items/{item.id}").text
     callout = page.split('<section class="why-callout held"')[1].split("</section>")[0]
-    assert (
-        "Held automatically on Dec 1: older than one week, so it was taken off the site." in callout
-    )
+    assert "Put away on Dec 1 because it was more than a week old. Nothing to do." in callout
+    assert "taken off the site" not in callout
     assert "Every automated check passed." in callout
     assert "CHECK RESULT" not in callout
     assert "You set it aside" not in page
@@ -137,7 +136,8 @@ def test_an_automatically_held_item_states_the_real_reason_and_keeps_raw_checks_
     listed = client.get("/").text
     assert "CHECK RESULT" not in listed
     card = listed.split('<li class="wait-item">')[1].split('<a class="button-link primary"')[0]
-    assert "Held automatically on Dec 1: older than one week, so it was taken off the site." in card
+    assert "Put away on Dec 1 because it was more than a week old. Nothing to do." in card
+    assert ">Old story</span>" in card
     assert "Every automated check passed." in card
     assert "You set it aside" not in card
 
@@ -171,7 +171,8 @@ def test_a_failed_script_check_shows_the_issue_without_raw_report_text_in_the_ma
 
     page = client.get(f"/items/{item.id}").text
     callout = page.split('<section class="why-callout review"')[1].split("</section>")[0]
-    assert "The check flagged: digits in spoken text; spell the number in words." in callout
+    assert "digits in spoken text; spell the number in words." in callout
+    assert "The check flagged:" not in callout
     assert "Mayor: We approve this" not in callout
     assert "CHECK RESULT" not in callout
     check_details = page.split('<details class="check-details">')[1].split("</details>")[0]
@@ -179,7 +180,8 @@ def test_a_failed_script_check_shows_the_issue_without_raw_report_text_in_the_ma
 
     listed = client.get("/").text
     card = listed.split('<li class="wait-item">')[1].split('<a class="button-link primary"')[0]
-    assert "The check flagged: digits in spoken text; spell the number in words." in card
+    assert "digits in spoken text; spell the number in words." in card
+    assert "The check flagged:" not in card
     assert "Mayor: We approve this" not in card
     assert "CHECK RESULT" not in card
     problems = listed.split("<h3>Problems (1)</h3>")[1].split("<h3>What went out")[0]
@@ -225,8 +227,11 @@ def test_an_article_is_edited_on_its_page(store, article):
     )
     client = client_for(store)
     page = client.get(f"/items/{item.id}")
-    assert 'name="s0_p0"' in page.text and "Cites: c1" in page.text
+    assert 'name="s0_p0"' not in page.text and "Edit text" not in page.text
     assert "Regenerate audio" not in page.text
+    editing = client.get(f"/items/{item.id}?edit=1#edit-text")
+    assert editing.status_code == 200
+    assert 'name="s0_p0"' in editing.text and "Cites: c1" in editing.text
     response = client.post(
         f"/items/{item.id}/save",
         data={
@@ -527,7 +532,8 @@ def test_an_edit_to_a_published_item_stays_published_and_unpublish_takes_it_off(
     page = client.get(f"/items/{item.id}").text
     assert f'action="/items/{item.id}/unpublish"' in page
     assert f'action="/items/{item.id}/publish"' not in page
-    assert "Saving a change publishes the change." in page
+    editing = client.get(f"/items/{item.id}?edit=1#edit-text").text
+    assert "Saving a change publishes the change." in editing
 
     saved = client.post(
         f"/items/{item.id}/save",
@@ -562,7 +568,7 @@ def test_a_recap_change_cannot_be_saved_so_the_export_still_matches_the_run(stor
     item = add_episode(store)
     client = client_for(store)
     store.publish(item.id)
-    page = client.get(f"/items/{item.id}").text
+    page = client.get(f"/items/{item.id}?edit=1#edit-text").text
     assert 'name="recap"' not in page and "readonly" in page  # shown, not editable
 
     saved = client.post(
