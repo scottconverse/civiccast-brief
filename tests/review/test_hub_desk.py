@@ -17,6 +17,7 @@ from desk_signin import signed_in
 from fastapi.testclient import TestClient
 
 from civiccast_brief.review import web as web_module
+from civiccast_brief.review import weekly_task
 from civiccast_brief.review.hub import make_hub_app
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.review.web import make_desk_app
@@ -157,6 +158,9 @@ def _article() -> dict:
 
 def hub_app(tmp_path: Path, monkeypatch, cities: Path):
     monkeypatch.setattr(web_module, "Station", FakeStation)
+    # Never ask this computer's Task Scheduler; the Linux test machine has none.
+    not_installed = weekly_task.TaskStatus(installed=False)
+    monkeypatch.setattr(weekly_task, "status", lambda _runner: not_installed)
     return make_hub_app(tmp_path / "hub.db", cities)
 
 
