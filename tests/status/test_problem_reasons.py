@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
 from fastapi.testclient import TestClient
 
+from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.status.app import create_app
 from civiccast_brief.status.audience import not_connected
-from civiccast_brief.status.cities import CityData, collect_cities
+from civiccast_brief.status.cities import CityData, _desk_summary, collect_cities
 from civiccast_brief.status.collector import StatusCollector, StatusConfig
 from civiccast_brief.status.log_parser import parse_log_lines
 from civiccast_brief.status.models import BACKUP_TASK, DESK_TASK, WEEKLY_TASK_PREFIX
@@ -356,3 +358,100 @@ def test_api_problems_carry_reason_evidence_and_log(tmp_path: Path) -> None:
     assert "headline name:" in cast(str, roundup["evidence"])
     assert "Still" not in cast(str, roundup["reason"])
     assert roundup["log"] == str(log_path)
+
+
+def test_a_story_that_did_not_run_is_a_problem_until_it_is_repaired(tmp_path: Path) -> None:
+    story = {
+        "headline": "Longmont adopts the code",
+        "sections": [{"paragraphs": [{"text": "x", "cites": []}]}],
+    }
+    db = tmp_path / "desk.db"
+    with ReviewStore(db) as store:
+        item = store.add_item(
+            kind="article",
+            meeting_id="roundup November 3, 2026",
+            title=story["headline"],
+            meeting_date="November 3, 2026",
+            article=story,
+            checks_passed=False,
+            auto_publish=True,
+        )
+        store.hold_did_not_run(item.id, "paragraph 1 number: number 400 is not in the cited claims")
+
+    def desk_problems() -> list[Any]:
+        desk = _desk_summary(db, NOW)
+        city = _city(
+            "Longmont",
+            "longmont",
+            roundup_item=desk["roundup_item"],
+            did_not_run=desk["did_not_run"],
+        )
+        problems = build_problems(
+            cities=[city],
+            tasks=_healthy_tasks("Longmont"),
+            backups=_healthy_backups(),
+            machine={"disk": {}},
+            desk={"ok": True},
+            now=NOW,
+        )
+        return [problem for problem in problems if problem.source == "desk"]
+
+    (problem,) = desk_problems()
+    assert problem.message == "Longmont: Longmont adopts the code did not run"
+    assert problem.reason == "paragraph 1 number: number 400 is not in the cited claims"
+
+    with ReviewStore(db) as store:
+        store.recheck_staged(
+            "roundup November 3, 2026",
+            kind="article",
+            passed=True,
+            report="CHECK RESULT: PASS",
+            article=story,
+        )
+    assert desk_problems() == []
+
+
+def test_did_not_run_is_shown_for_two_weeks_from_the_first_hold(tmp_path: Path) -> None:
+    db = tmp_path / "desk.db"
+    with ReviewStore(db) as store:
+        item = store.add_item(
+            kind="article",
+            meeting_id="roundup November 3, 2026",
+            title="Roundup",
+            meeting_date="November 3, 2026",
+            article={"headline": "Roundup", "sections": [{"paragraphs": [{"text": "x"}]}]},
+            checks_passed=False,
+            auto_publish=True,
+        )
+        store.hold_did_not_run(item.id, "first")
+        store.hold_did_not_run(item.id, "again")  # a later retry does not restart the clock
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE history SET at = ? WHERE note LIKE '%first'", ("2026-12-01T12:00:00+00:00",)
+        )
+        conn.execute(
+            "UPDATE history SET at = ? WHERE note LIKE '%again'", ("2026-12-14T12:00:00+00:00",)
+        )
+
+    def desk_problems(now: datetime) -> list[str]:
+        desk = _desk_summary(db, now)
+        city = _city(
+            "Longmont",
+            "longmont",
+            roundup_item=desk["roundup_item"],
+            did_not_run=desk["did_not_run"],
+        )
+        problems = build_problems(
+            cities=[city],
+            tasks=_healthy_tasks("Longmont"),
+            backups=_healthy_backups(),
+            machine={"disk": {}},
+            desk={"ok": True},
+            now=now,
+        )
+        return [problem.message for problem in problems if problem.source == "desk"]
+
+    assert desk_problems(datetime(2026, 12, 15, 11, tzinfo=UTC)) == [
+        "Longmont: Roundup did not run"
+    ]
+    assert desk_problems(datetime(2026, 12, 16, 12, tzinfo=UTC)) == []

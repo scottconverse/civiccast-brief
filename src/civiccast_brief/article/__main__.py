@@ -47,6 +47,7 @@ from civiccast_brief.article.title import save_title, write_title
 from civiccast_brief.article.writer import (
     ArticleFormatError,
     DocPage,
+    Issue,
     article_to_dict,
     caption_windows,
     check_article,
@@ -54,6 +55,8 @@ from civiccast_brief.article.writer import (
     claim_speakers,
     condense_announcements,
     drop_unsupported,
+    keeps_heading,
+    keeps_headline,
     lead_is_routine,
     limit_interviews,
     load_article,
@@ -69,7 +72,7 @@ from civiccast_brief.article.writer import (
 from civiccast_brief.meeting import transcript as transcript_mod
 from civiccast_brief.meeting.roster import MEETING_ROSTER_FILE, load_roster
 from civiccast_brief.review.desk import stage_item
-from civiccast_brief.review.store import ReviewError, ReviewStore
+from civiccast_brief.review.store import ReviewError, ReviewStore, first_failure
 from civiccast_brief.script.recap import load_recap, named_bodies, save_recap
 from civiccast_brief.script.writer import ROUNDUP_ID
 
@@ -652,6 +655,7 @@ def _skill(args: argparse.Namespace) -> int:
                 people,
                 record,
                 skill_evidence=True,
+                document_brief=bool(brief),
             )
             attempts.append(
                 (
@@ -673,7 +677,13 @@ def _skill(args: argparse.Namespace) -> int:
                     candidate_story,
                 )
             )
-        passing = [a for a in attempts if a[2].passed]
+        passing = [
+            attempt
+            for attempt, (original, *_) in zip(attempts, candidates, strict=True)
+            if attempt[2].passed
+            and _enough_left(attempt[0])
+            and (not brief or keeps_headline(original, attempt[0]))
+        ]
         if passing:
             article, dropped, report, evidence_recap, chosen_story = max(
                 passing, key=lambda a: story_words(a[0])
@@ -746,13 +756,159 @@ def votes_text_from(data: dict[str, Any]) -> str:
     return votes_from_documents(data)
 
 
+#: A document brief cut down by a repair must keep a lead and at least one paragraph more.
+MIN_REPAIRED_BRIEF_PARAGRAPHS = 2
+
+
+class _StageCheck:
+    """The stage step's own preparation and check of one story, so that a repair made before
+    staging, or on a retry, is judged exactly as staging judges it."""
+
+    def __init__(self, args: argparse.Namespace, recap, evidence, *, skill_evidence: bool):
+        self.recap, self.evidence, self.skill_evidence = recap, evidence, skill_evidence
+        self.windows, self.speakers = _recorded(args, recap)
+        self.pages = _pages(args)
+        self.record = load_record(_record_pages(args, recap))
+        self.people = _people(args, recap, self.pages)
+
+    def shape(self, article, *, quiet: bool = False):
+        # An older saved story may print a caption's spelling. Staging is the last chance to
+        # fix it. A skill-written story keeps the skill path's rule: the seat is not named
+        # from the roster, and its own claims are the words the term repair must not rewrite.
+        article = _repair(
+            article,
+            self.people,
+            self.record,
+            self.evidence,
+            quiet=quiet,
+            add_seat_names=not self.skill_evidence,
+        )
+        roundup = self.recap.video_id == ROUNDUP_ID
+        article, moved = merge_announcements(article, roundup)
+        article, condensed = condense_announcements(article, roundup)
+        article, shortened = limit_interviews(article)
+        if not quiet:
+            for line in [*moved, *condensed, *shortened]:
+                print(f"structure: {line}", file=sys.stderr)
+        return article
+
+    def check(self, article):
+        # A document-only brief carries its own label; its checks follow from it.
+        return check_article(
+            self.evidence,
+            article,
+            self.windows,
+            self.pages,
+            self.speakers,
+            self.people,
+            self.record,
+            skill_evidence=self.skill_evidence,
+            document_brief=bool(article.brief),
+            agenda_only=article.brief == "From the agenda",
+        )
+
+    def drop(self, article):
+        """The story without the parts that fail, its check, and what was dropped. The check
+        fails when too little is left to print."""
+        kept, dropped = drop_unsupported(
+            self.evidence,
+            article,
+            self.windows,
+            self.pages,
+            self.speakers,
+            self.people,
+            self.record,
+            skill_evidence=self.skill_evidence,
+            document_brief=bool(article.brief),
+            headings=self.recap.video_id != ROUNDUP_ID,
+        )
+        roundup = self.recap.video_id == ROUNDUP_ID
+        if roundup:
+            kept = _without_orphaned_sections(article, kept)
+        report = self.check(kept)
+        if not keeps_headline(article, kept):
+            report.issues.append(
+                Issue("headline", "lost_support", "the repair dropped what it is about")
+            )
+        if not _enough_left(kept):
+            report.issues.append(Issue("story", "too_short", "too little is left to print"))
+        return kept, report, dropped
+
+
+def _without_orphaned_sections(before, after):
+    """A roundup section is another meeting's story under its headline. Once the paragraphs
+    that headline is about are dropped, the whole section goes."""
+    from civiccast_brief.article.roundup import ALSO_HEADING
+
+    sources = {s.heading: s.paragraphs for s in before.sections if s.heading}
+    sections = tuple(
+        section
+        for section in after.sections
+        if not section.heading
+        or section.heading == ALSO_HEADING
+        or section.paragraphs == sources.get(section.heading)
+        or keeps_heading(section.heading, sources.get(section.heading, ()), section.paragraphs)
+    )
+    return replace(after, sections=sections)
+
+
+def _enough_left(article) -> bool:
+    least = MIN_REPAIRED_BRIEF_PARAGRAPHS if article.brief else 1
+    return len(article.paragraphs) >= least
+
+
+def _repaired_roundup(judge: _StageCheck, stories, article, report):
+    """A version of a failing roundup that passes the stage check, with what changed, or
+    None. No model call.
+
+    First the same roundup without its failing paragraphs. Then each meeting story as the
+    lead (the one holding the claim the check names first), with its own headline: its first
+    paragraphs or all of them, and only then with its dek. A version that no longer carries
+    what its headline is about is not accepted."""
+    from civiccast_brief.article import roundup as roundup_mod
+
+    kept, kept_report, dropped = judge.drop(judge.shape(article, quiet=True))
+    if kept_report.passed:
+        return kept, dropped.lines()
+    named = frozenset(
+        int(number) - 1
+        for issue in report.issues
+        for number in re.findall(r"claim m(\d+)-", issue.message)
+    )
+    order = roundup_mod.lead_order(stories, named)
+    # A story's dek is the last resort, for news it states nowhere else, and it is printed
+    # only over the whole of that story: every paragraph it may rest on.
+    for dek in (False, True):
+        for lead in order:
+            source = judge.shape(stories[lead].article, quiet=True)
+            passing = []
+            for depth in (None,) if dek else (3, None):
+                draft, _ = roundup_mod.build(stories, lead=lead, depth=depth, dek=dek)
+                draft = judge.shape(draft, quiet=True)
+                lines: list[str] = []
+                draft_report = judge.check(draft)
+                if not draft_report.passed:
+                    draft, draft_report, dropped = judge.drop(draft)
+                    lines = dropped.lines()
+                # Against the meeting's own story too: a shallow roundup can leave out the
+                # paragraph another lead's headline rests on.
+                whole = {p.text for p in source.paragraphs} <= {p.text for p in draft.paragraphs}
+                if draft_report.passed and keeps_headline(source, draft) and (whole or not dek):
+                    passing.append((draft, lines))
+            if passing:
+                draft, lines = max(passing, key=lambda pair: story_words(pair[0]))
+                return draft, [f"leads with: {draft.headline}", *lines]
+    return None
+
+
 def _from_stories(args: argparse.Namespace) -> int:
     """Build the week's roundup from the new meeting stories, not from their recaps again."""
     from civiccast_brief.article import roundup as roundup_mod
 
     base = _with_media(args, load_recap(args.recap))
     try:
-        article, merged = roundup_mod.from_files(args.story)
+        stories = [roundup_mod.load_story(path) for path in args.story]
+        article, merged = roundup_mod.build(stories)
     except (OSError, ValueError) as exc:
         print(f"roundup failed: {exc}", file=sys.stderr)
         return 1
@@ -774,6 +930,17 @@ def _from_stories(args: argparse.Namespace) -> int:
         article = replace(article, headline=headline)
     evidence = args.recap.with_name("story-recap.json")
     save_recap(merged, evidence)
+    judge = _StageCheck(args, base, merged, skill_evidence=True)
+    report = judge.check(judge.shape(article, quiet=True))
+    if not report.passed:
+        print(report.render(), file=sys.stderr)
+        repaired = _repaired_roundup(judge, stories, article, report)
+        if repaired is None:
+            print("roundup repair: no version of the roundup passes", file=sys.stderr)
+        else:
+            article, lines = repaired
+            for line in ["the roundup failed its check and was repaired", *lines]:
+                print(f"roundup repair: {line}", file=sys.stderr)
     json_path, md_path = save_article(merged, article, args.out, None, None)
     print(f"wrote {json_path} and {md_path}")
     print(f"wrote {evidence}", file=sys.stderr)
@@ -882,38 +1049,18 @@ def _stage(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         print(f"stage failed: {exc}", file=sys.stderr)
         return 1
-    windows, speakers = _recorded(args, recap)
-    pages = _pages(args)
-    record = load_record(_record_pages(args, recap))
-    people = _people(args, recap, pages)
     evidence = _evidence_recap(args, recap)
-    # An older saved story may print a caption's spelling. Staging is the last chance to fix it.
-    # A skill-written story keeps the skill path's rule: the seat is not named from the roster,
-    # and its own claims are the words the term repair must not rewrite.
-    article = _repair(article, people, record, evidence, add_seat_names=not _skill_evidence(args))
-    article, moved = merge_announcements(article, recap.video_id == ROUNDUP_ID)
-    for line in moved:
-        print(f"structure: {line}", file=sys.stderr)
-    article, condensed = condense_announcements(article, recap.video_id == ROUNDUP_ID)
-    for line in condensed:
-        print(f"structure: {line}", file=sys.stderr)
-    article, shortened = limit_interviews(article)
-    for line in shortened:
-        print(f"structure: {line}", file=sys.stderr)
-    # A document-only brief carries its own label; its checks follow from it.
-    brief = article.brief
-    report = check_article(
-        evidence,
-        article,
-        windows,
-        pages,
-        speakers,
-        people,
-        record,
-        skill_evidence=_skill_evidence(args),
-        document_brief=bool(brief),
-        agenda_only=brief == "From the agenda",
-    )
+    judge = _StageCheck(args, recap, evidence, skill_evidence=_skill_evidence(args))
+    article = judge.shape(article)
+    report = judge.check(article)
+    if args.repair and not report.passed:
+        kept, kept_report, dropped = judge.drop(article)
+        if kept_report.passed:
+            for line in dropped.lines():
+                print(f"repair: {line}", file=sys.stderr)
+            article, report = kept, kept_report
+            # Kept on disk too: a later roundup is built from this file.
+            save_article(evidence, article, args.article.with_suffix(""), judge.pages, judge.people)
     meeting_id = f"roundup {recap.meeting_date}" if recap.video_id == ROUNDUP_ID else recap.video_id
     try:
         content = article_to_dict(article)
@@ -927,6 +1074,8 @@ def _stage(args: argparse.Namespace) -> int:
                     passed=report.passed,
                     report=report.render(),
                     article=content,
+                    title=article.headline,
+                    replace=args.repair,
                 )
         elif args.redo and args.db.is_file() and _item_exists(args.db, meeting_id, "article"):
             with ReviewStore(args.db) as store:
@@ -953,6 +1102,10 @@ def _stage(args: argparse.Namespace) -> int:
                 article=content,
                 auto_publish=not args.review_only,
             )
+        if args.require_published and not report.passed:
+            # An automatic story that still fails does not run; nobody has to review it.
+            with ReviewStore(args.db) as store:
+                item = store.hold_did_not_run(item.id, first_failure(report.render()))
     except ReviewError as exc:
         print(f"stage failed: {exc}", file=sys.stderr)
         return 1
@@ -1019,7 +1172,9 @@ def main(argv: list[str] | None = None) -> int:
     from_stories.add_argument(
         "--story", type=Path, action="append", required=True, help="a meeting's article.json"
     )
-    from_stories.set_defaults(func=_from_stories)
+    from_stories.add_argument("--city", type=Path, default=Path("."), help="city folder")
+    # The stage check reads these; the roundup's check must read the same ones.
+    from_stories.set_defaults(func=_from_stories, transcript=None, documents=None, roster=None)
     golden_cmd = sub.add_parser("golden", help="score a story against a golden fixture")
     golden_cmd.add_argument("--fixture", type=Path, required=True)
     golden_cmd.add_argument("--story", type=Path, help="a file with HEADLINE/DEK/BODY markers")
@@ -1036,6 +1191,11 @@ def main(argv: list[str] | None = None) -> int:
     stage.add_argument("--documents", type=Path, help="default: documents.json next to the recap")
     stage.add_argument("--roster", type=Path, help="default: the city roster for the recap's body")
     stage.add_argument("--recheck", action="store_true", help="retry an unchanged failed article")
+    stage.add_argument(
+        "--repair",
+        action="store_true",
+        help="drop the parts that fail the check; with --recheck, replace the failed article",
+    )
     stage.add_argument(
         "--redo",
         action="store_true",

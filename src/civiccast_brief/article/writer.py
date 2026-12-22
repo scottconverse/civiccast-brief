@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -1604,6 +1604,40 @@ _SPOKEN_PREFIX_RE = re.compile(
 )
 
 
+def _heading_terms(text: str) -> set[str]:
+    """The words that say what a heading is about, roughly stemmed. Short ones count too: a
+    headline about a "tax" or a "fee" is about that."""
+    words = (w for w in re.findall(r"[a-z]+", text.lower()) if len(w) >= 3)
+    stems = ((w[:-1] if len(w) > 3 and w.endswith("s") else w, w) for w in words)
+    return {s[:5] for s, w in stems if w not in _HEADLINE_STOP and w not in _SHORT_STOP}
+
+
+_SHORT_STOP = frozenset({"for", "its", "has", "are", "was", "may", "not", "set", "out", "all"})
+
+
+def keeps_heading(heading: str, before: Sequence[Paragraph], after: Sequence[Paragraph]) -> bool:
+    """Whether the paragraphs left are still about what the heading says: every word of the
+    heading that the paragraphs carried before, they carry still, and at least one."""
+    wanted = _heading_terms(heading)
+    had = wanted & _heading_terms(" ".join(p.text for p in before))
+    now = wanted & _heading_terms(" ".join(p.text for p in after))
+    return bool(now) and had <= now
+
+
+def keeps_headline(before: Article, after: Article) -> bool:
+    """Whether a story cut down from ``before`` still carries what its headline is about: it
+    keeps the lead paragraph and the headline's words. The check reads only a headline's
+    names, numbers and terms, so a repair is held to this as well."""
+    if {p.text for p in before.paragraphs} <= {p.text for p in after.paragraphs}:
+        return True  # nothing was lost
+    if not after.paragraphs or not before.paragraphs:
+        return False
+    first, lead = before.paragraphs[0], after.paragraphs[0]
+    # By its words: a roundup renames the claim ids of the story it takes a paragraph from.
+    same_lead = " ".join(first.text.split()).startswith(" ".join(lead.text.split()))
+    return same_lead and keeps_heading(after.headline, before.paragraphs, after.paragraphs)
+
+
 def drop_unsupported(
     recap: Recap,
     article: Article,
@@ -1614,8 +1648,13 @@ def drop_unsupported(
     record: Record | None = None,
     *,
     skill_evidence: bool = False,
+    document_brief: bool = False,
+    headings: bool = True,
 ) -> tuple[Article, Dropped]:
-    """Remove the parts that fail the check. The headline is kept as it is."""
+    """Remove the parts that fail the check. The headline is kept as it is.
+
+    A ``document_brief`` paragraph that cites no document page fails too. ``headings=False``
+    leaves headings alone, for a story whose check does not read them (the roundup)."""
     dropped = Dropped()
 
     def fails(where: str, text: str, ids: tuple[str, ...], page_ids: tuple[str, ...]) -> bool:
@@ -1640,6 +1679,9 @@ def drop_unsupported(
     for section in article.sections:
         kept = []
         for paragraph in section.paragraphs:
+            if document_brief and not paragraph.page_ids:
+                dropped.paragraphs.append(paragraph)
+                continue
             if not fails("paragraph", paragraph.text, paragraph.claim_ids, paragraph.page_ids):
                 kept.append(paragraph)
                 continue
@@ -1667,7 +1709,7 @@ def drop_unsupported(
         heading = section.heading
         ids = tuple(dict.fromkeys(i for p in kept for i in p.claim_ids))
         page_ids = tuple(dict.fromkeys(i for p in kept for i in p.page_ids))
-        if heading and fails("heading", heading, ids, page_ids):
+        if headings and heading and fails("heading", heading, ids, page_ids):
             dropped.texts.append(heading)
             heading = None
         sections.append(Section(heading=heading, paragraphs=tuple(kept)))

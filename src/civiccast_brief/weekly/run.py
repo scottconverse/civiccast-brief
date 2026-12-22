@@ -56,7 +56,13 @@ from civiccast_brief.meeting.cli import (
 from civiccast_brief.meeting.roster import MEETING_ROSTER_FILE
 from civiccast_brief.review import voices
 from civiccast_brief.review.export import EXPORT_INTEGRITY_EXIT, MANIFEST_NAME
-from civiccast_brief.review.store import DeskItem, ReviewStore, is_untouched_automatic_stage
+from civiccast_brief.review.store import (
+    DID_NOT_RUN,
+    DeskItem,
+    ReviewStore,
+    first_failure,
+    is_untouched_automatic_stage,
+)
 from civiccast_brief.script.writer import (
     ROUNDUP_ID,
     ScriptFormatError,
@@ -369,12 +375,31 @@ def _stage_mode(settings: Settings) -> list[str]:
 
 
 def _failed_stage(item: DeskItem, settings: Settings) -> bool:
-    if settings.review_only or item.status != "review" or item.checks_passed is not False:
+    if (
+        settings.review_only
+        or item.status not in ("review", "held")
+        or item.checks_passed is not False
+    ):
         return False
     with ReviewStore(settings.db) as store:
         return is_untouched_automatic_stage(
             [(entry.action, entry.note) for entry in store.history(item.id)]
         )
+
+
+def _stage_article(
+    steps: Steps, settings: Settings, folder: Path, argv: list[str], what: str
+) -> None:
+    """Run an article stage call. A story held because it still fails is named, with why."""
+    try:
+        _call(steps.article, argv, what)
+    except StepFailed:
+        item = _on_desk(settings, folder, "article")
+        if item is None or item.status != "held" or not item.note.startswith(DID_NOT_RUN):
+            raise
+        raise StepFailed(
+            f'"{item.title}" did not run: {item.note.removeprefix(DID_NOT_RUN)}'
+        ) from None
 
 
 def _stage_episode(
@@ -408,8 +433,8 @@ def _stage_episode(
 
 
 def _article(steps: Steps, settings: Settings, folder: Path) -> str:
-    """Write and stage the story. A story that fails its check is held in review on the desk
-    (it is never published by itself); no story at all is a failure."""
+    """Write and stage the story. A story that still fails its check is held on the desk as
+    "did not run" (it is never published by itself); no story at all is a failure."""
     recap = str(folder / "recap.json")
     out = folder / "article"
     city = ["--city", str(settings.city)]
@@ -427,8 +452,10 @@ def _article(steps: Steps, settings: Settings, folder: Path) -> str:
         return str(article)
     if not article.exists():
         raise StepFailed("article skill failed (no story was written)")
-    _call(
-        steps.article,
+    _stage_article(
+        steps,
+        settings,
+        folder,
         [
             "stage",
             "--db",
@@ -439,7 +466,7 @@ def _article(steps: Steps, settings: Settings, folder: Path) -> str:
             str(article),
             *city,
             *docs,
-            *(["--recheck"] if prior is not None and not redo else []),
+            *(["--recheck", "--repair"] if prior is not None and not redo else []),
             *(["--redo"] if redo else []),
             *_stage_mode(settings),
         ],
@@ -718,8 +745,10 @@ def run_document_brief(
         return
     if not out.with_suffix(".json").is_file():
         raise StepFailed("the document brief was not written")
-    _call(
-        steps.article,
+    _stage_article(
+        steps,
+        settings,
+        folder,
         [
             "stage",
             "--db",
@@ -732,7 +761,7 @@ def run_document_brief(
             str(settings.city),
             "--documents",
             str(documents),
-            *(["--recheck"] if prior is not None and not redo else []),
+            *(["--recheck", "--repair"] if prior is not None and not redo else []),
             *(["--redo"] if redo else []),
             *_stage_mode(settings),
         ],
@@ -777,9 +806,14 @@ def _roundup_stages(
         recap = str(folder / "recap.json")
         out = folder / "article"
         prior = _on_desk(settings, folder, "article")
-        if prior is None:
-            out.with_suffix(".json").unlink(missing_ok=True)
+        if prior is None or _failed_stage(prior, settings):
+            # A retry builds the roundup again from the saved stories, so it can be repaired.
+            # The old file stays until then: it is still staged if the build cannot run.
+            if prior is None:
+                out.with_suffix(".json").unlink(missing_ok=True)
             stories = [str(m["article"]) for m in meetings if m.get("article")]
+            if not stories:
+                raise StepFailed("roundup article write failed (no saved meeting stories)")
             steps.article(
                 [
                     "from-stories",
@@ -787,14 +821,18 @@ def _roundup_stages(
                     recap,
                     "--out",
                     str(out),
+                    "--city",
+                    str(settings.city),
                     *[part for story in stories for part in ("--story", story)],
                 ]
             )
         if prior is None or _failed_stage(prior, settings):
             if not out.with_suffix(".json").exists():
                 raise StepFailed("roundup article write failed (no story was written)")
-            _call(
-                steps.article,
+            _stage_article(
+                steps,
+                settings,
+                folder,
                 [
                     "stage",
                     "--db",
@@ -805,7 +843,7 @@ def _roundup_stages(
                     str(out.with_suffix(".json")),
                     "--city",
                     str(settings.city),
-                    *(["--recheck"] if prior is not None else []),
+                    *(["--recheck", "--repair"] if prior is not None else []),
                     *_stage_mode(settings),
                 ],
                 "roundup article stage",
@@ -1728,6 +1766,7 @@ def run_week(
             report.add(line, failed=failed)
         line = run_roundup(steps, settings, state, last)
         report.add(line, failed=line.startswith("roundup: failed"))
+        _hold_stopped_stories(report, settings)
     if settings.site is not None:
         if parent_check is not None and not parent_check():
             report.add(STOPPED_LINE, failed=True)
@@ -1735,6 +1774,20 @@ def run_week(
             return report
         _publish_into(report, steps, settings, state, published)
     return report
+
+
+def _hold_stopped_stories(report: Report, settings: Settings) -> None:
+    """Hold every failed automatic story still waiting in review: too old to be retried, or
+    left by a run cut off before it could hold it. Nobody has to review it."""
+    if settings.review_only or not settings.db.is_file():
+        return
+    with ReviewStore(settings.db) as store:
+        for item in store.list_items("review"):
+            if item.kind != "article" or item.checks_passed is not False:
+                continue
+            held = store.hold_did_not_run(item.id, first_failure(item.checks_note))
+            if held.status == "held":
+                report.add(f'"{held.title}" did not run: {held.note.removeprefix(DID_NOT_RUN)}')
 
 
 def publish_site(
