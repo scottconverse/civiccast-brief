@@ -9,7 +9,7 @@ from desk_signin import signed_in
 from fastapi.testclient import TestClient
 
 from civiccast_brief import models, sources
-from civiccast_brief.review.store import ReviewStore
+from civiccast_brief.review.store import ReviewError, ReviewStore
 from civiccast_brief.review.web import make_desk_app
 
 
@@ -890,3 +890,24 @@ def test_the_publish_note_matches_how_this_desk_publishes(store):
     client.app.state.desk.on_public_change = lambda: None
     quick = client.get(f"/items/{item.id}").text
     assert "30 seconds later" in quick and "next weekly run" not in quick
+
+
+def test_the_hold_button_on_a_system_held_item_records_the_editors_hold(store, article):
+    item = store.add_item(
+        kind="article",
+        meeting_id="m1",
+        title="Story",
+        meeting_date="2026-11-04",
+        article=article,
+        checks_passed=False,
+        auto_publish=True,
+    )
+    store.hold_did_not_run(item.id, "lead news_lead: no news")
+    client = client_for(store)
+    response = client.post(f"/items/{item.id}/hold", data={"token": token(client)})
+    assert response.status_code == 200 and "Held." in response.text
+    latest = store.history(item.id)[0]
+    assert (latest.action, latest.note) == ("held", "")
+    assert store.get_item(item.id).note == ""
+    with pytest.raises(ReviewError, match="not a failed staged draft"):
+        store.recheck_staged("m1", kind="article", passed=True, report="ok", article=article)

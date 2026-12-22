@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
 
+from civiccast_brief.review.store import DID_NOT_RUN
 from civiccast_brief.status.log_parser import (
     LogSummary,
     ModelCall,
@@ -298,10 +299,48 @@ def _empty_desk() -> dict[str, Any]:
         "counts": dict(_EMPTY_COUNTS),
         "last_episode_date": None,
         "roundup_item": None,
+        "did_not_run": [],
         "review_older_than_3d": None,
         "review_items": [],
         "published_episodes": [],
     }
+
+
+#: How long the dashboard reports a story that did not run, from the first time it was held.
+DID_NOT_RUN_SHOWN_DAYS = 14
+
+
+def _did_not_run(conn: sqlite3.Connection, now: datetime) -> tuple[list[dict[str, Any]], set[int]]:
+    """Stories the weekly run holds because they still fail their checks: the ones to report,
+    and every one's id. One an editor has since set aside, published or killed is neither."""
+    out: list[dict[str, Any]] = []
+    held: set[int] = set()
+    for row in conn.execute(
+        "SELECT i.id, i.title, i.updated_at,"
+        " (SELECT h.note FROM history h WHERE h.item_id = i.id AND h.action = 'held'"
+        "  ORDER BY h.id DESC LIMIT 1) AS note"
+        " FROM items i WHERE i.status = 'held' ORDER BY i.id"
+    ):
+        note = str(row["note"] or "")
+        if note.startswith(DID_NOT_RUN):
+            held.add(int(row["id"]))
+            first = conn.execute(
+                "SELECT at FROM history WHERE item_id = ? AND action = 'held' AND note LIKE ?"
+                " ORDER BY id LIMIT 1",
+                (row["id"], DID_NOT_RUN + "%"),
+            ).fetchone()
+            since = _moment(first["at"])
+            if since is not None and now - since > timedelta(days=DID_NOT_RUN_SHOWN_DAYS):
+                continue
+            out.append(
+                {
+                    "id": int(row["id"]),
+                    "title": str(row["title"]),
+                    "reason": note.removeprefix(DID_NOT_RUN),
+                    "updated_at": str(row["updated_at"] or ""),
+                }
+            )
+    return out, held
 
 
 def _desk_summary(db_path: Path, now: datetime) -> dict[str, Any]:
@@ -342,6 +381,9 @@ def _desk_summary(db_path: Path, now: datetime) -> dict[str, Any]:
                 "meeting_date": _date_text(row["meeting_date"]),
                 "updated_at": str(row["updated_at"] or ""),
             }
+        did_not_run, system_held = _did_not_run(conn, now)
+        if roundup_item is not None:
+            roundup_item["system_held"] = roundup_item["id"] in system_held
         cutoff = now - timedelta(days=3)
         review_items: list[dict[str, Any]] = []
         for row in conn.execute(
@@ -371,6 +413,7 @@ def _desk_summary(db_path: Path, now: datetime) -> dict[str, Any]:
             "counts": counts,
             "last_episode_date": last_episode,
             "roundup_item": roundup_item,
+            "did_not_run": did_not_run,
             "review_older_than_3d": review_old,
             "review_items": review_items,
             "published_episodes": published_episodes,
@@ -515,6 +558,7 @@ class CityData:
     published_episodes: list[str] = field(default_factory=list[str])
     review_older_than_3d: dict[str, Any] | None = None
     roundup_item: dict[str, Any] | None = None
+    did_not_run: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     failed_meetings: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     desk_available: bool = False
     desk_error: str = ""
@@ -543,6 +587,7 @@ class CityData:
             },
             "roundup": self.roundup,
             "roundup_item": self.roundup_item,
+            "did_not_run": self.did_not_run,
             "last_deploy": self.last_deploy,
             "site": self.site,
             "last_episode_date": self.last_episode_date,
@@ -611,6 +656,7 @@ def collect_cities(
             item.items = dict(_dict(desk.get("counts")))
             item.last_episode_date = cast(str | None, desk.get("last_episode_date"))
             item.roundup_item = cast(dict[str, Any] | None, desk.get("roundup_item"))
+            item.did_not_run = cast(list[dict[str, Any]], _list(desk.get("did_not_run")))
             item.review_older_than_3d = cast(
                 dict[str, Any] | None, desk.get("review_older_than_3d")
             )

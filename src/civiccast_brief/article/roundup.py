@@ -25,6 +25,8 @@ from civiccast_brief.article.writer import Article, Paragraph, Section, news_val
 from civiccast_brief.script.recap import Claim, Recap
 
 _ALSO = re.compile(r"^also\b", re.IGNORECASE)
+#: The roundup's own last section: routine items, not one meeting's story.
+ALSO_HEADING = "Also this week"
 
 
 @dataclass(frozen=True)
@@ -62,13 +64,24 @@ def _also_paragraphs(story: Story) -> list[Paragraph]:
     return out
 
 
-def build(stories: list[Story]) -> tuple[Article, Recap]:
-    """The roundup Article and the merged recap its paragraphs cite."""
+def lead_order(stories: list[Story], first: frozenset[int] = frozenset()) -> list[int]:
+    """The order stories are tried as the lead: those in ``first``, then the strongest news."""
+    return sorted(range(len(stories)), key=lambda i: (i not in first, -_lead_rank(stories[i]), i))
+
+
+def build(
+    stories: list[Story], *, lead: int | None = None, depth: int | None = 3, dek: bool = False
+) -> tuple[Article, Recap]:
+    """The roundup Article and the merged recap its paragraphs cite.
+
+    The defaults make the usual roundup. A repair of one that fails its check asks for
+    another story to lead (``lead``), more of each story (``depth=None``: every paragraph)
+    or the lead story's own dek; every line still comes from a meeting story.
+    """
     if not stories:
         raise ValueError("a roundup needs at least one meeting story")
-    ranked = sorted(enumerate(stories), key=lambda pair: (-_lead_rank(pair[1]), pair[0]))
-    lead_index = ranked[0][0]
-    lead = stories[lead_index]
+    lead_index = lead_order(stories)[0] if lead is None else lead
+    lead_story = stories[lead_index]
     claims: list[Claim] = []
     ids: dict[tuple[int, str], str] = {}
     for index, story in enumerate(stories):
@@ -90,19 +103,24 @@ def build(stories: list[Story]) -> tuple[Article, Recap]:
         return tuple(out)
 
     sections: list[Section] = []
-    lead_paragraphs = carried(lead_index, tuple(lead.article.paragraphs[:3]))
+
+    def body_of(story: Story) -> tuple[Paragraph, ...]:
+        return tuple(
+            p
+            for section in story.article.sections
+            if not (section.heading and _ALSO.match(section.heading))
+            for p in section.paragraphs
+        )[:depth]
+
+    # With every paragraph, the "also" ones are left to "Also this week", not printed twice.
+    opening = tuple(lead_story.article.paragraphs[:3])
+    lead_paragraphs = carried(lead_index, body_of(lead_story) if depth is None else opening)
     if lead_paragraphs:
         sections.append(Section(heading=None, paragraphs=lead_paragraphs))
     for index, story in enumerate(stories):
         if index == lead_index:
             continue
-        body = tuple(
-            p
-            for section in story.article.sections
-            if not (section.heading and _ALSO.match(section.heading))
-            for p in section.paragraphs
-        )[:3]
-        paragraphs = carried(index, body)
+        paragraphs = carried(index, body_of(story))
         if paragraphs:
             sections.append(Section(heading=story.article.headline, paragraphs=paragraphs))
     also: list[Paragraph] = []
@@ -111,20 +129,21 @@ def build(stories: list[Story]) -> tuple[Article, Recap]:
     if also:
         # The roundup's "Also this week" is the week's routine items in one short section,
         # not every meeting's routine paragraphs again.
-        sections.append(Section(heading="Also this week", paragraphs=tuple(also[:8])))
-    headline = lead.article.headline
+        sections.append(Section(heading=ALSO_HEADING, paragraphs=tuple(also[:8])))
+    headline = lead_story.article.headline
     # The lead story's dek can state facts from paragraphs the roundup does not carry, so
-    # the roundup leaves it out rather than print a fact its paragraphs do not cite.
-    dek = ""
+    # the roundup leaves it out rather than print a fact its paragraphs do not cite. A
+    # repair asks for it only when it carries the whole of that story.
     merged = Recap(
-        city=lead.recap.city,
-        body=lead.recap.body,
-        body_label=lead.recap.body_label,
-        meeting_date=lead.recap.meeting_date,
+        city=lead_story.recap.city,
+        body=lead_story.recap.body,
+        body_label=lead_story.recap.body_label,
+        meeting_date=lead_story.recap.meeting_date,
         video_id="roundup",
         claims=tuple(claims),
     )
-    return Article(headline=headline, dek=dek, sections=tuple(sections)), merged
+    text = lead_story.article.dek if dek else ""
+    return Article(headline=headline, dek=text, sections=tuple(sections)), merged
 
 
 def from_files(paths: list[Path]) -> tuple[Article, Recap]:

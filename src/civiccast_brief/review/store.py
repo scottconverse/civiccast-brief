@@ -100,12 +100,36 @@ def normalize_speakers(speakers: Mapping[str, str]) -> dict[str, str]:
 REVIEW_ONLY_STAGE_NOTE = "Editor requested review.\n"
 
 
+#: Starts the note of an item the system held because its story still failed its checks.
+#: The desk reads a "system " note as an automatic hold.
+DID_NOT_RUN = "system did not run: "
+
+
 def is_untouched_automatic_stage(history: list[tuple[str, str]]) -> bool:
-    """A staged run may retry only while the desk has no editorial intervention."""
+    """A staged run may retry only while the desk has no editorial intervention. The
+    system's own "did not run" hold is not one."""
     return any(action == "staged" for action, _ in history) and all(
-        action in ("staged", "rechecked") and not note.startswith(REVIEW_ONLY_STAGE_NOTE)
+        (action in ("staged", "rechecked") and not note.startswith(REVIEW_ONLY_STAGE_NOTE))
+        or (action == "held" and note.startswith(DID_NOT_RUN))
         for action, note in history
     )
+
+
+def first_failure(checks_note: str) -> str:
+    """The first failing check in a saved check report, on one line."""
+    for line in checks_note.splitlines():
+        if line.startswith("  ") and line.strip():
+            return " ".join(line.split())
+    return "it failed an automated check"
+
+
+def _system_held(conn: sqlite3.Connection, item: DeskItem) -> bool:
+    """Held, and the latest hold was the system's."""
+    row = conn.execute(
+        "SELECT note FROM history WHERE item_id = ? AND action = 'held' ORDER BY id DESC LIMIT 1",
+        (item.id,),
+    ).fetchone()
+    return item.status == "held" and row is not None and row["note"].startswith(DID_NOT_RUN)
 
 
 def _text(value: str) -> str:
@@ -626,8 +650,13 @@ class ReviewStore:
         recap: str = "",
         script: str = "",
         article: Mapping[str, Any] | None = None,
+        title: str | None = None,
+        replace: bool = False,
     ) -> DeskItem:
-        """Revalidate an unchanged failed draft and publish it atomically if it passes."""
+        """Revalidate a failed draft and publish it atomically if it passes.
+
+        The draft must be unchanged, unless ``replace``: then an article repaired since takes
+        its place, title and all. Either way the item must be untouched by an editor."""
         with self._connect(write=True) as conn:
             row = conn.execute(
                 "SELECT * FROM items WHERE kind = ? AND meeting_id = ?",
@@ -641,11 +670,13 @@ class ReviewStore:
                 if kind == "article"
                 else (item.recap, item.script) == (_text(recap), _text(script))
             )
-            if not matches:
+            replacing = replace and kind == "article" and not matches
+            if not matches and not replacing:
                 raise ReviewError(f"{kind} {item.id} differs from this meeting run")
             if item.status == "published" and item.published_hash == item.content_hash:
                 return item
-            if item.status != "review" or item.checks_passed is not False:
+            waiting = item.status == "review" or _system_held(conn, item)
+            if not waiting or item.checks_passed is not False:
                 raise ReviewError(f"{kind} {item.id} is not a failed staged draft")
             history = conn.execute(
                 "SELECT action, note FROM history WHERE item_id = ?", (item.id,)
@@ -655,10 +686,20 @@ class ReviewStore:
                     f"{kind} {item.id} has editor desk changes, requested review, "
                     "or no staging history"
                 )
+            if replacing:
+                conn.execute(
+                    "UPDATE items SET article = ?, title = ? WHERE id = ?",
+                    (
+                        _canonical(normalize_article(article)),
+                        item.title if title is None else str(title),
+                        item.id,
+                    ),
+                )
             conn.execute(
                 "UPDATE items SET checks_passed = ?, checks_note = ?, updated_at = ? WHERE id = ?",
                 (int(passed), report, _now(), item.id),
             )
+            item = self._load(conn, item.id)
             self._log(conn, item.id, "rechecked", "review", report)
             if passed:
                 self._publish(conn, item, by="auto-publish (recheck passed)")
@@ -708,6 +749,7 @@ class ReviewStore:
             if row is None:
                 raise ReviewError(f"no {kind} for meeting {meeting_id!r}")
             old = _row_to_item(row)
+            system_held = _system_held(conn, old)
             published_before = old.status == "published" or bool(
                 conn.execute(
                     "SELECT 1 FROM history WHERE item_id = ? AND action = 'published' LIMIT 1",
@@ -747,9 +789,10 @@ class ReviewStore:
             )
             self._log(conn, old.id, "redone", "review", str(report))
             item = self._load(conn, old.id)
-            if passed and auto_publish and (old.status != "held" or published_before):
+            editor_held = old.status == "held" and not system_held
+            if passed and auto_publish and (not editor_held or published_before):
                 self._publish(conn, item, by="auto-publish (redo passed)")
-            elif old.status == "held":
+            elif editor_held:
                 conn.execute(
                     "UPDATE items SET status = 'held', updated_at = ? WHERE id = ?", (now, old.id)
                 )
@@ -762,12 +805,35 @@ class ReviewStore:
                 )
             return self._load(conn, old.id)
 
+    def hold_did_not_run(self, item_id: int, reason: str) -> DeskItem:
+        """Hold a story that still fails its checks: it stays off the site, and a later run
+        may still repair it. Anything an editor touched, saved, or staged for review, and
+        anything that did not fail its check, is left exactly as it is."""
+        note = DID_NOT_RUN + reason
+        with self._connect(write=True) as conn:
+            item = self._load(conn, item_id)
+            history = conn.execute(
+                "SELECT action, note FROM history WHERE item_id = ?", (item_id,)
+            ).fetchall()
+            ours = item.checks_passed is False and is_untouched_automatic_stage(
+                [(row["action"], row["note"]) for row in history]
+            )
+            # Logged again on a later failure, so the newest history entry says why it is held.
+            if ours and (item.status == "review" or _system_held(conn, item)):
+                conn.execute(
+                    "UPDATE items SET status = 'held', note = ?, updated_at = ? WHERE id = ?",
+                    (note, _now(), item_id),
+                )
+                self._log(conn, item_id, "held", "held", note)
+            return self._load(conn, item_id)
+
     def _publish(self, conn: sqlite3.Connection, item: DeskItem, *, by: str) -> None:
         now = _now()
         conn.execute(
             "UPDATE items SET status = 'published', published_at = ?, published_hash = ?,"
-            " published_by = ?, updated_at = ? WHERE id = ?",
-            (now, item.content_hash, by, now, item.id),
+            " published_by = ?, updated_at = ?,"
+            " note = CASE WHEN note LIKE ? THEN '' ELSE note END WHERE id = ?",
+            (now, item.content_hash, by, now, DID_NOT_RUN + "%", item.id),
         )
         self._log(conn, item.id, "published", "published", by)
 
@@ -789,8 +855,13 @@ class ReviewStore:
     def _set_status(self, item_id: int, status: str, action: str, note: str) -> bool:
         with self._connect(write=True) as conn:
             item = self._load(conn, item_id)
-            if item.status == status:
+            # An editor's hold on a story the system holds is a new fact: it is recorded, and
+            # it stops every automatic retry.
+            over_system = status == "held" and _system_held(conn, item)
+            if item.status == status and not over_system:
                 return False
+            if over_system and not note:
+                conn.execute("UPDATE items SET note = '' WHERE id = ?", (item_id,))
             conn.execute(
                 "UPDATE items SET status = ?, published_at = NULL, published_hash = NULL,"
                 " published_by = NULL, note = CASE WHEN ? = '' THEN note ELSE ? END,"

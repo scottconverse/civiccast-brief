@@ -617,8 +617,21 @@ def build_problems(
                     log=run_log,
                 )
             )
+        for story in city.did_not_run:
+            problems.append(
+                Problem(
+                    "amber",
+                    57,
+                    f"{city.name}: {story.get('title') or 'a story'} did not run",
+                    "desk",
+                    city.slug,
+                    reason=_clip(story.get("reason") or "it failed an automated check"),
+                    evidence=_clip(f"updated_at: {story.get('updated_at') or ''}"),
+                )
+            )
         roundup_item = city.roundup_item
-        if roundup_item is not None:
+        # A system hold is reported above, for as long as it is news, never as "held for review".
+        if roundup_item is not None and not roundup_item.get("system_held"):
             item_status = str(roundup_item.get("status") or "")
             if item_status == "held":
                 reason, evidence = _roundup_held_reason(roundup_item)
