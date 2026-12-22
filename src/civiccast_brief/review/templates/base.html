@@ -321,9 +321,12 @@
       border-radius: var(--radius);
       padding: .9rem 1rem;
     }
-    .city-row:hover { border-color: var(--line-strong); }
+    .city-row { position: relative; cursor: pointer; }
+    .city-row:hover { border-color: var(--accent); background: var(--accent-soft); }
     .city-row h3 { margin: 0 0 .15rem; font-size: 1.08rem; }
-    .city-row h3 a { color: var(--ink); text-decoration: none; }
+    .city-row h3 a { color: var(--accent-ink); text-decoration: underline; }
+    /* The city link covers its whole row, so the counts and the empty space open it too. */
+    .city-row h3 a::after { content: ""; position: absolute; inset: 0; }
     .city-row h3 a:hover { color: var(--accent-ink); text-decoration: underline; }
     .city-counts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; align-items: center; }
     .count-chip {
