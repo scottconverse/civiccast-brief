@@ -27,6 +27,40 @@ document.addEventListener("submit", function (event) {
   if (status) status.textContent = button.textContent;
 });
 
+// The strip over a story list: "Select all shown", how many are ticked, and what each button
+// will do to them. With nothing ticked there is nothing to confirm; the desk says to tick one.
+function ticksOf(strip) {
+  return Array.from(document.querySelectorAll('input[type="checkbox"][form="' + strip.id + '"]'));
+}
+function countTicks(strip) {
+  var ticks = ticksOf(strip);
+  var n = ticks.filter(function (box) { return box.checked; }).length;
+  strip.querySelector("[data-count]").textContent = n + " selected";
+  var all = strip.querySelector("[data-select-all]");
+  all.checked = n > 0 && n === ticks.length;
+  all.indeterminate = n > 0 && n < ticks.length;
+  strip.querySelectorAll("button[data-verb]").forEach(function (button) {
+    button.textContent = button.dataset.verb + (n ? " " + n : "") + " selected";
+    if (n && button.dataset.confirmTemplate) {
+      button.dataset.confirm = button.dataset.confirmTemplate
+        .replace("{n}", n)
+        .replace("{stories}", n === 1 ? "story" : "stories");
+    } else {
+      delete button.dataset.confirm;
+    }
+  });
+}
+document.addEventListener("change", function (event) {
+  var box = event.target;
+  if (!box || box.type !== "checkbox") return;
+  if (box.hasAttribute("data-select-all")) {
+    ticksOf(box.form).forEach(function (tick) { tick.checked = box.checked; });
+    countTicks(box.form);
+  } else if (box.form && box.form.hasAttribute("data-bulk")) {
+    countTicks(box.form);
+  }
+});
+
 // Sources: show only the fields for the chosen kind.
 function showKindFields() {
   var select = document.getElementById("kind");
@@ -67,4 +101,6 @@ window.addEventListener("pageshow", function () {
   if (status) status.textContent = "";
   showKindFields();
   showVoiceFields();
+  // Back restores the ticks, so count them again.
+  document.querySelectorAll("form[data-bulk]").forEach(countTicks);
 });

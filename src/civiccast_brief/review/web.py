@@ -62,6 +62,7 @@ from civiccast_brief import sources as city_sources
 from civiccast_brief.citybuild.youtube import ChannelError, resolve_channel
 from civiccast_brief.review import (
     desk,
+    listing,
     plain,
     setup_steps,
     setup_wizard,
@@ -364,7 +365,12 @@ class DeskApp:
         edit_open: bool = False,
     ) -> HTMLResponse:
         hub_story: dict[str, Any] | None = None
-        hub_current = {"review": "today", "held": "held", "published": "published"}.get(item.status)
+        hub_current = {
+            "review": "today",
+            "held": "held",
+            "published": "published",
+            "killed": "killed",
+        }.get(item.status)
         if self.hub is not None:
             waiting = self.hub.waiting()
             rank = next(
@@ -383,8 +389,14 @@ class DeskApp:
                 ),
                 "",
             )
+            back = {
+                "held": ("/held", "Held"),
+                "published": ("/published", "Published"),
+                "killed": ("/killed", "Killed"),
+            }.get(item.status, ("/", "Today"))
             hub_story = {
-                "back_href": "/",
+                "back_href": back[0],
+                "back_label": back[1],
                 "rank": rank if item.status == "review" else 0,
                 "total": len(waiting),
                 "city": city_name or self.current,
@@ -1249,7 +1261,7 @@ def make_desk_app(
     )
 
     @app.get("/", response_class=HTMLResponse)
-    def items(status: str = "") -> HTMLResponse:
+    def items(status: str = "", read: str = "", done: str = "") -> HTMLResponse:
         if status and status not in STATUSES:
             return state.page(
                 "list.html",
@@ -1273,9 +1285,18 @@ def make_desk_app(
             for item in shown
             if item.status in ("review", "held")
         }
+        lists = None
+        if state.hub is not None and not status:
+            names = dict(state.cities() if state.cities is not None else [])
+            lists = listing.city_rows(state.current, names.get(state.current, state.current), store)
+            listing.link_rows(
+                [row for rows in lists.values() for row in rows], f"{root}/", {}, read
+            )
         return state.page(
             "list.html",
             title="Items",
+            lists=lists,
+            flash=state.hub.flashes.get(done) if state.hub is not None else None,
             items=shown,
             counts=counts,
             statuses=STATUSES,

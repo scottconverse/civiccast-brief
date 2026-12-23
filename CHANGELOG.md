@@ -2,6 +2,19 @@
 
 All notable changes to CivicCast Brief. Versions follow the repository's release tags.
 
+## Unreleased
+
+### Editor desk
+
+- Every decision is made on the list. Each row on Today, Held, Published, and a city's Items page
+  has its own Publish, Hold, Kill, or Unpublish buttons, with tick boxes and "Select all shown"
+  for doing many at once.
+- **Read** opens the whole story in place under its row, with the buttons kept in view.
+- After a press the desk returns to the same list at the next story and says what happened.
+- A new **Killed** page lists killed stories.
+- Held has tabs (All, Did not run, Held, Old stories), and a list page shows up to 200 rows.
+- The story page's back button names the list the story belongs to.
+
 ## 1.1.1 — 2026-12-07
 
 Upgrading with Setup now stops the running editor desk first, so the desk restarts on the new

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_story_row.html" import strip, story_row, flash_message with context %}
 {% block content %}
 <div class="today-head">
   <p class="hub-kicker">{{ today_label }} &middot; all {{ city_count }} {{ "city" if city_count == 1 else "cities" }}</p>
@@ -18,31 +19,15 @@
 <p class="notice hub-notice" role="status"><strong>{{ hub_notice.text }}</strong> <a href="{{ hub_notice.href }}">Open that story</a></p>
 {% endif %}
 {% if waiting %}
-<ol class="today-list" aria-label="Stories waiting for review">
+{% set where = {"view": "today"} %}
+{{ strip("today", ["publish", "hold", "kill"], where) }}
+<ol class="story-list" aria-label="Stories waiting for review">
   {% for row in waiting %}
-  <li class="today-row{% if loop.first %} is-next{% endif %}">
-    <div>
-      <p class="row-city">{% if loop.first %}<span class="next-tag">Next</span>{% endif %}{{ row.city }} &middot; {{ row.item.body or "Meeting body" }}</p>
-      <h2><a href="/c/{{ row.slug }}/items/{{ row.item.id }}">{{ row.headline }}</a></h2>
-      <p class="row-reason"><strong>Stopped because:</strong> {{ row.item|stop_reason }}</p>
-    </div>
-    <div class="row-actions">
-      <a class="button-link primary" href="/c/{{ row.slug }}/items/{{ row.item.id }}">Read story</a>
-      <form method="post" action="/c/{{ row.slug }}/items/{{ row.item.id }}/hold">
-        <input type="hidden" name="token" value="{{ token }}">
-        <input type="hidden" name="next" value="today">
-        <button type="submit" data-busy="Holding...">Hold</button>
-      </form>
-      <form method="post" action="/c/{{ row.slug }}/items/{{ row.item.id }}/kill">
-        <input type="hidden" name="token" value="{{ token }}">
-        <input type="hidden" name="next" value="today">
-        <button type="submit" class="danger" data-busy="Killing...">Kill</button>
-      </form>
-    </div>
-  </li>
+  {{ story_row(row, "today", where, is_next=loop.first) }}
   {% endfor %}
 </ol>
 {% else %}
 <p class="empty-state">Nothing is waiting for review. Read the <a href="/held">held stories</a> or the <a href="/published">published stories</a>.</p>
 {% endif %}
+{{ flash_message(flash) }}
 {% endblock %}
