@@ -12,26 +12,22 @@
 {% if not current and not error %}
 {% set review_items = items|selectattr("status", "equalto", "review")|list %}
 {% set held_items = items|selectattr("status", "equalto", "held")|list %}
-{% set waiting_items = review_items + held_items %}
 <section aria-labelledby="waiting-title">
   <div class="section-head">
     <h2 id="waiting-title">Waiting for you</h2>
-    <p class="section-note">{{ waiting_items|length }} item{{ "" if waiting_items|length == 1 else "s" }} need{{ "s" if waiting_items|length == 1 else "" }} a decision.</p>
+    {% if review_items %}<p class="section-note">{{ review_items|length }} item{{ "" if review_items|length == 1 else "s" }} need{{ "s" if review_items|length == 1 else "" }} a decision.</p>{% endif %}
   </div>
-  {% if waiting_items %}
+  {% if review_items %}
   <ul class="wait-list">
-    {% for item in waiting_items %}
+    {% for item in review_items %}
     <li class="wait-item">
       <div>
         <div class="item-meta">
-          <span class="status {{ item.status }}">{{ status_label(item.status) }}</span>
+          <span class="status review">{{ status_label(item.status) }}</span>
           <span class="muted small">{{ item.kind }}</span>
         </div>
         <h3><a href="{{ root }}/items/{{ item.id }}">{{ item.headline or item.title }}</a></h3>
-        <p class="wait-reason">
-          {% if item.status == "held" %}{{ latest_history.get(item.id)|held_reason }}{% else %}Waiting for your review and decision.{% endif %}
-          {{ item|check_summary }}
-        </p>
+        <p class="wait-reason">Waiting for your review and decision. {{ item|check_summary }}</p>
         <ul class="docket" aria-label="Item details">
           <li><span class="docket-label">Body</span><strong>{{ item.body or "no body" }}</strong></li>
           <li><span class="docket-label">Date</span><strong>{{ item.meeting_date }}</strong></li>
@@ -42,7 +38,41 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p class="empty-state">Nothing is waiting for a decision right now.</p>
+  <p class="empty-state">Nothing needs you.</p>
+  {% endif %}
+</section>
+
+<section class="held-section" aria-labelledby="held-title">
+  <div class="section-head">
+    <h2 id="held-title">Held</h2>
+    {% if held_items %}<p class="section-note">{{ held_items|length }} held item{{ "" if held_items|length == 1 else "s" }}.</p>{% endif %}
+  </div>
+  {% if held_items %}
+  <ul class="wait-list">
+    {% for item in held_items %}
+    {% set entry = latest_history.get(item.id) %}
+    {% set kind = entry|held_kind %}
+    <li class="wait-item">
+      <div>
+        <div class="item-meta">
+          <span class="status {{ kind }}">{{ entry|held_label }}</span>
+          <span class="muted small">{{ item.kind }}</span>
+        </div>
+        <h3><a href="{{ root }}/items/{{ item.id }}">{{ item.headline or item.title }}</a></h3>
+        <p class="wait-reason">
+          {{ entry|held_reason }}{% if kind != "did_not_run" %} {{ item|check_summary }}{% endif %}
+        </p>
+        <ul class="docket" aria-label="Item details">
+          <li><span class="docket-label">Body</span><strong>{{ item.body or "no body" }}</strong></li>
+          <li><span class="docket-label">Date</span><strong>{{ item.meeting_date }}</strong></li>
+        </ul>
+      </div>
+      <a class="button-link" href="{{ root }}/items/{{ item.id }}">Open</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty-state">Nothing is held.</p>
   {% endif %}
 </section>
 
@@ -98,7 +128,7 @@
       <div class="item-meta"><span class="status published">Published</span></div>
       <h4><a href="{{ root }}/items/{{ item.id }}">{{ item.headline or item.title }}</a></h4>
       <p class="muted small">{{ item.kind }} &middot; {{ item.body or "no body" }} &middot; {{ item.meeting_date }}</p>
-      <p class="muted small">Published {{ item.published_at|localtime }} by {{ item.published_by }}</p>
+      <p class="muted small">Published {{ item.published_at|short_time }} by {{ item.published_by }}</p>
     </div>
     <div class="actions">
       <a href="{{ root }}/items/{{ item.id }}">Edit</a>
@@ -126,8 +156,7 @@
   <a href="{{ root }}/?status={{ s }}" {% if current == s %}aria-current="page"{% endif %}>{{ status_label(s) }} ({{ counts.get(s, 0) }})</a>
   {% endfor %}
 </p>
-<p class="muted">The export writes published items whose text is unchanged since publishing, and nothing else:
-<code>python -m civiccast_brief.review export --db PATH --out DIR</code></p>
+<p class="muted">Published items whose text is unchanged since publishing go out to the site and export. A changed item goes back to review first.</p>
 {% if items %}
 <div class="table-wrap">
 <table>
@@ -136,11 +165,14 @@
   </thead>
   <tbody>
   {% for item in items %}
+    {% set entry = latest_history.get(item.id) %}
+    {% set item_kind = entry|held_kind if item.status == "held" else item.status %}
+    {% set item_label = entry|held_label if item.status == "held" else status_label(item.status) %}
     <tr>
       <td>{{ item.headline or item.title }}<br><span class="muted">{{ item.kind }}</span></td>
       <td>{{ item.body or "—" }}</td>
       <td>{{ item.meeting_date }}</td>
-      <td><span class="status {{ item.status }}">{{ status_label(item.status) }}</span>{% if item.published_at %}<br><span class="muted">{{ item.published_at|localtime }}</span>{% endif %}</td>
+      <td><span class="status {{ item_kind }}">{{ item_label }}</span>{% if item.published_at %}<br><span class="muted">{{ item.published_at|short_time }}</span>{% endif %}</td>
       <td>{% if item.checks_passed is none %}<span class="muted">not run</span>{% elif item.checks_passed %}passed{% else %}failed{% endif %}</td>
       <td><a href="{{ root }}/items/{{ item.id }}">Open</a></td>
     </tr>

@@ -2,11 +2,14 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h2>Cities</h2>
+    <h1>Cities</h1>
     <p class="page-lede">Choose a city to read what is waiting, why it was held, and what went out.</p>
   </div>
   <p class="section-note"><a href="/setup">Set up</a> walks through the steps for one city or several.</p>
 </div>
+{% if failed_cities %}
+<p class="notice error" role="alert">Some city desks could not be read: {{ failed_cities|join(", ") }}. The rest are shown.</p>
+{% endif %}
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 {% if city_rows %}
 <div class="city-list" aria-label="Cities">
@@ -15,10 +18,12 @@
     <div>
       <h3><a href="/c/{{ c.slug }}/">{{ c.name }}</a></h3>
       <p class="muted small">{{ c.state or "State not set" }}</p>
+      {% if c.failed %}<p class="field-error">Could not read this city's desk.</p>{% endif %}
     </div>
-    <div class="city-counts" aria-label="Items waiting in {{ c.name }}">
+    <div class="city-counts" aria-label="Items in {{ c.name }}">
       <span class="count-chip{% if c.review %} has-review{% endif %}"><strong>{{ c.review }}</strong> waiting for review</span>
-      <span class="count-chip{% if c.held %} has-held{% endif %}"><strong>{{ c.held }}</strong> held</span>
+      <a class="count-chip{% if c.held %} has-held{% endif %}" href="/held?city={{ c.slug }}"><strong>{{ c.held }}</strong> held</a>
+      <a class="count-chip" href="/published?city={{ c.slug }}"><strong>{{ c.published }}</strong> published</a>
       <span class="open-city" aria-hidden="true"><strong>Open</strong> &rarr;</span>
     </div>
   </article>
@@ -46,7 +51,7 @@
       </div>
     </div>
     <div class="actions">
-      <button type="submit" class="primary" data-busy="Adding the city…">Add a city</button>
+      <button type="submit" class="primary" data-busy="Adding the city...">Add a city</button>
     </div>
   </form>
 </details>

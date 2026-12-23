@@ -45,7 +45,13 @@ from typing import Any, Final
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from jinja2 import Environment, FileSystemLoader
 from starlette.concurrency import run_in_threadpool
 
@@ -77,9 +83,37 @@ ALLOWED_HOSTNAMES: Final = frozenset({"127.0.0.1", "localhost"})
 MAX_FORM_BYTES: Final = 2 * 1024 * 1024
 #: Paths a visitor reaches before signing in.
 OPEN_PATHS: Final = frozenset({"/sign-in", "/sign-up", "/static/desk.js"})
+STATIC_FONT_NAMES: Final = frozenset(
+    {
+        "bricolage-grotesque-500-normal-latin-ext.woff2",
+        "bricolage-grotesque-500-normal-latin.woff2",
+        "bricolage-grotesque-700-normal-latin-ext.woff2",
+        "bricolage-grotesque-700-normal-latin.woff2",
+        "bricolage-grotesque-800-normal-latin-ext.woff2",
+        "bricolage-grotesque-800-normal-latin.woff2",
+        "literata-400-normal-latin-ext.woff2",
+        "literata-400-normal-latin.woff2",
+        "literata-500-normal-latin-ext.woff2",
+        "literata-500-normal-latin.woff2",
+    }
+)
 HERE: Final = Path(__file__).parent
 TEMPLATE_DIR: Final = HERE / "templates"
 STATIC_DIR: Final = HERE / "static"
+STATIC_FONTS_DIR: Final = STATIC_DIR / "fonts"
+
+
+def is_open_path(path: str) -> bool:
+    """Paths a visitor reaches before signing in, including font requests."""
+    return path in OPEN_PATHS or path == "/static/fonts" or path.startswith("/static/fonts/")
+
+
+def font_response(name: str) -> Response:
+    """Serve one of the desk's local fonts, and nothing else."""
+    if name not in STATIC_FONT_NAMES:
+        return PlainTextResponse("Not found.\n", status_code=404)
+    return FileResponse(STATIC_FONTS_DIR / name, media_type="font/woff2")
+
 
 RegenerateCallback = Callable[[DeskItem], None]
 
@@ -88,8 +122,8 @@ _SOURCE_ID: Final = re.compile(
 )
 _ITEM_ACTIONS: Final = ("save", "publish", "unpublish", "hold", "kill", "redraft", "regenerate")
 _CSP: Final = (
-    "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; "
-    "frame-ancestors 'none'; base-uri 'none'"
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; font-src 'self'; "
+    "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 )
 SECURITY_HEADERS: Final = {
     "Content-Security-Policy": _CSP,
@@ -116,11 +150,40 @@ def _duration(seconds: float) -> str:
     return f"{whole // 3600} h {whole % 3600 // 60:02d} min"
 
 
+_MONTHS: Final = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+
+
 def local_time(value: str | None) -> str:
     """Show a stored ISO timestamp in local time, e.g. 2026-11-05 23:41 MST."""
     if not value:
         return ""
     return datetime.fromisoformat(value).astimezone().strftime("%Y-%m-%d %H:%M %Z")
+
+
+def short_time(value: str | None) -> str:
+    """Show a stored timestamp as Dec 18, 9:50 AM in the computer's local time."""
+    if not value:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(value).astimezone()
+    except ValueError:
+        return str(value)
+    hour = parsed.hour % 12 or 12
+    meridiem = "AM" if parsed.hour < 12 else "PM"
+    return f"{_MONTHS[parsed.month - 1]} {parsed.day}, {hour}:{parsed.minute:02d} {meridiem}"
 
 
 def item_notice(code: str, item: DeskItem, *, live: bool = False) -> tuple[str, bool] | None:
@@ -140,6 +203,7 @@ def item_notice(code: str, item: DeskItem, *, live: bool = False) -> tuple[str, 
         "already_published": f"Already published at {when}. Nothing changed.",
         "held": "Held. It stays off the site until you publish it.",
         "already_held": "Already held. Nothing changed.",
+        "already_decided": "This story was already decided. Nothing changed.",
         "killed": f"Killed. It stays off the site. Edit or redraft it to bring it back.{soon}",
         "already_killed": "Already killed. Nothing changed.",
         "redrafted": "Redrafted with your note. The new draft is below, in review.",
@@ -208,17 +272,21 @@ class DeskApp:
         root: str = "",
         cities: Callable[[], list[tuple[str, str]]] | None = None,
         current: str = "",
+        hub: Any | None = None,
+        token: str | None = None,
     ) -> None:
         self.store = store
         #: The cities this desk can switch to (slug, display name), or None for one city.
         self.cities = cities
         #: The slug of the city this desk shows, for the switcher's current marker.
         self.current = current
+        #: The hub's read-only view, when this city is mounted under a multi-city desk.
+        self.hub = hub
         #: Where the desk is mounted ("" or "/desk"); every link and redirect starts with it.
         self.root = root
         self.city_dir = Path(city_dir) if city_dir is not None else None
         self.writer = writer
-        self.token = secrets.token_urlsafe(24)
+        self.token = token or secrets.token_urlsafe(24)
         self._regenerate = regenerate or (lambda item: store.record_audio_request(item.id))
         self.templates = Environment(loader=FileSystemLoader(TEMPLATE_DIR), autoescape=True)
         #: Makes the fetcher the city search asks the web through (a test gives its own).
@@ -230,12 +298,16 @@ class DeskApp:
         #: What the last removed source was ("https://... for City Council"), for its notice.
         self.removed: dict[str, str] = {}
         self.templates.filters["localtime"] = local_time
+        self.templates.filters["short_time"] = short_time
         self.templates.filters["when"] = lambda v: v.strftime("%a %Y-%m-%d %H:%M %Z")
         self.templates.filters["duration"] = _duration
         self.templates.filters["trigger"] = lambda v: TRIGGER_LABELS.get(v, v)
         self.templates.filters["check_issue"] = plain.check_issue
         self.templates.filters["check_summary"] = plain.check_summary
         self.templates.filters["held_reason"] = plain.held_reason
+        self.templates.filters["held_kind"] = plain.held_kind
+        self.templates.filters["held_label"] = plain.held_label
+        self.templates.filters["stop_reason"] = plain.stop_reason
         self.templates.filters["history_sentence"] = plain.history_sentence
         self.templates.filters["history_note"] = plain.history_note
         #: True in the station, which adds the Weekly job page.
@@ -249,7 +321,12 @@ class DeskApp:
     def page(self, name: str, status: int = 200, **context: Any) -> HTMLResponse:
         context.setdefault("signed_in", True)
         context.setdefault("cities", self.cities() if self.cities is not None else None)
-        context.setdefault("current", self.current)
+        context.setdefault("city_slug", self.current)
+        if self.hub is not None:
+            context.setdefault("hub", True)
+            context.setdefault("in_hub", True)
+            context.setdefault("hub_current", "cities")
+            context.setdefault("sidebar", self.hub.menu())
         # The item's publish note names the city, without adding another lookup route.
         city_name = ""
         cities = context.get("cities")
@@ -281,9 +358,37 @@ class DeskApp:
         item: DeskItem,
         *,
         notice: tuple[str, bool] | None = None,
+        hub_notice: dict[str, str] | None = None,
         status: int = 200,
         shown: DeskItem | None = None,
+        edit_open: bool = False,
     ) -> HTMLResponse:
+        hub_story: dict[str, Any] | None = None
+        hub_current = {"review": "today", "held": "held", "published": "published"}.get(item.status)
+        if self.hub is not None:
+            waiting = self.hub.waiting()
+            rank = next(
+                (
+                    number
+                    for number, row in enumerate(waiting, start=1)
+                    if row.slug == self.current and row.item.id == item.id
+                ),
+                0,
+            )
+            city_name = next(
+                (
+                    name
+                    for slug, name in (self.cities() if self.cities is not None else [])
+                    if slug == self.current
+                ),
+                "",
+            )
+            hub_story = {
+                "back_href": "/",
+                "rank": rank if item.status == "review" else 0,
+                "total": len(waiting),
+                "city": city_name or self.current,
+            }
         return self.page(
             "item.html",
             status=status,
@@ -295,8 +400,56 @@ class DeskApp:
             requests=self.store.list_audio_requests(item.id) if item.kind == "episode" else [],
             notice=notice[0] if notice else None,
             notice_error=bool(notice and notice[1]),
+            hub_notice=hub_notice,
+            hub_story=hub_story,
+            edit_open=edit_open,
+            hub_current=hub_current,
+            hide_city_context=True,
             has_writer=self.writer is not None,
             publishes_now=self.on_public_change is not None,
+        )
+
+    def after_hub_action(
+        self,
+        code: str,
+        item: DeskItem,
+        next_value: str,
+        before: Sequence[Any],
+        request: Request,
+    ) -> Response:
+        """Where a waiting hub item goes after Publish, Hold or Kill.
+
+        A Today row asks for ``today``. A story asks for ``next`` (and an old form with no
+        ``next`` uses the same place): the following waiting story in the order shown on
+        Today, or Today when there is no later one. The notice carries only the city slug and
+        the acted-on id, never a URL; the target page resolves the headline itself.
+        """
+        assert self.hub is not None
+        params = {"notice": code, "from_city": self.current, "from_item": item.id}
+        if next_value == "today":
+            return _hub_redirect("/?" + urlencode(params), request)
+        after = self.hub.waiting()
+        after_keys = {(row.slug, row.item.id) for row in after}
+        position = next(
+            (
+                number
+                for number, row in enumerate(before)
+                if row.slug == self.current and row.item.id == item.id
+            ),
+            -1,
+        )
+        chosen = None
+        if position >= 0:
+            for row in list(before)[position + 1 :]:
+                if (row.slug, row.item.id) in after_keys:
+                    chosen = row
+                    break
+        elif after:
+            chosen = after[0]
+        if chosen is None:
+            return _hub_redirect("/?" + urlencode(params), request)
+        return _hub_redirect(
+            f"/c/{chosen.slug}/items/{chosen.item.id}?" + urlencode(params), request
         )
 
     def run_action(self, action: str, item: DeskItem, form: Mapping[str, str]) -> str:
@@ -342,7 +495,7 @@ class DeskApp:
         if action == "redraft":
             if self.writer is None:
                 raise ReviewError(
-                    "Redraft isn't available on this desk. Edit the text by hand instead."
+                    "Redraft is not available on this desk. Edit the text by hand instead."
                 )
             try:
                 desk.redraft(self.store, item.id, note, self.writer)
@@ -686,6 +839,17 @@ def _redirect(location: str) -> RedirectResponse:
     return RedirectResponse(location, status_code=303)
 
 
+def _hub_redirect(location: str, request: Request) -> RedirectResponse:
+    """A hub-level redirect from a mounted city desk (already carries its full path).
+
+    The root-prefix guard runs as middleware, so a flag on the returned response would be
+    lost when Starlette wraps it. Mark the request scope (shared by the whole request) so the
+    guard leaves the hub path alone instead of prefixing the current city a second time.
+    """
+    request.scope["_civiccast_no_root_prefix"] = True
+    return _redirect(location)
+
+
 RUN_NOTICES: Final = {
     "started": ("The weekly job started. This page shows it until it ends.", False),
     "busy": ("A run is already going. Run now waits until it ends.", True),
@@ -871,6 +1035,8 @@ def make_desk_app(
     external_runs: bool = False,
     newsletter_source_dir: str | Path | None = None,
     newsletter_test_transport: Callable | None = None,
+    hub: Any | None = None,
+    token: str | None = None,
 ) -> FastAPI:
     """The desk. ``writer`` powers Redraft; ``regenerate`` handles Regenerate audio.
 
@@ -895,6 +1061,8 @@ def make_desk_app(
         root=root,
         cities=cities,
         current=current,
+        hub=hub,
+        token=token,
     )
     state.weekly_work = Path(weekly_work) if weekly_work is not None else None
     accounts = auth if auth is not None else DeskAuth(store.path)
@@ -935,7 +1103,7 @@ def make_desk_app(
             response = PlainTextResponse(
                 "Forbidden: cross-site request blocked.\n", status_code=403
             )
-        elif _route_path(request) in OPEN_PATHS:
+        elif is_open_path(_route_path(request)):
             response = await call_next(request)
         else:
             user = await run_in_threadpool(accounts.user_for, request.cookies.get(SESSION_COOKIE))
@@ -948,7 +1116,12 @@ def make_desk_app(
                 response = _redirect("/sign-in")
         response.headers.update(SECURITY_HEADERS)
         location = response.headers.get("location", "")
-        if root and location.startswith("/") and not location.startswith("//"):
+        if (
+            root
+            and location.startswith("/")
+            and not location.startswith("//")
+            and not request.scope.get("_civiccast_no_root_prefix", False)
+        ):
             response.headers["location"] = root + location
         return response
 
@@ -1044,6 +1217,10 @@ def make_desk_app(
             (STATIC_DIR / "desk.js").read_text(encoding="utf-8"), media_type="text/javascript"
         )
 
+    @app.get("/static/fonts/{name}")
+    def font(name: str) -> Response:
+        return font_response(name)
+
     if station is not None or plain_weekly:
         state.has_station = True
         if station is not None and not plain_weekly:
@@ -1091,15 +1268,11 @@ def make_desk_app(
         shown = [i for i in everything if not status or i.status == status]
         job = station.status() if station is not None else None
         setup = setup_steps.checklist(state.city_dir, station)
-        latest_history = (
-            {}
-            if status
-            else {
-                item.id: (store.history(item.id) or [None])[0]
-                for item in shown
-                if item.status in ("review", "held")
-            }
-        )
+        latest_history = {
+            item.id: (store.history(item.id) or [None])[0]
+            for item in shown
+            if item.status in ("review", "held")
+        }
         return state.page(
             "list.html",
             title="Items",
@@ -1118,12 +1291,27 @@ def make_desk_app(
         )
 
     @app.get("/items/{item_id}", response_class=HTMLResponse)
-    def item_page(item_id: int, notice: str = "") -> Response:
+    def item_page(
+        item_id: int,
+        notice: str = "",
+        edit: str = "",
+        from_city: str = "",
+        from_item: str = "",
+    ) -> Response:
         item = store.get_item(item_id)
         if item is None:
             return PlainTextResponse(f"No item with id {item_id}.\n", status_code=404)
         live = state.on_public_change is not None
-        return state.item_page(item, notice=item_notice(notice, item, live=live))
+        hub_notice = (
+            state.hub.action_notice(notice, from_city, from_item) if state.hub is not None else None
+        )
+        standard = None if hub_notice is not None else item_notice(notice, item, live=live)
+        return state.item_page(
+            item,
+            notice=standard,
+            hub_notice=hub_notice,
+            edit_open=edit == "1",
+        )
 
     @app.post("/items/{item_id}/{action}")
     async def item_action(item_id: int, action: str, request: Request) -> Response:
@@ -1132,9 +1320,24 @@ def make_desk_app(
         form = await read_form(request)
         if form is None:
             return bad_token()
+        next_value = str(form.get("next", "")).strip()
+        if next_value not in ("", "next", "today"):
+            return PlainTextResponse(
+                "That next value is not allowed. Choose next or today.\n", status_code=400
+            )
         item = store.get_item(item_id)
         if item is None:
             return PlainTextResponse(f"No item with id {item_id}.\n", status_code=404)
+        if next_value == "today" and item.status != "review":
+            # An old Today page: do not change a story that was already decided elsewhere.
+            return _redirect(f"/items/{item_id}?notice=already_decided")
+        before_waiting: Sequence[Any] = ()
+        if (
+            state.hub is not None
+            and item.status == "review"
+            and action in ("publish", "hold", "kill")
+        ):
+            before_waiting = state.hub.waiting()
         was_public = item.status == "published"
         try:
             code = state.run_action(action, item, form)
@@ -1145,12 +1348,22 @@ def make_desk_app(
                 notice=(f"Not done: {exc}", True),
                 status=400,
                 shown=state.shown_after_error(action, fresh, form),
+                edit_open=action == "save",
             )
         after = store.get_item(item_id)
         if state.on_public_change is not None and (
             was_public or (after is not None and after.status == "published")
         ):
             state.on_public_change()
+        if (
+            state.hub is not None
+            and item.status == "review"
+            and action in ("publish", "hold", "kill")
+            and after is not None
+            and after.status != "review"
+            and code in ("published", "held", "killed")
+        ):
+            return state.after_hub_action(code, item, next_value, before_waiting, request)
         return _redirect(f"/items/{item_id}?notice={code}")
 
     @app.get("/settings", response_class=HTMLResponse)
@@ -1942,6 +2155,8 @@ def city_desk(
     current: str = "",
     allow_schedule: bool = True,
     external_runs: bool = False,
+    hub: Any | None = None,
+    token: str | None = None,
 ) -> tuple[FastAPI, Station]:
     """One city's plain desk and its weekly-job Station, built the same way everywhere.
 
@@ -1964,6 +2179,8 @@ def city_desk(
         current=current,
         allow_schedule=allow_schedule,
         external_runs=external_runs,
+        hub=hub,
+        token=token,
     )
     return app, station
 

@@ -24,6 +24,7 @@ _MONTHS = (
 _CHECK_REPORT_PREFIXES = (
     "CHECK RESULT:",
     "Article:",
+    "ROUNDUP:",
     "Script:",
     "Deterministic:",
     "Model check:",
@@ -34,7 +35,10 @@ _SCRIPT_ISSUE = re.compile(
     r"^line\s+\d+\s+\[.*\]\s+(?:ERROR|WARNING)\s+\S+:\s*(.+)$", re.IGNORECASE
 )
 _SCRIPT_MODEL = re.compile(r"^line\s+\d+\s+\[.*\]\s+MODEL\s+[^:]+:\s*(.+)$", re.IGNORECASE)
-_ARTICLE_ISSUE = re.compile(r"^.*?\s+[A-Za-z_][A-Za-z0-9_-]*:\s*(.+)$")
+_ARTICLE_ISSUE = re.compile(r"^.*?\s+(?P<code>[a-z][a-z0-9_]*):\s*(?P<message>.+)$", re.IGNORECASE)
+_HEADLINE_NAME = re.compile(r"name\s+['\"](?P<name>[^'\"]+)['\"]", re.IGNORECASE)
+_GENERAL_ARTICLE = "An automated check stopped this story for a reason that needs a closer look"
+_GENERAL_CHECK = "an automated check found a problem"
 
 
 def _trim_punctuation(text: str) -> str:
@@ -56,35 +60,112 @@ def _short_date(value: str | None) -> str:
     return f"{_MONTHS[parsed.month - 1]} {parsed.day}"
 
 
-def _issue_message(line: str) -> str:
-    """The message after the issue code in an article or script report line."""
-    for pattern in (_SCRIPT_ISSUE, _SCRIPT_MODEL, _ARTICLE_ISSUE):
+def _trimmed_parts(note: str) -> tuple[str, str]:
+    """The date and reason in an automatic ``trimmed ...`` hold note."""
+    rest = note[len("trimmed") :].strip()
+    date = ""
+    reason = rest
+    if rest.startswith(":"):
+        reason = rest[1:].strip()
+    elif ":" in rest:
+        left, right = rest.split(":", 1)
+        if _short_date(left):
+            date, reason = _short_date(left), right.strip()
+    elif rest:
+        first, _, remaining = rest.partition(" ")
+        if _short_date(first):
+            date, reason = _short_date(first), remaining.strip()
+    return date, reason
+
+
+def _held_note(entry: HistoryEntry | None) -> str:
+    if entry is None or entry.action != "held" or entry.status != "held":
+        return ""
+    return (entry.note or "").strip()
+
+
+def _script_message(line: str) -> str:
+    for pattern in (_SCRIPT_ISSUE, _SCRIPT_MODEL):
         match = pattern.match(line)
         if match:
             message = _trim_punctuation(match.group(1))
             if message:
                 return message
-    return _trim_punctuation(line)
+    return ""
+
+
+def _article_issue(line: str) -> tuple[str, str, str] | None:
+    match = _ARTICLE_ISSUE.match(line)
+    if not match:
+        return None
+    prefix = line[: match.start("code")].strip()
+    if not prefix:
+        return None
+    return prefix, match.group("code").casefold(), match.group("message").strip()
+
+
+def _article_reason(where: str, code: str, message: str) -> str:
+    """One checked article issue in words an editor can act on, never raw report text."""
+    where_l = where.casefold()
+    code_l = code.casefold()
+    if code_l == "name" and "headline" in where_l:
+        match = _HEADLINE_NAME.search(message)
+        if match:
+            return (
+                f"The headline says '{match.group('name')}', but the story's facts do not "
+                "mention that name"
+            )
+        return "The headline names someone the story's facts do not mention"
+    if code_l == "news_lead":
+        return "The headline or first paragraph does not state the meeting's biggest news"
+    if code_l == "news_headline":
+        return "The headline does not name the meeting's biggest news"
+    if code_l == "record_term":
+        return "A name, number or item in the story does not match the meeting documents"
+    if code_l == "uncited_page":
+        return "A paragraph does not cite the document page it came from"
+    return _GENERAL_ARTICLE
+
+
+def _report_issue(lines: list[str]) -> str:
+    for line in lines:
+        if line.startswith(_CHECK_REPORT_PREFIXES):
+            continue
+        if line.startswith("HELD:"):
+            return _trim_punctuation(line[5:]) or _GENERAL_CHECK
+        script = _script_message(line)
+        if script:
+            return script
+        issue = _article_issue(line)
+        if issue is not None:
+            return _article_reason(*issue)
+        # Keep a report's unrecognised internal line out of the main view. The raw text
+        # is still available in the closed Check details.
+        return _GENERAL_CHECK
+    return _GENERAL_CHECK
 
 
 def check_issue(note: str) -> str:
-    """The first flagged issue in plain words, without report headers or punctuation."""
+    """The first check issue in plain words, without report headers or punctuation."""
     lines = [" ".join(line.split()) for line in str(note or "").splitlines() if line.strip()]
     if lines and lines[0] == "Editor requested review.":
         lines = lines[1:]
     if not lines:
-        return "an automated check found a problem"
+        return _GENERAL_CHECK
     if any(line.startswith("CHECK RESULT:") for line in lines):
-        for line in lines:
-            if line.startswith(_CHECK_REPORT_PREFIXES):
-                continue
-            if ": " in line:
-                message = _issue_message(line)
-                if message:
-                    return message
-            return _trim_punctuation(line) or "an automated check found a problem"
-        return "an automated check found a problem"
-    return _trim_punctuation(lines[0]) or "an automated check found a problem"
+        return _report_issue(lines)
+    script = _script_message(lines[0])
+    if script:
+        return script
+    issue = _article_issue(lines[0])
+    if issue is not None:
+        return _article_reason(*issue)
+    return _trim_punctuation(lines[0]) or _GENERAL_CHECK
+
+
+def _sentence(text: str) -> str:
+    clean = _trim_punctuation(text)
+    return f"{clean}." if clean else "."
 
 
 def check_summary(item: DeskItem) -> str:
@@ -93,7 +174,32 @@ def check_summary(item: DeskItem) -> str:
         return "The automated checks have not run on this text yet."
     if item.checks_passed:
         return "Every automated check passed."
-    return f"The check flagged: {check_issue(item.checks_note)}."
+    return _sentence(check_issue(item.checks_note))
+
+
+def stop_reason(item: DeskItem) -> str:
+    """Why a waiting story stopped on the desk, in one plain sentence."""
+    if item.checks_passed is None:
+        return "The automated checks have not run on this text yet."
+    if item.checks_passed:
+        return "Every automated check passed. It is waiting for your decision."
+    return _sentence(check_issue(item.checks_note))
+
+
+def held_kind(entry: HistoryEntry | None) -> str:
+    """Classify a held item for its label and section: did_not_run, old_story, or held."""
+    note = _held_note(entry)
+    lower = note.casefold()
+    if lower.startswith("system did not run:"):
+        return "did_not_run"
+    if lower.startswith("trimmed") and "older than" in lower:
+        return "old_story"
+    return "held"
+
+
+def held_label(entry: HistoryEntry | None) -> str:
+    """The tag for a held item: Did not run, Old story, or Held."""
+    return {"did_not_run": "Did not run", "old_story": "Old story"}.get(held_kind(entry), "Held")
 
 
 def held_reason(entry: HistoryEntry | None) -> str:
@@ -105,21 +211,21 @@ def held_reason(entry: HistoryEntry | None) -> str:
     lower = note.casefold()
     when = _short_date(entry.at)
     on = f" on {when}" if when else ""
+    kind = held_kind(entry)
+
+    if kind == "did_not_run":
+        remainder = note.split(":", 1)[1].strip()
+        reason = _trim_punctuation(check_issue(remainder)) or "an automated check found a problem"
+        return f"This story did not run: {reason}. Nothing to do."
+
+    if kind == "old_story":
+        date, _reason = _trimmed_parts(note)
+        date = date or when
+        held_on = f" on {date}" if date else ""
+        return f"Put away{held_on} because it was more than a week old. Nothing to do."
 
     if lower.startswith("trimmed"):
-        rest = note[len("trimmed") :].strip()
-        date = ""
-        reason = rest
-        if rest.startswith(":"):
-            reason = rest[1:].strip()
-        elif ":" in rest:
-            left, right = rest.split(":", 1)
-            if _short_date(left):
-                date, reason = _short_date(left), right.strip()
-        elif rest:
-            first, _, remaining = rest.partition(" ")
-            if _short_date(first):
-                date, reason = _short_date(first), remaining.strip()
+        date, reason = _trimmed_parts(note)
         date = date or when
         reason = _trim_punctuation(reason) or "it was no longer needed"
         held_on = f" on {date}" if date else ""
@@ -217,6 +323,7 @@ def history_note(entry: HistoryEntry) -> str:
         (
             "check result:",
             "article:",
+            "roundup:",
             "script:",
             "deterministic:",
             "model check:",
@@ -224,6 +331,8 @@ def history_note(entry: HistoryEntry) -> str:
             "editor requested review",
             "auto-publish",
             "unpublished",
+            "system did not run:",
+            "trimmed",
         )
     ):
         return ""

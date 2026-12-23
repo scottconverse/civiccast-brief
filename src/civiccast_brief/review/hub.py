@@ -28,6 +28,7 @@ per-city Windows tasks already run that job; editor-driven runs and publishes st
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import re
 import secrets
@@ -35,8 +36,8 @@ import sqlite3
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, closing, suppress
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Final
 from urllib.parse import urlencode
@@ -49,12 +50,11 @@ from starlette.types import Receive, Scope, Send
 
 from civiccast_brief import city as city_file
 from civiccast_brief import setup_check
-from civiccast_brief.review import setup_wizard, site_settings, weekly_job, weekly_task
+from civiccast_brief.review import plain, setup_wizard, site_settings, weekly_job, weekly_task
 from civiccast_brief.review.auth import SESSION_COOKIE, SESSION_SECONDS, AuthError, DeskAuth
-from civiccast_brief.review.store import ReviewError, ReviewStore
+from civiccast_brief.review.store import STATUSES, DeskItem, HistoryEntry, ReviewError, ReviewStore
 from civiccast_brief.review.web import (
     MAX_FORM_BYTES,
-    OPEN_PATHS,
     SECURITY_HEADERS,
     STATIC_DIR,
     TEMPLATE_DIR,
@@ -64,6 +64,10 @@ from civiccast_brief.review.web import (
     _redirect,
     _route_path,
     city_desk,
+    font_response,
+    is_open_path,
+    local_time,
+    short_time,
 )
 from civiccast_brief.station.runner import WEEKDAYS, Station, StationError
 
@@ -92,6 +96,40 @@ class CityLayout:
     db: Path
     weekly_work: Path
     weekly_run: bool = False
+
+
+@dataclass
+class CityScan:
+    """One city's read-only state for the hub pages.
+
+    ``failed`` means the city's desk could not be read (for example, a locked or corrupt
+    ``desk.db``). The hub shows the remaining cities and names this one instead of failing.
+    """
+
+    slug: str
+    name: str
+    state: str
+    review: list[DeskItem] = field(default_factory=list)
+    held: list[DeskItem] = field(default_factory=list)
+    published: list[DeskItem] = field(default_factory=list)
+    killed: list[DeskItem] = field(default_factory=list)
+    held_history: dict[int, HistoryEntry] = field(default_factory=dict)
+    failed: bool = False
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class HubItem:
+    """One item in a hub list, with the city it belongs to."""
+
+    slug: str
+    city: str
+    item: DeskItem
+    held_entry: HistoryEntry | None = None
+
+    @property
+    def headline(self) -> str:
+        return self.item.headline or self.item.title
 
 
 @dataclass
@@ -245,6 +283,105 @@ def city_slugs(cities_dir: str | Path) -> list[str]:
     return [layout.slug for layout in resolve_cities(cities_dir)]
 
 
+_OLD_STATUS = {"draft": "review", "approved": "published", "rejected": "killed"}
+
+
+def _timestamp(value: str | None) -> float:
+    """A timestamp that can be compared across stores, or zero when it cannot be read."""
+    text = str(value or "").strip()
+    if not text:
+        return 0.0
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return 0.0
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.timestamp()
+
+
+def _today_label() -> str:
+    today = date.today()
+    return f"{today.strftime('%A, %B')} {today.day}"
+
+
+def _row_value(row: sqlite3.Row, columns: set[str], name: str, default: Any = None) -> Any:
+    return row[name] if name in columns else default
+
+
+def _desk_item_from_row(row: sqlite3.Row, columns: set[str]) -> DeskItem:
+    """Read one row from either the producer schema or the desk schema, read-only."""
+    raw_status = str(_row_value(row, columns, "status", "review") or "review")
+    status = _OLD_STATUS.get(raw_status, raw_status)
+    if status not in STATUSES:
+        raise ValueError(f"unknown item status {raw_status!r}")
+    kind = str(_row_value(row, columns, "kind", "episode") or "episode")
+    article: dict[str, Any] | None = None
+    if kind == "article":
+        raw_article = _row_value(row, columns, "article", "")
+        if isinstance(raw_article, dict):
+            article = raw_article
+        elif raw_article:
+            try:
+                parsed = json.loads(str(raw_article))
+            except (TypeError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict):
+                article = parsed
+    raw_speakers = _row_value(row, columns, "speakers", "{}")
+    try:
+        speakers = json.loads(str(raw_speakers or "{}"))
+    except (TypeError, ValueError):
+        speakers = {}
+    if not isinstance(speakers, dict):
+        speakers = {}
+    raw_checks = _row_value(row, columns, "checks_passed", None)
+    if raw_checks is None:
+        checks_passed: bool | None = None
+    else:
+        try:
+            checks_passed = bool(int(raw_checks))
+        except (TypeError, ValueError):
+            checks_passed = bool(raw_checks)
+    updated_at = str(
+        _row_value(row, columns, "updated_at", "")
+        or _row_value(row, columns, "approved_at", "")
+        or _row_value(row, columns, "meeting_date", "")
+        or ""
+    )
+    approved_at = _row_value(row, columns, "approved_at", None)
+    approved_hash = _row_value(row, columns, "approved_hash", None)
+    published_at = _row_value(row, columns, "published_at", None)
+    if published_at is None and status == "published":
+        published_at = approved_at
+    published_hash = _row_value(row, columns, "published_hash", None)
+    if published_hash is None and status == "published":
+        published_hash = approved_hash
+    published_by = _row_value(row, columns, "published_by", None)
+    if published_by is None and status == "published" and approved_hash is not None:
+        published_by = "producer screen (approved before the desk)"
+    return DeskItem(
+        id=int(_row_value(row, columns, "id", 0) or 0),
+        kind=kind,
+        meeting_id=str(_row_value(row, columns, "meeting_id", "") or ""),
+        body=str(_row_value(row, columns, "body", "") or ""),
+        title=str(_row_value(row, columns, "title", "") or ""),
+        meeting_date=str(_row_value(row, columns, "meeting_date", "") or ""),
+        speakers={str(k): str(v) for k, v in speakers.items()},
+        recap=str(_row_value(row, columns, "recap", "") or ""),
+        script=str(_row_value(row, columns, "script", "") or ""),
+        article=article if kind == "article" else None,
+        status=status,
+        checks_passed=checks_passed,
+        checks_note=str(_row_value(row, columns, "checks_note", "") or ""),
+        note=str(_row_value(row, columns, "note", "") or ""),
+        published_at=str(published_at) if published_at else None,
+        published_hash=str(published_hash) if published_hash else None,
+        published_by=str(published_by) if published_by else None,
+        updated_at=updated_at,
+    )
+
+
 class Hub:
     """The cities and their desks, discovered from the folder and opened when needed."""
 
@@ -260,6 +397,16 @@ class Hub:
         self.accounts = DeskAuth(self.hub_db)
         self.token = secrets.token_urlsafe(24)
         self.templates = Environment(loader=FileSystemLoader(TEMPLATE_DIR), autoescape=True)
+        self.templates.filters["localtime"] = local_time
+        self.templates.filters["short_time"] = short_time
+        self.templates.filters["check_issue"] = plain.check_issue
+        self.templates.filters["check_summary"] = plain.check_summary
+        self.templates.filters["stop_reason"] = plain.stop_reason
+        self.templates.filters["held_reason"] = plain.held_reason
+        self.templates.filters["held_kind"] = plain.held_kind
+        self.templates.filters["held_label"] = plain.held_label
+        self.templates.filters["history_sentence"] = plain.history_sentence
+        self.templates.filters["history_note"] = plain.history_note
         self.desks: dict[str, CityDesk] = {}
         #: The setup wizard's one background job (Find or Check), shared by every city.
         self.setup_jobs = setup_wizard.SetupJobs()
@@ -292,11 +439,19 @@ class Hub:
         """Every resolved city slug, in sorted child-folder order."""
         return [layout.slug for layout in self.layouts()]
 
+    def _safe_identity(self, layout: CityLayout) -> dict[str, str]:
+        """Read a city's display identity; a bad city.json must not take the hub down."""
+        try:
+            return city_file.read_identity(layout.city_dir)
+        except (city_file.CityError, OSError, ValueError) as exc:
+            logger.warning("could not read identity for city %s: %s", layout.slug, exc)
+            return {}
+
     def _identity_rows(self) -> list[dict[str, str]]:
         """Every city in discovery order: name and state, else just the slug."""
         out: list[dict[str, str]] = []
         for layout in self.layouts():
-            identity = city_file.read_identity(layout.city_dir)
+            identity = self._safe_identity(layout)
             out.append(
                 {
                     "slug": layout.slug,
@@ -306,23 +461,191 @@ class Hub:
             )
         return out
 
-    def rows(self) -> list[dict[str, Any]]:
-        """Every city in discovery order, with the review and held counts on its open store."""
+    def _scan_db(self, layout: CityLayout, scan: CityScan) -> CityScan:
+        """Read one city's desk.db without opening or migrating its ReviewStore."""
+        if not layout.db.is_file():
+            return scan
+        try:
+            uri = layout.db.resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=0.05)) as conn:
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA query_only=ON")
+                tables = {
+                    str(row["name"])
+                    for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+                }
+                if "items" not in tables:
+                    return scan
+                rows = conn.execute("SELECT * FROM items").fetchall()
+                items = [_desk_item_from_row(row, set(row.keys())) for row in rows]
+                held_history: dict[int, HistoryEntry] = {}
+                if "history" in tables:
+                    try:
+                        history_rows = conn.execute(
+                            "SELECT item_id, at, action, status, note FROM history "
+                            "WHERE action = 'held' ORDER BY id DESC"
+                        ).fetchall()
+                        for entry in history_rows:
+                            item_id = int(entry["item_id"])
+                            held_history.setdefault(
+                                item_id,
+                                HistoryEntry(
+                                    str(entry["at"] or ""),
+                                    str(entry["action"] or ""),
+                                    str(entry["status"] or ""),
+                                    str(entry["note"] or ""),
+                                ),
+                            )
+                    except sqlite3.Error as exc:
+                        logger.warning("could not read history for city %s: %s", layout.slug, exc)
+            scan.review = sorted(
+                [item for item in items if item.status == "review"],
+                key=lambda item: (_timestamp(item.updated_at), item.id),
+                reverse=True,
+            )
+            scan.held = sorted(
+                [item for item in items if item.status == "held"],
+                key=lambda item: (_timestamp(item.updated_at), item.id),
+                reverse=True,
+            )
+            scan.published = sorted(
+                [item for item in items if item.status == "published"],
+                key=lambda item: (_timestamp(item.updated_at), item.id),
+                reverse=True,
+            )
+            scan.killed = sorted(
+                [item for item in items if item.status == "killed"],
+                key=lambda item: (_timestamp(item.updated_at), item.id),
+                reverse=True,
+            )
+            scan.held_history = held_history
+        except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
+            logger.warning("could not read desk for city %s: %s", layout.slug, exc)
+            scan.review = []
+            scan.held = []
+            scan.published = []
+            scan.killed = []
+            scan.held_history = {}
+            scan.failed = True
+            scan.error = str(exc)
+        return scan
+
+    def _scan_layout(self, layout: CityLayout) -> CityScan:
+        identity = self._safe_identity(layout)
+        scan = CityScan(
+            slug=layout.slug,
+            name=identity.get("name") or layout.slug,
+            state=identity.get("state", ""),
+        )
+        return self._scan_db(layout, scan)
+
+    def snapshot(self) -> list[CityScan]:
+        """Read every city's current counts and lists, without opening a city desk."""
+        return [self._scan_layout(layout) for layout in self.layouts()]
+
+    def rows(self, scans: list[CityScan] | None = None) -> list[dict[str, Any]]:
+        """Every city in discovery order, with true read-only review and held counts."""
         out: list[dict[str, Any]] = []
-        for row in self._identity_rows():
-            desk = self.desks.get(row["slug"])
-            review = len(desk.store.list_items("review")) if desk is not None else 0
-            held = len(desk.store.list_items("held")) if desk is not None else 0
-            out.append({**row, "review": review, "held": held, "waiting": review + held})
+        for scan in scans if scans is not None else self.snapshot():
+            review = len(scan.review)
+            held = len(scan.held)
+            out.append(
+                {
+                    "slug": scan.slug,
+                    "name": scan.name,
+                    "state": scan.state,
+                    "review": review,
+                    "held": held,
+                    "published": len(scan.published),
+                    "waiting": review + held,
+                    "failed": scan.failed,
+                }
+            )
         return out
 
-    def rows_by_need(self) -> list[dict[str, Any]]:
+    def rows_by_need(self, scans: list[CityScan] | None = None) -> list[dict[str, Any]]:
         """The hub rows, with the most waiting items first; ties keep discovery order."""
-        return sorted(self.rows(), key=lambda row: (-row["waiting"], -row["review"]))
+        return sorted(self.rows(scans), key=lambda row: (-row["waiting"], -row["review"]))
 
     def switcher(self) -> list[tuple[str, str]]:
         """(slug, display name) for every city, for the header's city switcher."""
         return [(row["slug"], row["name"]) for row in self._identity_rows()]
+
+    def menu(self, scans: list[CityScan] | None = None) -> dict[str, Any]:
+        """The left-side menu's true totals over every city."""
+        current = scans if scans is not None else self.snapshot()
+        return {
+            "review": sum(len(scan.review) for scan in current),
+            "held": sum(len(scan.held) for scan in current),
+            "published": sum(len(scan.published) for scan in current),
+            "cities": len(current),
+            "failed": [scan.name for scan in current if scan.failed],
+        }
+
+    def waiting(self, scans: list[CityScan] | None = None) -> list[HubItem]:
+        """Every waiting story in every city, newest ``updated_at`` first."""
+        rows = [
+            HubItem(scan.slug, scan.name, item)
+            for scan in (scans if scans is not None else self.snapshot())
+            for item in scan.review
+        ]
+        return sorted(
+            rows,
+            key=lambda row: (_timestamp(row.item.updated_at), row.item.id, row.slug),
+            reverse=True,
+        )
+
+    def queue(
+        self,
+        status: str,
+        city: str = "",
+        scans: list[CityScan] | None = None,
+    ) -> list[HubItem]:
+        """Held or published stories across cities, newest first."""
+        if status not in ("held", "published"):
+            return []
+        rows: list[HubItem] = []
+        for scan in scans if scans is not None else self.snapshot():
+            if city and scan.slug != city:
+                continue
+            items = scan.held if status == "held" else scan.published
+            rows.extend(
+                HubItem(scan.slug, scan.name, item, scan.held_history.get(item.id))
+                for item in items
+            )
+        return sorted(
+            rows,
+            key=lambda row: (_timestamp(row.item.updated_at), row.item.id, row.slug),
+            reverse=True,
+        )
+
+    def item_ref(self, slug: str, item_id: int) -> HubItem | None:
+        """One item in any status, read-only, for a server-built action notice."""
+        layout = self.layout(slug)
+        if layout is None:
+            return None
+        scan = self._scan_layout(layout)
+        for item in (*scan.review, *scan.held, *scan.published, *scan.killed):
+            if item.id == item_id:
+                return HubItem(scan.slug, scan.name, item, scan.held_history.get(item.id))
+        return None
+
+    def action_notice(self, code: str, from_city: str, from_item: str) -> dict[str, str] | None:
+        """Resolve a short hub action notice from an allow-listed code and a server lookup."""
+        labels = {"published": "Published", "held": "Held", "killed": "Killed"}
+        if code not in labels or not from_city or not from_item:
+            return None
+        try:
+            item_id = int(from_item)
+        except (TypeError, ValueError):
+            return None
+        ref = self.item_ref(from_city, item_id)
+        if ref is None:
+            return None
+        return {
+            "text": f"{labels[code]}: {ref.headline}.",
+            "href": f"/c/{ref.slug}/items/{ref.item.id}",
+        }
 
     # ----- the setup wizard's Test step -----------------------------------------------------
 
@@ -388,6 +711,8 @@ class Hub:
                 current=slug,
                 allow_schedule=allow_schedule,
                 external_runs=layout.weekly_run,
+                hub=self,
+                token=self.token,
             )
         except (ReviewError, StationError, OSError, sqlite3.Error):
             store.close()
@@ -439,15 +764,19 @@ class Hub:
     # ----- lifespan -------------------------------------------------------------------------
 
     def start(self) -> None:
-        """Start every city's Station, opening each city's desk first."""
-        try:
-            for slug in self.slugs():
+        """Start every readable city's Station, opening each city's desk first.
+
+        One city with a broken or locked desk.db must not take the whole hub down. The hub
+        logs that city, keeps it out of the open desks, and starts the rest; the read-only
+        hub pages will name the failed city.
+        """
+        for slug in self.slugs():
+            try:
                 self.load(slug).station.start()
-            # Only now, so load() during startup does not also start each Station.
-            self.running = True
-        except (ReviewError, StationError, OSError, sqlite3.Error):
-            self.stop()
-            raise
+            except (ReviewError, StationError, OSError, sqlite3.Error) as exc:
+                logger.warning("could not start city %s: %s", slug, exc)
+        # Only now, so load() during startup does not also start each Station.
+        self.running = True
 
     def stop(self) -> None:
         """Stop every Station and close every city's store and the accounts."""
@@ -469,6 +798,7 @@ class CityDispatcher:
 
     def __init__(self, hub: Hub) -> None:
         self.hub = hub
+        self.hub_logger = logger
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -478,7 +808,18 @@ class CityDispatcher:
         if root and path.startswith(root):
             path = path[len(root) :]
         slug, _, rest = path.lstrip("/").partition("/")
-        desk = self.hub.ensure(slug) if slug else None
+        if not slug:
+            response = PlainTextResponse("No city here.\n", status_code=404)
+            await response(scope, receive, send)
+            return
+        try:
+            desk = self.hub.ensure(slug)
+        except (ReviewError, StationError, OSError, sqlite3.Error) as exc:
+            self.hub_logger.warning("could not open city %s: %s", slug, exc)
+            desk = None
+            response = PlainTextResponse("This city's desk could not be opened.\n", status_code=503)
+            await response(scope, receive, send)
+            return
         if desk is None:
             response = PlainTextResponse("No city here.\n", status_code=404)
             await response(scope, receive, send)
@@ -535,7 +876,7 @@ def make_hub_app(
             response = PlainTextResponse(
                 "Forbidden: cross-site request blocked.\n", status_code=403
             )
-        elif _route_path(request) in OPEN_PATHS:
+        elif is_open_path(_route_path(request)):
             response = await call_next(request)
         else:
             user = await run_in_threadpool(
@@ -564,6 +905,8 @@ def make_hub_app(
     def page(name: str, status: int = 200, **context: Any) -> HTMLResponse:
         context.setdefault("signed_in", True)
         context.setdefault("hub", True)
+        if context["signed_in"]:
+            context.setdefault("sidebar", hub.menu())
         html = hub.templates.get_template(name).render(token=hub.token, root="", **context)
         return HTMLResponse(html, status_code=status)
 
@@ -598,15 +941,92 @@ def make_hub_app(
         return response
 
     def cities_page(
-        error: str = "", form: dict[str, str] | None = None, status: int = 200
+        error: str = "",
+        form: dict[str, str] | None = None,
+        status: int = 200,
+        scans: list[CityScan] | None = None,
     ) -> HTMLResponse:
+        current = scans if scans is not None else hub.snapshot()
         return page(
             "hub.html",
             status=status,
             title="Cities",
-            city_rows=hub.rows_by_need(),
+            city_rows=hub.rows_by_need(current),
+            failed_cities=[scan.name for scan in current if scan.failed],
             form=form or {},
             error=error,
+            hub_current="cities",
+            sidebar=hub.menu(current),
+        )
+
+    def queue_page(
+        kind: str,
+        city: str = "",
+        show: str = "",
+        status: int = 200,
+    ) -> HTMLResponse:
+        scans = hub.snapshot()
+        known = {scan.slug: scan.name for scan in scans}
+        error = ""
+        if city and city not in known:
+            error = f"No city {city!r} is in this desk."
+            status = 400
+        rows = [] if error else hub.queue(kind, city, scans)
+        if kind == "held" and rows:
+            by_kind = {
+                key: [row for row in rows if plain.held_kind(row.held_entry) == key]
+                for key in ("did_not_run", "held", "old_story")
+            }
+            rows = [row for key in ("did_not_run", "held", "old_story") for row in by_kind[key]]
+        total = len(rows)
+        try:
+            requested = int(show) if show else 50
+        except ValueError:
+            requested = 50
+        limit = min(max(50, requested), total) if total else 0
+        visible_rows = rows[:limit]
+        held_sections: list[dict[str, Any]] = []
+        if kind == "held":
+            labels = {"did_not_run": "Did not run", "held": "Held", "old_story": "Old stories"}
+            for key in ("did_not_run", "held", "old_story"):
+                section_rows = [
+                    row for row in visible_rows if plain.held_kind(row.held_entry) == key
+                ]
+                if section_rows:
+                    held_sections.append(
+                        {
+                            "key": key,
+                            "label": labels[key],
+                            "count": sum(
+                                1 for row in rows if plain.held_kind(row.held_entry) == key
+                            ),
+                            "rows": section_rows,
+                        }
+                    )
+        more_url = ""
+        if limit < total:
+            params = {"show": min(limit + 50, total)}
+            if city:
+                params["city"] = city
+            more_url = f"/{kind}?{urlencode(params)}"
+        label = "Held" if kind == "held" else "Published"
+        return page(
+            "queue.html",
+            status=status,
+            title=label,
+            kind=kind,
+            label=label,
+            rows=visible_rows,
+            held_sections=held_sections,
+            total=total,
+            city=city,
+            city_name=known.get(city, ""),
+            cities=[(scan.slug, scan.name) for scan in scans],
+            failed_cities=[scan.name for scan in scans if scan.failed],
+            error=error,
+            more_url=more_url,
+            hub_current=kind,
+            sidebar=hub.menu(scans),
         )
 
     @app.get("/sign-in", response_class=HTMLResponse)
@@ -663,13 +1083,54 @@ def make_hub_app(
             (STATIC_DIR / "desk.js").read_text(encoding="utf-8"), media_type="text/javascript"
         )
 
+    @app.get("/static/fonts/{name}")
+    def font(name: str) -> Response:
+        return font_response(name)
+
     @app.get("/", response_class=HTMLResponse)
-    def home() -> Response:
-        # A new install has no city yet, so the desk opens on the setup wizard. With at least
-        # one city the home page stays the city list, which has its own Set up link.
-        if not hub.slugs():
+    def home(notice: str = "", from_city: str = "", from_item: str = "") -> Response:
+        # A new install has no city yet, so the desk opens on the setup wizard.
+        scans = hub.snapshot()
+        if not scans:
             return _redirect("/setup")
+        waiting = hub.waiting(scans)
+        return page(
+            "today.html",
+            title="Today",
+            today_label=_today_label(),
+            city_count=len(scans),
+            waiting=waiting,
+            failed_cities=[scan.name for scan in scans if scan.failed],
+            hub_notice=hub.action_notice(notice, from_city, from_item),
+            hub_current="today",
+            sidebar=hub.menu(scans),
+        )
+
+    @app.get("/cities", response_class=HTMLResponse)
+    def cities() -> HTMLResponse:
         return cities_page()
+
+    @app.get("/held", response_class=HTMLResponse)
+    def held(city: str = "", show: str = "") -> HTMLResponse:
+        return queue_page("held", city, show)
+
+    @app.get("/published", response_class=HTMLResponse)
+    def published(city: str = "", show: str = "") -> HTMLResponse:
+        return queue_page("published", city, show)
+
+    @app.get("/settings", response_class=HTMLResponse)
+    def settings() -> HTMLResponse:
+        scans = hub.snapshot()
+        return page(
+            "hub_settings.html",
+            title="Settings",
+            cities=[
+                {"slug": scan.slug, "name": scan.name, "failed": scan.failed} for scan in scans
+            ],
+            failed_cities=[scan.name for scan in scans if scan.failed],
+            hub_current="settings",
+            sidebar=hub.menu(scans),
+        )
 
     @app.post("/cities/add")
     async def add_city(request: Request) -> Response:
@@ -713,6 +1174,7 @@ def make_hub_app(
             for number, (key, label) in enumerate(setup_wizard.STEPS, start=1)
         ]
         context.setdefault("title", "Set up")
+        context.setdefault("hub_current", "settings")
         return page(name, status=status, **context)
 
     def first_unfinished(checks: list[setup_check.Check]) -> str:

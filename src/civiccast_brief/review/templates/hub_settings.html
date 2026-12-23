@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Settings</h1>
+    <p class="page-lede">Set up the desk, check this computer, or change one city's settings.</p>
+  </div>
+</div>
+{% if failed_cities %}
+<p class="notice error" role="alert">Could not read {{ failed_cities|join(", ") }}. Its settings may not open.</p>
+{% endif %}
+<section class="panel" aria-labelledby="desk-settings-title">
+  <h2 id="desk-settings-title">Desk</h2>
+  <div class="actions">
+    <a class="button-link primary" href="/setup">Set up</a>
+    <a class="button-link" href="/setup/computer">This computer</a>
+  </div>
+</section>
+{% if cities %}
+{% for city in cities %}
+<section class="panel" aria-labelledby="city-{{ city.slug }}-settings">
+  <h2 id="city-{{ city.slug }}-settings">{{ city.name }}</h2>
+  <nav class="settings-links" aria-label="{{ city.name }} settings">
+    <a href="/c/{{ city.slug }}/settings">Models</a>
+    <a href="/c/{{ city.slug }}/voices">Voices</a>
+    <a href="/c/{{ city.slug }}/city">City details</a>
+    <a href="/c/{{ city.slug }}/newsletter">Newsletter</a>
+    <a href="/c/{{ city.slug }}/sources">Sources</a>
+    <a href="/c/{{ city.slug }}/roster">Roster</a>
+    <a href="/c/{{ city.slug }}/setup/computer">This computer</a>
+  </nav>
+</section>
+{% endfor %}
+{% else %}
+<p class="empty-state">No cities are set up yet. <a href="/setup">Open Set up</a> to add one.</p>
+{% endif %}
+{% endblock %}
