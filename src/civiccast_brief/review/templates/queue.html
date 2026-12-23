@@ -1,26 +1,12 @@
 {% extends "base.html" %}
-{% macro queue_row(row, tag, status_class, detail) -%}
-<article class="queue-row">
-  <div>
-    <p class="queue-meta">
-      <span class="status {{ status_class }}">{{ tag }}</span>
-      <span>{{ row.city }}</span>
-      <span>&middot;</span>
-      <span>{{ row.item.body or "Meeting body" }}</span>
-    </p>
-    <h2><a href="/c/{{ row.slug }}/items/{{ row.item.id }}">{{ row.headline }}</a></h2>
-    <p class="queue-detail">{{ detail }}</p>
-  </div>
-  <a class="button-link" href="/c/{{ row.slug }}/items/{{ row.item.id }}">Open</a>
-</article>
-{%- endmacro %}
+{% from "_story_row.html" import strip, story_row, flash_message with context %}
 {% block content %}
 <div class="page-head">
   <div>
     <h1>{{ label }}</h1>
     <p class="page-lede">
-      {% if city %}{{ total }} {{ kind }} in {{ city_name }}.
-      {% else %}{{ total }} {{ kind }} across all cities.{% endif %}
+      {% if city %}{{ city_total }} {{ kind }} in {{ city_name }}.
+      {% else %}{{ city_total }} {{ kind }} across all cities.{% endif %}
       {% if kind == "held" %}Newest first in each section.{% else %}Newest first.{% endif %}
     </p>
   </div>
@@ -30,13 +16,23 @@
 {% endif %}
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 <div class="queue-tools">
+  {% if held_tabs %}
+  <nav class="tabs" aria-label="Kind of held story">
+    {% for t in held_tabs %}
+    <a href="{{ t.url }}" {% if t.key == tab %}aria-current="page"{% endif %}>{{ t.label }} ({{ t.count }})</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
   <nav class="filter-bar" aria-label="Filter by city">
-    <a href="/{{ kind }}" {% if not city %}aria-current="page"{% endif %}>All cities</a>
+    <a href="/{{ kind }}{% if tab %}?tab={{ tab }}{% endif %}" {% if not city %}aria-current="page"{% endif %}>All cities</a>
     {% for slug, name in cities %}
-    <a href="/{{ kind }}?city={{ slug }}" {% if slug == city %}aria-current="page"{% endif %}>{{ name }}</a>
+    <a href="/{{ kind }}?city={{ slug }}{% if tab %}&amp;tab={{ tab }}{% endif %}" {% if slug == city %}aria-current="page"{% endif %}>{{ name }}</a>
     {% endfor %}
   </nav>
 </div>
+{% set where = {"view": kind, "tab": tab, "city": city, "show": shown} %}
+{% set bulk = {"held": ["publish", "kill"], "published": ["unpublish", "kill"]}.get(kind) %}
+{% if rows and bulk %}{{ strip(kind, bulk, where) }}{% endif %}
 {% if kind == "held" %}
   {% for section in held_sections %}
   <section class="held-section" aria-labelledby="held-{{ section.key }}-title">
@@ -44,24 +40,21 @@
       <h2 id="held-{{ section.key }}-title">{{ section.label }} ({{ section.count }})</h2>
       {% if section.rows|length < section.count %}<span class="section-note">Showing {{ section.rows|length }} on this page.</span>{% endif %}
     </div>
-    <div class="queue-list">
-      {% for row in section.rows %}
-      {{ queue_row(row, row.held_entry|held_label, row.held_entry|held_kind, row.held_entry|held_reason) }}
-      {% endfor %}
-    </div>
+    <ul class="story-list">
+      {% for row in section.rows %}{{ story_row(row, kind, where) }}{% endfor %}
+    </ul>
   </section>
   {% endfor %}
 {% elif rows %}
-<div class="queue-list">
-  {% for row in rows %}
-  {{ queue_row(row, label, kind, "Published " ~ ((row.item.published_at or row.item.updated_at)|short_time)) }}
-  {% endfor %}
-</div>
+<ul class="story-list">
+  {% for row in rows %}{{ story_row(row, kind, where) }}{% endfor %}
+</ul>
 {% endif %}
 {% if rows %}
 <p class="queue-count">Showing {{ rows|length }} of {{ total }}.</p>
 {% if more_url %}<p><a class="button-link" href="{{ more_url }}">Show more</a></p>{% endif %}
 {% elif not error %}
-<p class="empty-state">Nothing is {{ kind }} yet.</p>
+<p class="empty-state">{% if tab %}Nothing is in this tab.{% else %}Nothing is {{ kind }} yet.{% endif %}</p>
 {% endif %}
+{{ flash_message(flash) }}
 {% endblock %}

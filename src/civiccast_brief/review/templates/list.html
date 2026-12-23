@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% set nav = "items" %}
+{% from "_story_row.html" import strip, story_row, flash_message with context %}
 {% macro status_label(value) -%}
   {%- if value == "review" -%}Waiting for review
   {%- elif value == "held" -%}Held
@@ -10,6 +11,34 @@
 {% block content %}
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 {% if not current and not error %}
+{% if lists %}
+{% set where = {"view": "city", "city": city_slug} %}
+<section aria-labelledby="waiting-title">
+  <div class="section-head">
+    <h2 id="waiting-title">Waiting for you</h2>
+    {% if lists.review %}<p class="section-note">{{ lists.review|length }} item{{ "" if lists.review|length == 1 else "s" }} need{{ "s" if lists.review|length == 1 else "" }} a decision.</p>{% endif %}
+  </div>
+  {% if lists.review %}
+  {{ strip("waiting", ["publish", "hold", "kill"], where) }}
+  <ul class="story-list">{% for row in lists.review %}{{ story_row(row, "waiting", where) }}{% endfor %}</ul>
+  {% else %}
+  <p class="empty-state">Nothing needs you.</p>
+  {% endif %}
+</section>
+
+<section class="held-section" aria-labelledby="held-title">
+  <div class="section-head">
+    <h2 id="held-title">Held</h2>
+    {% if lists.held %}<p class="section-note">{{ lists.held|length }} held item{{ "" if lists.held|length == 1 else "s" }}.</p>{% endif %}
+  </div>
+  {% if lists.held %}
+  {{ strip("held", ["publish", "kill"], where) }}
+  <ul class="story-list">{% for row in lists.held %}{{ story_row(row, "held", where) }}{% endfor %}</ul>
+  {% else %}
+  <p class="empty-state">Nothing is held.</p>
+  {% endif %}
+</section>
+{% else %}
 {% set review_items = items|selectattr("status", "equalto", "review")|list %}
 {% set held_items = items|selectattr("status", "equalto", "held")|list %}
 <section aria-labelledby="waiting-title">
@@ -76,6 +105,8 @@
   {% endif %}
 </section>
 
+{% endif %}
+
 {% if setup and not external_runs %}
 <details class="setup-disclosure">
   <summary id="setup-title">Set up {{ setup.city or "your city" }}</summary>
@@ -119,6 +150,17 @@
   </div>
 </details>
 
+{% if lists %}
+<section aria-labelledby="went-out-title">
+  <h3 id="went-out-title">What went out ({{ lists.published|length }})</h3>
+  {% if lists.published %}
+  {{ strip("published", ["unpublish", "kill"], where) }}
+  <ul class="story-list">{% for row in lists.published %}{{ story_row(row, "published", where, show_by=true) }}{% endfor %}</ul>
+  {% else %}
+  <p class="empty-state">Nothing is published yet.</p>
+  {% endif %}
+</section>
+{% else %}
 <h3>What went out ({{ went_out|length }})</h3>
 {% if went_out %}
 <div class="wait-list">
@@ -146,6 +188,7 @@
 </div>
 {% else %}
 <p class="empty-state">Nothing is published yet.</p>
+{% endif %}
 {% endif %}
 {% endif %}
 
@@ -183,4 +226,5 @@
 {% else %}
 <p class="empty-state">No items{% if current %} in {{ current }}{% endif %}.</p>
 {% endif %}
+{{ flash_message(flash) }}
 {% endblock %}

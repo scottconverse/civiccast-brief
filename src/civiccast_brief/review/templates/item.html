@@ -13,13 +13,11 @@
 {%- endmacro %}
 {% block content %}
 {% set a = item.article or {} %}
-{% set story_headline = (a.headline or item.headline or item.title) if item.kind == "article" else (item.headline or item.title) %}
-{% set story_dek = a.dek if item.kind == "article" else "" %}
 {% set latest = history[0] if history else none %}
 {% set latest_held_kind = latest|held_kind %}
 {% if in_hub and hub_story %}
 <div class="item-topbar">
-  <a class="back-button" href="{{ hub_story.back_href }}">&larr; Today</a>
+  <a class="back-button" href="{{ hub_story.back_href }}">&larr; {{ hub_story.back_label }}</a>
   {% if hub_story.rank %}<span class="story-rank">Story {{ hub_story.rank }} of {{ hub_story.total }} &middot; {{ hub_story.city }}</span>{% endif %}
 </div>
 {% else %}
@@ -154,48 +152,7 @@
     </section>
     {% else %}
     <article class="reader-sheet" aria-labelledby="story-title">
-      <div class="story">
-        <h1 class="story-headline" id="story-title">{{ story_headline }}</h1>
-        {% if story_dek %}<p class="story-dek">{{ story_dek }}</p>{% endif %}
-        <div class="story-byline">
-          <span>{{ saved.body or "Meeting" }}</span>
-          <span>{{ saved.meeting_date }}</span>
-          <span>{{ saved.kind|capitalize }}</span>
-        </div>
-
-        {% if item.kind == "article" %}
-        <div class="story-body">
-          {% for section in a.sections or [] %}
-            {% if section.heading %}<h3>{{ section.heading }}</h3>{% endif %}
-            {% for p in section.paragraphs or [] %}
-              <p>{{ p.text }}</p>
-            {% endfor %}
-          {% else %}
-            <p class="muted">This article has no sections yet.</p>
-          {% endfor %}
-        </div>
-        {% else %}
-        <div class="story-body">
-          <h3>Recap</h3>
-          <div class="story-recap">{{ item.recap or "No recap." }}</div>
-          {% if item.speakers %}
-          <dl class="story-speakers">
-            {% for label, name in item.speakers.items() %}
-            <dt>{{ label }}</dt><dd>{{ name or "Unknown" }}</dd>
-            {% endfor %}
-          </dl>
-          {% else %}
-          <p class="muted">No speakers.</p>
-          {% endif %}
-          {% if item.script %}
-          <details>
-            <summary>Podcast script</summary>
-            <div class="story-recap">{{ item.script }}</div>
-          </details>
-          {% endif %}
-        </div>
-        {% endif %}
-      </div>
+      {% include "_story.html" %}
     </article>
 
     {% if saved.kind == "episode" %}

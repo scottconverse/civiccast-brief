@@ -1,0 +1,99 @@
+{# The one story row every list uses, the strip over a list, and the message after a press.
+   Import with context. ``list`` names the list so a row's tick box reaches its strip. #}
+{% set verbs = {"publish": "Publish", "hold": "Hold", "kill": "Kill", "unpublish": "Unpublish"} %}
+{% set busy = {"publish": "Publishing...", "hold": "Holding...", "kill": "Killing...", "unpublish": "Unpublishing..."} %}
+{% set consequences = {
+  "publish": "Each one is published for readers.",
+  "kill": "Each one will not run and stays off the site.",
+  "unpublish": "Each one comes off the site and is held.",
+} %}
+
+{% macro hidden(where) -%}
+  <input type="hidden" name="token" value="{{ token }}">
+  {% for name, value in where.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+{%- endmacro %}
+
+{% macro strip(list, actions, where) %}
+<form id="bulk-{{ list }}" class="bulk-strip" method="post" data-bulk>
+  {{ hidden(where) }}
+  <label class="bulk-all"><input type="checkbox" data-select-all> Select all shown</label>
+  <span class="bulk-count" data-count aria-live="polite">0 selected</span>
+  {% for action in actions %}
+  <button type="submit" formaction="/stories/{{ action }}" class="{% if action == "publish" %}primary{% elif action == "kill" %}danger{% endif %}" data-verb="{{ verbs[action] }}"
+    {% if action in consequences %}data-confirm-template="{{ verbs[action] }} {n} {stories}? {{ consequences[action] }}"{% endif %}
+    data-busy="{{ busy[action] }}">{{ verbs[action] }} selected</button>
+  {% endfor %}
+</form>
+{% endmacro %}
+
+{% macro row_buttons(row, where) %}
+{% if row.actions %}
+<form class="row-form" method="post">
+  {{ hidden(where) }}
+  <input type="hidden" name="pick" value="{{ row.pick }}">
+  {% for action in row.actions %}
+  <button type="submit" formaction="/stories/{{ action }}" class="{% if action == "publish" %}primary{% elif action == "kill" %}danger{% endif %}" data-busy="{{ busy[action] }}">{{ verbs[action] }}</button>
+  {% endfor %}
+</form>
+{% endif %}
+{% endmacro %}
+
+{% macro story_row(row, list, where, is_next=false, show_by=false) %}
+{% set status = row.item.status %}
+{% if status == "held" %}{% set tag = row.held_entry|held_label %}{% set tag_class = row.held_entry|held_kind %}
+{% elif status == "review" %}{% set tag = "Waiting" %}{% set tag_class = "review" %}
+{% else %}{% set tag = status|capitalize %}{% set tag_class = status %}{% endif %}
+<li class="story-row{% if is_next %} is-next{% endif %}{% if row.open %} is-open{% endif %}" id="{{ row.anchor }}">
+  <div class="row-line">
+    <span class="row-tick">{% if row.actions %}<input type="checkbox" name="pick" value="{{ row.pick }}" form="bulk-{{ list }}" aria-label="Select {{ row.headline }}">{% endif %}</span>
+    <div class="row-text">
+      <p class="row-meta">
+        {% if is_next %}<span class="next-tag">Next</span>{% endif %}
+        <span class="status {{ tag_class }}">{{ tag }}</span>
+        <span>{{ row.city }}</span><span>&middot;</span>
+        <span class="row-body" title="{{ row.item.body }}">{{ row.item.body or "Meeting body" }}</span><span>&middot;</span>
+        <span>{{ row.item.meeting_date }}</span>
+      </p>
+      <h2 class="row-title"><a href="{{ row.read_url }}">{{ row.headline }}</a></h2>
+      <p class="row-reason">
+        {%- if status == "review" -%}<strong>Stopped because:</strong> {{ row.item|stop_reason }}
+        {%- elif status == "held" -%}{{ row.held_entry|held_reason }}
+        {%- elif status == "published" -%}Published {{ (row.item.published_at or row.item.updated_at)|short_time }}{% if show_by and row.item.published_by %} by {{ row.item.published_by }}{% endif %}
+        {%- else -%}Killed {{ row.item.updated_at|short_time }}. It stays off the site.
+        {%- endif -%}
+      </p>
+    </div>
+    {% if not row.open %}
+    <div class="row-buttons">
+      <a class="button-link" href="{{ row.read_url }}">Read</a>
+      {{ row_buttons(row, where) }}
+    </div>
+    {% endif %}
+  </div>
+  {% if row.open %}
+  {% set item = row.item %}
+  {% set saved = row.item %}
+  <div class="row-story">{% include "_story.html" %}</div>
+  <div class="row-buttons row-open-bar">
+    <a class="button-link" href="{{ row.close_url }}">Close</a>
+    <a class="button-link" href="{{ row.edit_url }}">Edit</a>
+    {{ row_buttons(row, where) }}
+  </div>
+  {% endif %}
+</li>
+{% endmacro %}
+
+{% macro flash_message(flash) %}
+{% if flash and (flash.message or flash.failed or flash.nothing_ticked) %}
+<div class="desk-flash">
+  {% if flash.nothing_ticked %}<p role="status">Tick at least one story first.</p>{% endif %}
+  {% if flash.message %}<p role="status"><strong>{{ flash.message }}</strong></p>{% endif %}
+  {% if flash.failed %}
+  <div role="alert">
+    <p><strong>Not done:</strong></p>
+    <ul>{% for line in flash.failed %}<li>{{ line }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+{% endmacro %}

@@ -16,8 +16,8 @@ import pytest
 from desk_signin import signed_in
 from fastapi.testclient import TestClient
 
+from civiccast_brief.review import listing, weekly_task
 from civiccast_brief.review import web as web_module
-from civiccast_brief.review import weekly_task
 from civiccast_brief.review.hub import make_hub_app
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.review.web import make_desk_app
@@ -210,13 +210,13 @@ def test_today_lists_waiting_items_from_two_cities_newest_first_with_counts(tmp_
         assert page.status_code == 200, page.text
         assert "all 2 cities" in page.text
         assert "3 stories need you." in page.text
-        rows = page.text.split('<li class="today-row')
+        rows = page.text.split('<li class="story-row')
         assert len(rows) == 4
         assert page.text.find("Alpha One") < page.text.find("Bravo Two")
         assert page.text.find("Bravo Two") < page.text.find("Alpha Three")
-        assert '<li class="today-row is-next">' in page.text
-        assert rows[1].startswith(' is-next">')
-        assert rows[2].startswith('">')
+        assert '<li class="story-row is-next"' in page.text
+        assert rows[1].startswith(' is-next" id=')
+        assert rows[2].startswith('"')
         assert ">Next</span>" in rows[1]
         assert "Next" not in rows[2]
         assert "Stopped because:" in rows[1]
@@ -227,16 +227,18 @@ def test_today_lists_waiting_items_from_two_cities_newest_first_with_counts(tmp_
         for banned in ("cited claims", "dek", "document brief", "flagged", "The check flagged"):
             assert banned not in unescape(rows[1])
         assert "CHECK RESULT" not in page.text
-        assert f'href="/c/alpha/items/{alpha_new}"' in rows[1]
-        assert f'href="/c/bravo/items/{bravo_mid}"' in rows[2]
-        assert f'href="/c/alpha/items/{alpha_old}"' in rows[3]
+        assert f'href="/?read=alpha%3A{alpha_new}#row-alpha-{alpha_new}"' in rows[1]
+        assert f'href="/?read=bravo%3A{bravo_mid}#row-bravo-{bravo_mid}"' in rows[2]
+        assert f'href="/?read=alpha%3A{alpha_old}#row-alpha-{alpha_old}"' in rows[3]
         for row in rows[1:]:
-            assert "Read story" in row
+            assert ">Read</a>" in row
+            assert "Publish" in row
             assert "Hold" in row
             assert "Kill" in row
         assert re.findall(r'<span class="side-count">(\d+)</span>', page.text) == [
             "3",
             "1",
+            "0",
             "1",
             "2",
         ]
@@ -373,7 +375,7 @@ def test_a_today_row_decision_returns_to_today_with_the_notice(tmp_path, monkeyp
         location = response.headers["location"]
         assert location == f"/?notice=held&from_city=alpha&from_item={held_id}"
         page = client.get(location)
-        waiting_list = page.text.split('<ol class="today-list"')[1].split("</ol>")[0]
+        waiting_list = page.text.split('<ol class="story-list"')[1].split("</ol>")[0]
         assert "Bravo Two" in waiting_list
         assert "Alpha One" not in waiting_list
         assert "Held: Alpha One." in page.text
@@ -480,6 +482,8 @@ def test_held_and_published_totals_filter_and_paging_show_every_item(tmp_path, m
     _add_many(alpha_db, "alpha pub", 55, status="published", start=pub_start)
     _add_many(bravo_db, "bravo pub", 6, status="published", start=pub_start + timedelta(days=2))
 
+    # The page holds 200; 50 keeps this walk through Show more small.
+    monkeypatch.setattr(listing, "PAGE_SIZE", 50)
     app = hub_app(tmp_path, monkeypatch, cities)
     with anon(app) as client:
         sign_up(client, app)
@@ -487,21 +491,22 @@ def test_held_and_published_totals_filter_and_paging_show_every_item(tmp_path, m
         assert held.status_code == 200
         assert "70 held across all cities." in held.text
         assert "Showing 50 of 70." in held.text
-        assert held.text.count('class="queue-row"') == 50
+        assert held.text.count('<li class="story-row') == 50
         assert "bravo held 9" in held.text
         assert "alpha held 0" not in held.text
         assert 'href="/held?show=70"' in held.text
         assert re.findall(r'<span class="side-count">(\d+)</span>', held.text) == [
             "0",
             "70",
+            "0",
             "61",
             "2",
         ]
         more = client.get("/held?show=70")
         assert "Showing 70 of 70." in more.text
-        assert more.text.count('class="queue-row"') == 70
+        assert more.text.count('<li class="story-row') == 70
         assert "alpha held 0" in more.text
-        assert 'href="/held?show=' not in more.text
+        assert ">Show more</a>" not in more.text
 
         alpha = client.get("/held?city=alpha")
         assert "60 held in Alpha City." in alpha.text
@@ -518,7 +523,7 @@ def test_held_and_published_totals_filter_and_paging_show_every_item(tmp_path, m
         assert 'href="/published?show=61"' in published.text
         published_more = client.get("/published?show=61")
         assert "Showing 61 of 61." in published_more.text
-        assert published_more.text.count('class="queue-row"') == 61
+        assert published_more.text.count('<li class="story-row') == 61
 
 
 def test_a_corrupt_city_does_not_take_today_down(tmp_path, monkeypatch):
@@ -893,18 +898,18 @@ def test_city_page_only_waits_on_review_items_and_labels_old_stories_and_did_not
         assert "Waiting for you" in waiting
         assert "1 item needs a decision." in waiting
         assert "Alpha Needs Review" in waiting
-        assert "Read and decide" in waiting
+        assert ">Read</a>" in waiting
         for not_waiting in ("Alpha Manual Hold", "Alpha Old Story", "Alpha Did Not Run"):
             assert not_waiting not in waiting
 
         held_section = alpha_page.text.split('<section class="held-section"', 1)[1].split(
             "</section>", 1
         )[0]
-        assert "button-link primary" not in held_section
-        assert held_section.count(">Open</a>") == 3
+        assert held_section.count(">Read</a>") == 3
+        assert ">Hold</button>" not in held_section
         held_cards = {
-            card.split("</h3>", 1)[0]: unescape(card)
-            for card in held_section.split('<li class="wait-item">')[1:]
+            card.split("</h2>", 1)[0]: unescape(card)
+            for card in held_section.split('<li class="story-row')[1:]
         }
         manual_card = next(text for key, text in held_cards.items() if "Alpha Manual Hold" in key)
         old_card = next(text for key, text in held_cards.items() if "Alpha Old Story" in key)
@@ -930,7 +935,7 @@ def test_city_page_only_waits_on_review_items_and_labels_old_stories_and_did_not
         )[0]
         assert "Waiting for you" in bravo_waiting
         assert "Nothing needs you." in bravo_waiting
-        assert "Read and decide" not in bravo_waiting
+        assert ">Read</a>" not in bravo_waiting
         assert "Bravo Held" not in bravo_waiting
 
 
@@ -987,7 +992,7 @@ def test_held_page_groups_did_not_run_then_held_then_old_stories_with_true_menu_
         assert (
             text.index("Did not run (1)") < text.index("Held (2)") < text.index("Old stories (1)")
         )
-        rows = [unescape(row) for row in page.text.split('<article class="queue-row">')[1:]]
+        rows = [unescape(row) for row in page.text.split('<li class="story-row')[1:]]
         did_row = next(row for row in rows if "Alpha Did Not Run" in row)
         manual_row = next(row for row in rows if "Alpha Manual Hold" in row)
         old_row = next(row for row in rows if "Alpha Old Story" in row)
@@ -1001,8 +1006,8 @@ def test_held_page_groups_did_not_run_then_held_then_old_stories_with_true_menu_
         assert ">Old story</span>" in old_row and ">Held</span>" not in old_row
         assert "Put away on Dec 1 because it was more than a week old. Nothing to do." in old_row
         for row in (did_row, manual_row, old_row):
-            assert 'class="button-link primary"' not in row
-            assert ">Open</a>" in row
+            assert ">Read</a>" in row
+            assert ">Publish</button>" in row
         assert (
             text.index("Alpha Did Not Run")
             < text.index("Alpha Manual Hold")

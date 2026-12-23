@@ -658,3 +658,67 @@ def test_a_dek_is_not_printed_once_its_story_lost_a_paragraph(tmp_path):
     settings = _settings(tmp_path)
     _week(settings, Run(_news_only_in_the_dek(), spoil={PZ: bad_first}))
     assert _roundup(settings).status == "held"
+
+
+# ----- a story the editor killed, met again by the weekly retry ------------------------------
+
+
+@pytest.mark.parametrize("first_held", [True, False])
+def test_a_killed_story_stays_killed_through_the_weekly_retry(tmp_path, first_held):
+    settings = _settings(tmp_path)
+    if first_held:  # the system held it as "did not run", then the editor killed it
+        run = Run(PLAIN, spoil=BOTH_HEADLINES)
+        _week(settings, run)
+        assert _roundup(settings).note.startswith(DID_NOT_RUN)
+        run.restore()
+    else:
+        _week(settings, Run(NEWS_LEAD, before_the_fix=True))
+    old = _roundup(settings)
+    with ReviewStore(settings.db) as store:
+        assert store.kill(old.id)
+    report = _next_week(settings, Run(PLAIN if first_held else NEWS_LEAD))
+    assert report.failed == 0, report.lines
+    after = _roundup(settings)
+    assert (after.id, after.status, after.article) == (old.id, "killed", old.article)
+
+
+def _kill_a_story_that_did_not_run_then_run_again(tmp_path):
+    settings = _settings(tmp_path)
+
+    class Spoiled(Run):
+        def article(self, argv):
+            done = super().article(argv)
+            recap = Path(_opt(argv, "--recap")) if argv[0] == "skill" else None
+            if recap and json.loads(recap.read_text(encoding="utf-8"))["body"] == COUNCIL:
+                path = Path(_opt(argv, "--out")).with_suffix(".json")
+                data = json.loads(path.read_text(encoding="utf-8"))
+                _bad_headline(data)
+                path.write_text(json.dumps(data), encoding="utf-8")
+            return done
+
+    first = _week(settings, Spoiled(PLAIN))
+    assert first.failed, first.lines
+    with ReviewStore(settings.db) as store:
+        held = store.item_for(MEETINGS[0].video, "article")
+        assert held is not None and held.note.startswith(DID_NOT_RUN), first.lines
+        assert store.kill(held.id)
+    report = run_week(settings, MEETINGS, LAST, Run(PLAIN).steps())
+    with ReviewStore(settings.db) as store:
+        after = store.get_item(held.id)
+    assert after is not None
+    return held, after, report
+
+
+def test_a_killed_meeting_story_stays_killed_when_its_meeting_is_run_again(tmp_path):
+    held, after, report = _kill_a_story_that_did_not_run_then_run_again(tmp_path)
+    assert (after.status, after.article) == ("killed", held.article)
+    assert not any(line.startswith("2026-11-03") and "failed" in line for line in report.lines)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Known defect: the roundup is built from a killed story's saved file, and fails on it",
+)
+def test_a_killed_meeting_story_does_not_fail_the_run_that_meets_it(tmp_path):
+    _, _, report = _kill_a_story_that_did_not_run_then_run_again(tmp_path)
+    assert report.failed == 0, report.lines

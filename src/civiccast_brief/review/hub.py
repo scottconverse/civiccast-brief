@@ -50,7 +50,14 @@ from starlette.types import Receive, Scope, Send
 
 from civiccast_brief import city as city_file
 from civiccast_brief import setup_check
-from civiccast_brief.review import plain, setup_wizard, site_settings, weekly_job, weekly_task
+from civiccast_brief.review import (
+    listing,
+    plain,
+    setup_wizard,
+    site_settings,
+    weekly_job,
+    weekly_task,
+)
 from civiccast_brief.review.auth import SESSION_COOKIE, SESSION_SECONDS, AuthError, DeskAuth
 from civiccast_brief.review.store import STATUSES, DeskItem, HistoryEntry, ReviewError, ReviewStore
 from civiccast_brief.review.web import (
@@ -408,6 +415,8 @@ class Hub:
         self.templates.filters["history_sentence"] = plain.history_sentence
         self.templates.filters["history_note"] = plain.history_note
         self.desks: dict[str, CityDesk] = {}
+        #: What recent list presses did, for the message on the page they return to.
+        self.flashes = listing.Flashes()
         #: The setup wizard's one background job (Find or Check), shared by every city.
         self.setup_jobs = setup_wizard.SetupJobs()
         #: The setup wizard's Test every city job, one city at a time.
@@ -578,6 +587,7 @@ class Hub:
             "review": sum(len(scan.review) for scan in current),
             "held": sum(len(scan.held) for scan in current),
             "published": sum(len(scan.published) for scan in current),
+            "killed": sum(len(scan.killed) for scan in current),
             "cities": len(current),
             "failed": [scan.name for scan in current if scan.failed],
         }
@@ -601,14 +611,14 @@ class Hub:
         city: str = "",
         scans: list[CityScan] | None = None,
     ) -> list[HubItem]:
-        """Held or published stories across cities, newest first."""
-        if status not in ("held", "published"):
+        """Held, published or killed stories across cities, newest first."""
+        if status not in ("held", "published", "killed"):
             return []
         rows: list[HubItem] = []
         for scan in scans if scans is not None else self.snapshot():
             if city and scan.slug != city:
                 continue
-            items = scan.held if status == "held" else scan.published
+            items = {"held": scan.held, "published": scan.published, "killed": scan.killed}[status]
             rows.extend(
                 HubItem(scan.slug, scan.name, item, scan.held_history.get(item.id))
                 for item in items
@@ -618,6 +628,41 @@ class Hub:
             key=lambda row: (_timestamp(row.item.updated_at), row.item.id, row.slug),
             reverse=True,
         )
+
+    def list_rows(
+        self, view: str, city: str = "", tab: str = "", scans: list[CityScan] | None = None
+    ) -> list[listing.ListRow]:
+        """One hub list's rows in the order it shows them: today, held, published or killed.
+        The Held list comes grouped by kind, and ``tab`` keeps one kind."""
+        if view == "today":
+            found = self.waiting(scans)
+        else:
+            found = self.queue(view, city, scans)
+        if view == "held":
+            found = [
+                row
+                for key, _ in listing.HELD_TABS
+                if tab in ("", key)
+                for row in found
+                if plain.held_kind(row.held_entry) == key
+            ]
+        return [listing.ListRow(r.slug, r.city, r.item, r.held_entry) for r in found]
+
+    def press_rows(self, view: str, city: str, tab: str) -> list[listing.ListRow]:
+        """The rows of the list a press was made on, to find where to land afterwards."""
+        if view != "city":
+            return self.list_rows(view, city, tab)
+        desk = self.ensure(city)
+        if desk is None:
+            return []
+        name = dict(self.switcher()).get(city, city)
+        sections = listing.city_rows(city, name, desk.store)
+        return [row for rows in sections.values() for row in rows]
+
+    def desk_app(self, slug: str) -> Any | None:
+        """A city's DeskApp, the one its own buttons run through; None for an unknown city."""
+        desk = self.ensure(slug)
+        return None if desk is None else desk.app.state.desk
 
     def item_ref(self, slug: str, item_id: int) -> HubItem | None:
         """One item in any status, read-only, for a server-built action notice."""
@@ -963,6 +1008,9 @@ def make_hub_app(
         kind: str,
         city: str = "",
         show: str = "",
+        tab: str = "",
+        read: str = "",
+        done: str = "",
         status: int = 200,
     ) -> HTMLResponse:
         scans = hub.snapshot()
@@ -971,45 +1019,48 @@ def make_hub_app(
         if city and city not in known:
             error = f"No city {city!r} is in this desk."
             status = 400
-        rows = [] if error else hub.queue(kind, city, scans)
-        if kind == "held" and rows:
-            by_kind = {
-                key: [row for row in rows if plain.held_kind(row.held_entry) == key]
-                for key in ("did_not_run", "held", "old_story")
-            }
-            rows = [row for key in ("did_not_run", "held", "old_story") for row in by_kind[key]]
+        if kind != "held" or tab not in dict(listing.HELD_TABS):
+            tab = ""
+        everything = [] if error else hub.list_rows(kind, city, "", scans)
+        kinds = [plain.held_kind(row.held_entry) for row in everything]
+        rows = [r for r, key in zip(everything, kinds, strict=True) if tab in ("", key)]
         total = len(rows)
         try:
-            requested = int(show) if show else 50
+            requested = int(show) if show else listing.PAGE_SIZE
         except ValueError:
-            requested = 50
-        limit = min(max(50, requested), total) if total else 0
+            requested = listing.PAGE_SIZE
+        limit = min(max(listing.PAGE_SIZE, requested), total) if total else 0
         visible_rows = rows[:limit]
+        shown = str(limit) if limit > listing.PAGE_SIZE else ""
+        listing.link_rows(visible_rows, f"/{kind}", {"tab": tab, "city": city, "show": shown}, read)
         held_sections: list[dict[str, Any]] = []
+        held_tabs: list[dict[str, Any]] = []
         if kind == "held":
-            labels = {"did_not_run": "Did not run", "held": "Held", "old_story": "Old stories"}
-            for key in ("did_not_run", "held", "old_story"):
-                section_rows = [
-                    row for row in visible_rows if plain.held_kind(row.held_entry) == key
-                ]
+            for key, label in (("", "All"), *listing.HELD_TABS):
+                query = urlencode({k: v for k, v in (("tab", key), ("city", city)) if v})
+                count = kinds.count(key) if key else len(everything)
+                held_tabs.append(
+                    {
+                        "key": key,
+                        "label": label,
+                        "count": count,
+                        "url": f"/held?{query}" if query else "/held",
+                    }
+                )
+                section_rows = [r for r in visible_rows if plain.held_kind(r.held_entry) == key]
                 if section_rows:
                     held_sections.append(
-                        {
-                            "key": key,
-                            "label": labels[key],
-                            "count": sum(
-                                1 for row in rows if plain.held_kind(row.held_entry) == key
-                            ),
-                            "rows": section_rows,
-                        }
+                        {"key": key, "label": label, "count": count, "rows": section_rows}
                     )
         more_url = ""
         if limit < total:
-            params = {"show": min(limit + 50, total)}
+            params: dict[str, Any] = {"show": min(limit + listing.PAGE_SIZE, total)}
             if city:
                 params["city"] = city
+            if tab:
+                params["tab"] = tab
             more_url = f"/{kind}?{urlencode(params)}"
-        label = "Held" if kind == "held" else "Published"
+        label = {"held": "Held", "published": "Published", "killed": "Killed"}[kind]
         return page(
             "queue.html",
             status=status,
@@ -1018,13 +1069,18 @@ def make_hub_app(
             label=label,
             rows=visible_rows,
             held_sections=held_sections,
+            held_tabs=held_tabs,
+            tab=tab,
+            shown=shown,
             total=total,
+            city_total=len(everything),
             city=city,
             city_name=known.get(city, ""),
             cities=[(scan.slug, scan.name) for scan in scans],
             failed_cities=[scan.name for scan in scans if scan.failed],
             error=error,
             more_url=more_url,
+            flash=hub.flashes.get(done),
             hub_current=kind,
             sidebar=hub.menu(scans),
         )
@@ -1088,12 +1144,19 @@ def make_hub_app(
         return font_response(name)
 
     @app.get("/", response_class=HTMLResponse)
-    def home(notice: str = "", from_city: str = "", from_item: str = "") -> Response:
+    def home(
+        notice: str = "",
+        from_city: str = "",
+        from_item: str = "",
+        read: str = "",
+        done: str = "",
+    ) -> Response:
         # A new install has no city yet, so the desk opens on the setup wizard.
         scans = hub.snapshot()
         if not scans:
             return _redirect("/setup")
-        waiting = hub.waiting(scans)
+        waiting = hub.list_rows("today", scans=scans)
+        listing.link_rows(waiting, "/", {}, read)
         return page(
             "today.html",
             title="Today",
@@ -1102,6 +1165,7 @@ def make_hub_app(
             waiting=waiting,
             failed_cities=[scan.name for scan in scans if scan.failed],
             hub_notice=hub.action_notice(notice, from_city, from_item),
+            flash=hub.flashes.get(done),
             hub_current="today",
             sidebar=hub.menu(scans),
         )
@@ -1111,12 +1175,50 @@ def make_hub_app(
         return cities_page()
 
     @app.get("/held", response_class=HTMLResponse)
-    def held(city: str = "", show: str = "") -> HTMLResponse:
-        return queue_page("held", city, show)
+    def held(
+        city: str = "", show: str = "", tab: str = "", read: str = "", done: str = ""
+    ) -> HTMLResponse:
+        return queue_page("held", city, show, tab, read, done)
 
     @app.get("/published", response_class=HTMLResponse)
-    def published(city: str = "", show: str = "") -> HTMLResponse:
-        return queue_page("published", city, show)
+    def published(city: str = "", show: str = "", read: str = "", done: str = "") -> HTMLResponse:
+        return queue_page("published", city, show, read=read, done=done)
+
+    @app.get("/killed", response_class=HTMLResponse)
+    def killed(city: str = "", show: str = "", read: str = "", done: str = "") -> HTMLResponse:
+        return queue_page("killed", city, show, read=read, done=done)
+
+    @app.post("/stories/{action}")
+    async def stories_action(action: str, request: Request) -> Response:
+        """One press from a list: one row's button, or a button over the ticked rows."""
+        if action not in listing.ALLOWED_FROM:
+            return PlainTextResponse("Not found.\n", status_code=404)
+        # Read once with room for every row of a long list; read_form gets this same form.
+        raw = await request.form(max_fields=100_000)
+        form = await read_form(request)
+        if form is None:
+            return bad_token()
+        view, tab = form.get("view", ""), form.get("tab", "")
+        city, show = form.get("city", ""), form.get("show", "")
+        if (
+            view not in ("today", "held", "published", "city")
+            or tab not in ("", *dict(listing.HELD_TABS))
+            or (city and city not in hub.slugs())
+            or (view == "city" and not city)
+            or (show and not (show.isascii() and show.isdigit() and len(show) < 7))
+        ):
+            return PlainTextResponse(
+                "That list is not known. Reload the desk and try again.\n", status_code=400
+            )
+        picks = [str(value) for value in raw.getlist("pick")]
+        before = hub.press_rows(view, city, tab)
+        outcome = listing.run_batch(hub.desk_app, action, picks)
+        anchor = listing.next_anchor(before, hub.press_rows(view, city, tab), picks)
+        params = {"tab": tab, "city": "" if view == "city" else city, "show": show}
+        params["done"] = hub.flashes.put(outcome)
+        path = {"today": "/", "city": f"/c/{city}/"}.get(view, f"/{view}")
+        query = urlencode({key: value for key, value in params.items() if value})
+        return _redirect(f"{path}?{query}" + (f"#{anchor}" if anchor else ""))
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings() -> HTMLResponse:
