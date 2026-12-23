@@ -5,7 +5,7 @@ The file sits in the city folder::
     {
       "format": 1,
       "tasks": {
-        "recap":   {"default": "ollama:deepseek-v4.1-flash:1017-cloud",
+        "recap":   {"default": "ollama:deepseek-v4.1-flash:1214-cloud",
                     "bodies": {"City Council": "claude:claude-opus-5-5"}},
         "judge":   {...}, "article": {...}, "script": {...}, "roundup": {...}
       }
@@ -84,6 +84,16 @@ USAGE_LIMIT_RE: Final = re.compile(
     r"|rate limit\s+(?:reached|exceeded)"
     r"|429 Too Many Requests"
     r"|quota exceeded",
+    re.IGNORECASE,
+)
+#: The ``claude`` CLI's sign-in failures. Narrow phrases, judged on ``error_text`` only.
+SIGNED_OUT_RE: Final = re.compile(
+    r"failed to authenticate"
+    r"|oauth session expired"
+    r"|oauth token (?:has )?(?:been )?(?:expired|revoked)"
+    r"|not logged in"
+    r"|please run /login"
+    r"|invalid authentication credentials",
     re.IGNORECASE,
 )
 #: ``resets 11:10am`` (or a whole hour, ``resets 3pm``); the local clock, as the CLI prints it.
@@ -259,8 +269,22 @@ def is_usage_limit(text: str | None) -> bool:
     return bool(text) and bool(USAGE_LIMIT_RE.search(str(text)))
 
 
+def is_signed_out(text: str | None) -> bool:
+    """Whether a failure says the ``claude`` CLI is not signed in."""
+    return bool(text) and bool(SIGNED_OUT_RE.search(str(text)))
+
+
+def backup_reason(text: str | None) -> str:
+    """Why this failure sends the step to DeepSeek: usage_limit, signed_out, or "" (it does not)."""
+    if is_usage_limit(text):
+        return "usage_limit"
+    if is_signed_out(text):
+        return "signed_out"
+    return ""
+
+
 def error_text(out: str, err: str) -> str:
-    """The failure text to judge for a usage limit.
+    """The failure text to judge for a usage limit or a sign-in failure.
 
     Only an ``is_error`` envelope's ``result`` plus stderr. Never the raw stdout JSON, whose
     ``duration_ms`` or other fields would look like a limit, and never an agent's final prose
@@ -323,10 +347,15 @@ def reset_usage_limit() -> None:
     _claude_skip_until = 0.0
 
 
-def log_fallback() -> None:
+def log_fallback(reason: str) -> None:
     """The one line every fallback prints, the same for a one-shot call and an agent run."""
+    why = (
+        "claude is signed out (run `claude auth login` to fix it)"
+        if reason == "signed_out"
+        else "claude usage limit"
+    )
     print(
-        f"model: claude usage limit; this step falls back to DeepSeek ({llm.DEFAULT_MODEL})",
+        f"model: {why}; this step falls back to DeepSeek ({llm.DEFAULT_MODEL}) reason={reason}",
         file=sys.stderr,
     )
 
@@ -370,7 +399,13 @@ def run_process(cmd: list[str], stdin: str, env: Mapping[str, str]) -> tuple[int
 
 
 def _deepseek_fallback(
-    prompt: str, model: str, chat: Chat | None, task: str, body: str, original: str = ""
+    prompt: str,
+    model: str,
+    chat: Chat | None,
+    task: str,
+    body: str,
+    original: str,
+    reason: str,
 ) -> tuple[str, ModelReceipt]:
     """Run the same prompt on DeepSeek and mark the receipt as a fallback from Claude.
 
@@ -381,9 +416,9 @@ def _deepseek_fallback(
     except Exception as exc:
         cause = f" (Claude said: {original.strip()[-300:]})" if original.strip() else ""
         raise ModelCallError(
-            f"the DeepSeek fallback after a Claude usage limit also failed{cause}: {exc}"
+            f"the DeepSeek fallback from Claude (reason={reason}) also failed{cause}: {exc}"
         ) from exc
-    detail = f"fallback_from=claude:{model} reason=usage_limit"
+    detail = f"fallback_from=claude:{model} reason={reason}"
     if receipt.detail:
         detail = f"{detail} {receipt.detail}"
     return text, replace(receipt, detail=detail)
@@ -397,11 +432,24 @@ def claude_complete(
     task: str = "",
     body: str = "",
 ) -> Complete:
+    def back_up(prompt: str, failure: str, why: str) -> tuple[str, ModelReceipt]:
+        # Only a usage limit keeps Claude skipped: a sign-in can happen during the run.
+        if why == "usage_limit":
+            note_usage_limit(failure)
+        log_fallback(why)
+        return _deepseek_fallback(prompt, model, chat, task, body, failure, why)
+
     def complete(prompt: str) -> tuple[str, ModelReceipt]:
         if claude_skipped():
-            log_fallback()
+            log_fallback("usage_limit")
             return _deepseek_fallback(
-                prompt, model, chat, task, body, "Claude usage limit still in force"
+                prompt,
+                model,
+                chat,
+                task,
+                body,
+                "Claude usage limit still in force",
+                "usage_limit",
             )
         started = time.monotonic()
         code, out, err = runner(claude_command(model), prompt, child_env())
@@ -409,21 +457,17 @@ def claude_complete(
         try:
             data = json.loads(out)
         except ValueError as exc:
-            failure = f"{out}\n{err}"
-            if is_usage_limit(failure):
-                note_usage_limit(failure)
-                log_fallback()
-                return _deepseek_fallback(prompt, model, chat, task, body, failure)
+            failure = error_text(out, err)
+            if why := backup_reason(failure):
+                return back_up(prompt, failure, why)
             tail = (err or out).strip()[-300:]
             raise ModelCallError(f"claude -p exited {code} without JSON: {tail}") from exc
         if code != 0 or data.get("is_error") or data.get("subtype") not in (None, "success"):
-            reason = data.get("result") or data.get("subtype") or err.strip()[-300:]
+            message = data.get("result") or data.get("subtype") or err.strip()[-300:]
             failure = error_text(out, err)
-            if is_usage_limit(failure):
-                note_usage_limit(failure)
-                log_fallback()
-                return _deepseek_fallback(prompt, model, chat, task, body, failure)
-            raise ModelCallError(f"claude -p failed (exit {code}): {reason}")
+            if why := backup_reason(failure):
+                return back_up(prompt, failure, why)
+            raise ModelCallError(f"claude -p failed (exit {code}): {message}")
         text = data.get("result")
         if not isinstance(text, str) or not text.strip():
             raise ModelCallError("claude -p returned an empty answer")

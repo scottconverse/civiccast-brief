@@ -132,7 +132,7 @@ def test_claude_runs_on_stdin_without_api_keys(tmp_path, monkeypatch):
     "out,code,match",
     [
         ("not json", 1, "without JSON"),
-        (json.dumps({"is_error": True, "result": "Not logged in"}), 1, "Not logged in"),
+        (json.dumps({"is_error": True, "result": "server error 500"}), 1, "server error 500"),
         (json.dumps({"subtype": "success", "result": "  "}), 0, "empty answer"),
     ],
 )
@@ -156,8 +156,8 @@ def test_other_bodies_go_to_ollama_deepseek(tmp_path):
     complete = M.complete_for(tmp_path, "article", "Library Board", chat=chat)
     text, receipt = complete("hi")
     assert text == "deepseek text"
-    assert seen == {"prompt": "hi", "model": "deepseek-v4.1-flash:1017-cloud"}
-    assert receipt.provider == "ollama" and receipt.model == "deepseek-v4.1-flash:1017-cloud"
+    assert seen == {"prompt": "hi", "model": "deepseek-v4.1-flash:1214-cloud"}
+    assert receipt.provider == "ollama" and receipt.model == "deepseek-v4.1-flash:1214-cloud"
     assert "in=1 out=2" in receipt.detail
 
 
@@ -183,7 +183,7 @@ def test_is_usage_limit_reads_the_live_line(text):
         "not logged in",
         "claude -p returned an empty answer",
         "server error 500",
-        json.dumps({"result": "Not logged in", "duration_ms": 429}),
+        json.dumps({"result": "server error 500", "duration_ms": 429}),
         "Ordinance 429",
         "the water quota",
         "a rate limit on permits",
@@ -199,7 +199,7 @@ def test_a_429_millisecond_error_envelope_is_not_a_usage_limit(tmp_path):
             "type": "result",
             "subtype": "error",
             "is_error": True,
-            "result": "Not logged in",
+            "result": "server error 500",
             "duration_ms": 429,
         }
     )
@@ -208,7 +208,7 @@ def test_a_429_millisecond_error_envelope_is_not_a_usage_limit(tmp_path):
     complete = M.complete_for(
         tmp_path, "judge", "City Council", runner=runner, chat=deepseek_chat(seen)
     )
-    with pytest.raises(M.ModelCallError, match="Not logged in"):
+    with pytest.raises(M.ModelCallError, match="server error 500"):
         complete("p")
     assert seen == []
 
@@ -269,14 +269,101 @@ def test_a_usage_limit_falls_back_to_deepseek_with_a_named_receipt(tmp_path):
 
 
 def test_a_non_usage_limit_failure_still_raises_and_never_uses_deepseek(tmp_path):
-    runner = FakeRunner(limit_json("Not logged in."), code=1)
+    runner = FakeRunner(limit_json("server error 500"), code=1)
     seen = []
     complete = M.complete_for(
         tmp_path, "judge", "City Council", runner=runner, chat=deepseek_chat(seen)
     )
-    with pytest.raises(M.ModelCallError, match="Not logged in"):
+    with pytest.raises(M.ModelCallError, match="server error 500"):
         complete("p")
     assert seen == []
+
+
+SIGN_IN_FAILURES = [
+    "Failed to authenticate: OAuth session expired and could not be refreshed",
+    "OAuth token has expired",
+    "OAuth token has been revoked",
+    "Not logged in · Please run /login",
+    "please run /login",
+    "API Error: 401 Invalid authentication credentials",
+]
+
+
+@pytest.mark.parametrize("text", SIGN_IN_FAILURES)
+def test_sign_in_failures_are_signed_out(text):
+    assert M.is_signed_out(text)
+    assert M.backup_reason(text) == "signed_out"
+
+
+def test_backup_reason_names_a_usage_limit_and_leaves_other_failures_alone():
+    assert M.backup_reason(LIVE_LIMIT) == "usage_limit"
+    assert M.backup_reason("server error 500") == ""
+    assert M.backup_reason(None) == ""
+
+
+@pytest.mark.parametrize(
+    "out",
+    [
+        limit_json(SIGN_IN_FAILURES[0]),
+        SIGN_IN_FAILURES[0],
+    ],
+)
+def test_signed_out_falls_back_and_tries_claude_again_next_step(tmp_path, capsys, out):
+    runner = FakeRunner(out, code=1)
+    seen = []
+    complete = M.complete_for(
+        tmp_path, "recap", "City Council", runner=runner, chat=deepseek_chat(seen)
+    )
+    text, receipt = complete("one")
+    complete("two")
+
+    assert text == "deepseek text"
+    assert receipt.provider == "ollama" and receipt.model == llm.DEFAULT_MODEL
+    assert receipt.detail.startswith("fallback_from=claude:claude-opus-5-5 reason=signed_out")
+    assert not M.claude_skipped()
+    assert len(runner.calls) == 2
+    log = capsys.readouterr().err
+    assert "signed out" in log and "claude auth login" in log and "reason=signed_out" in log
+
+
+def test_a_failed_deepseek_fallback_keeps_the_signed_out_reason(tmp_path):
+    def chat(prompt, *, model):
+        raise OSError("ollama is not running")
+
+    runner = FakeRunner(limit_json(SIGN_IN_FAILURES[0]), code=1)
+    complete = M.complete_for(tmp_path, "recap", "City Council", runner=runner, chat=chat)
+    with pytest.raises(M.ModelCallError, match="reason=signed_out") as caught:
+        complete("p")
+    assert "OAuth session expired" in str(caught.value)
+
+
+def test_sign_in_words_in_a_successful_answer_do_not_matter(tmp_path):
+    prose = "Residents were not logged in the visitor book."
+    seen = []
+    complete = M.complete_for(
+        tmp_path,
+        "recap",
+        "City Council",
+        runner=FakeRunner(ok_json(prose)),
+        chat=deepseek_chat(seen),
+    )
+    text, receipt = complete("p")
+    assert text == prose
+    assert receipt.provider == "claude"
+    assert seen == []
+
+
+def test_a_saved_1017_pick_still_loads_and_runs(tmp_path):
+    old = "deepseek-v4.1-flash:1017-cloud"
+    (tmp_path / "models.json").write_text(
+        json.dumps({"format": 1, "tasks": {"recap": {"default": f"ollama:{old}"}}}),
+        encoding="utf-8",
+    )
+    seen = []
+    complete = M.complete_for(tmp_path, "recap", "Library Board", chat=deepseek_chat(seen))
+    _, receipt = complete("p")
+    assert seen == [("p", old)]
+    assert receipt.model == old
 
 
 def test_a_failed_deepseek_fallback_keeps_the_usage_limit_reason(tmp_path):

@@ -113,6 +113,33 @@ def test_receipt_lines_become_provider_model_calls() -> None:
     assert fallback.fallback is True
 
 
+def test_a_signed_out_fallback_is_read_like_any_other() -> None:
+    summary = parse_log_lines(
+        [
+            (
+                "2026-12-23T07:05:40 model: claude is signed out (run `claude auth login` to "
+                "fix it); this step falls back to DeepSeek (deepseek-v4.1-flash:1214-cloud) "
+                "reason=signed_out"
+            ),
+            (
+                "2026-12-23T07:05:41 [receipt] task=recap body='City Council' provider=ollama "
+                "model=deepseek-v4.1-flash:1214-cloud secs=12.0 "
+                "fallback_from=claude:claude-opus-5-5 reason=signed_out"
+            ),
+            (
+                "2026-12-23T07:05:42 skill run 1 ok (5s, skill article, "
+                "model deepseek-v4.1-flash:1214-cloud "
+                "fallback_from=claude:claude-opus-5-5 reason=signed_out)"
+            ),
+        ]
+    )
+
+    assert [(c.provider, c.model, c.task, c.fallback) for c in summary.model_calls] == [
+        ("ollama", "deepseek-v4.1-flash:1214-cloud", "recap", True),
+        ("ollama", "deepseek-v4.1-flash:1214-cloud", "article", True),
+    ]
+
+
 def test_powershell_utf8_bom_and_crlf_log_file(tmp_path: Path) -> None:
     path = tmp_path / "2026-12-16_0705.log"
     path.write_bytes(

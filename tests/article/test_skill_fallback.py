@@ -1,4 +1,4 @@
-"""The agent writer falls back to DeepSeek when Claude reports a usage limit."""
+"""The agent writer falls back to DeepSeek at a Claude usage limit or when signed out."""
 
 from __future__ import annotations
 
@@ -82,13 +82,57 @@ def test_usage_limit_runs_the_agent_once_more_on_deepseek(tmp_path):
     assert claude_calls == ["claude-opus-5-5"]
     assert deepseek_calls == [llm.DEFAULT_MODEL]
     assert result.model == llm.DEFAULT_MODEL
+    assert result.fallback_reason == "usage_limit"
+
+
+SIGNED_OUT = "Failed to authenticate: OAuth session expired and could not be refreshed"
+
+
+@pytest.mark.parametrize(
+    "out",
+    [json.dumps({"type": "result", "is_error": True, "result": SIGNED_OUT}), SIGNED_OUT],
+)
+def test_signed_out_runs_deepseek_and_tries_claude_again_next_time(tmp_path, capsys, out):
+    claude_calls = []
+
+    def claude(prompt, folder, model, timeout_s):
+        claude_calls.append(model)
+        return 1, out, ""
+
+    def deepseek(prompt, folder, model, timeout_s):
+        (folder / "story.txt").write_text(STORY, encoding="utf-8")
+        return 0, json.dumps({"type": "result", "subtype": "success", "result": "done"}), ""
+
+    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
+    assert not models.claude_skipped()
+    run(tmp_path / "again", runner=claude, fallback_runner=deepseek)
+
+    assert result.ok
+    assert result.model == llm.DEFAULT_MODEL
+    assert result.fallback_reason == "signed_out"
+    assert len(claude_calls) == 2
+    assert "claude auth login" in capsys.readouterr().err
+
+
+def test_a_failed_deepseek_fallback_keeps_the_signed_out_reason(tmp_path):
+    def claude(prompt, folder, model, timeout_s):
+        return 1, json.dumps({"is_error": True, "result": SIGNED_OUT}), ""
+
+    def deepseek(prompt, folder, model, timeout_s):
+        return 0, json.dumps({"result": "deepseek gave up"}), ""
+
+    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
+
+    assert not result.ok
+    assert "reason=signed_out" in result.error
+    assert "OAuth session expired" in result.error
 
 
 def test_a_non_usage_limit_failure_does_not_run_deepseek(tmp_path):
     deepseek_calls = []
 
     def claude(prompt, folder, model, timeout_s):
-        return 1, json.dumps({"result": "Not logged in."}), ""
+        return 1, json.dumps({"is_error": True, "result": "server error 500"}), ""
 
     def deepseek(prompt, folder, model, timeout_s):
         deepseek_calls.append(model)
@@ -98,7 +142,7 @@ def test_a_non_usage_limit_failure_does_not_run_deepseek(tmp_path):
     result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
 
     assert not result.ok
-    assert "Not logged in" in result.error
+    assert "server error 500" in result.error
     assert deepseek_calls == []
 
 
@@ -113,7 +157,7 @@ def test_a_429_millisecond_failure_does_not_run_deepseek(tmp_path):
                     "type": "result",
                     "subtype": "error",
                     "is_error": True,
-                    "result": "Not logged in",
+                    "result": "server error 500",
                     "duration_ms": 429,
                 }
             ),
@@ -128,7 +172,7 @@ def test_a_429_millisecond_failure_does_not_run_deepseek(tmp_path):
     result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
 
     assert not result.ok
-    assert "Not logged in" in result.error
+    assert "server error 500" in result.error
     assert deepseek_calls == []
 
 

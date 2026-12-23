@@ -36,11 +36,11 @@ from civiccast_brief.claude_lock import claude_turn
 from civiccast_brief.models import (
     DEEPSEEK_NO_MCP_ARGS,
     ModelCallError,
+    backup_reason,
     child_env,
     claude_skipped,
     deepseek_child_env,
     error_text,
-    is_usage_limit,
     log_fallback,
     note_usage_limit,
 )
@@ -324,8 +324,8 @@ def claude_agent_deepseek(
 ) -> tuple[int, str, str]:
     """The same agent run, with the CLI pointed at local Ollama's DeepSeek.
 
-    Used only when Claude reports a usage limit: same folder, same prompt, same tools. No MCP
-    servers and no API key, as TownReporter's DeepSeek agent run.
+    Used only when Claude reports a usage limit or is signed out: same folder, same prompt,
+    same tools. No MCP servers and no API key, as TownReporter's DeepSeek agent run.
     """
     return _run_agent(prompt, work_dir, model, timeout_s, deepseek_child_env(), deepseek=True)
 
@@ -778,6 +778,8 @@ class SkillRun:
     version: str = ""
     #: The model that wrote the story; the DeepSeek name when the run fell back to it.
     model: str = ""
+    #: Why it fell back: "usage_limit" or "signed_out"; "" when it did not.
+    fallback_reason: str = ""
 
 
 def brief_assignment_prompt(input: dict[str, str], brief: str) -> str:
@@ -928,9 +930,11 @@ def run_skill(
     started = time.monotonic()
     used_fallback = False
     claude_reason = ""
+    why = ""
     try:
         if claude_skipped():
-            log_fallback()
+            why = "usage_limit"
+            log_fallback(why)
             claude_reason = "Claude usage limit still in force"
             code, out, err = fallback(prompt, folder, llm.DEFAULT_MODEL, timeout_s)
             used_fallback = True
@@ -942,15 +946,17 @@ def run_skill(
             folder,
             error=(
                 f"the writer could not start: {exc}"
-                f"{'; Claude said: ' + claude_reason if claude_reason else ''}"
+                f"{f'; Claude said (reason={why}): {claude_reason}' if claude_reason else ''}"
             ),
         )
     if not _story_written(story_path):
         reason = _failure_reason(out, err)
         failure = error_text(out, err)
-        if not used_fallback and is_usage_limit(failure):
-            note_usage_limit(failure)
-            log_fallback()
+        if not used_fallback and (why := backup_reason(failure)):
+            # Only a usage limit keeps Claude skipped: a sign-in can happen during the run.
+            if why == "usage_limit":
+                note_usage_limit(failure)
+            log_fallback(why)
             claude_reason = reason
             story_path.unlink(missing_ok=True)
             try:
@@ -961,7 +967,7 @@ def run_skill(
                     folder,
                     error=(
                         f"the writer could not start: {exc}"
-                        f"{'; Claude said: ' + claude_reason if claude_reason else ''}"
+                        f"{f'; Claude said (reason={why}): {claude_reason}' if claude_reason else ''}"
                     ),
                 )
             used_fallback = True
@@ -972,7 +978,7 @@ def run_skill(
                 f"{': ' + reason if reason else ''}"
             )
             if used_fallback and claude_reason:
-                error += f"; Claude said: {claude_reason}"
+                error += f"; Claude said (reason={why}): {claude_reason}"
             return SkillRun(
                 False,
                 folder,
@@ -980,6 +986,7 @@ def run_skill(
                 seconds=time.monotonic() - started,
                 version=skill_version(directory),
                 model=llm.DEFAULT_MODEL if used_fallback else model,
+                fallback_reason=why,
             )
     seconds = time.monotonic() - started
     try:
@@ -995,6 +1002,7 @@ def run_skill(
         seconds=seconds,
         version=skill_version(directory),
         model=llm.DEFAULT_MODEL if used_fallback else model,
+        fallback_reason=why,
     )
 
 

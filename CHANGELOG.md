@@ -4,6 +4,14 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+### Writer models
+
+- When Claude is signed out, the step now runs on the DeepSeek backup, as it already did at a usage
+  limit. The log and receipt say `reason=signed_out`; `claude auth login` fixes the sign-in. Claude
+  is tried again at the next step.
+- The DeepSeek writer model is now `deepseek-v4.1-flash:1214-cloud` (run
+  `ollama pull deepseek-v4.1-flash:1214-cloud`). Picks already saved in `models.json` are not changed.
+
 ### Editor desk
 
 - Every decision is made on the list. Each row on Today, Held, Published, and a city's Items page

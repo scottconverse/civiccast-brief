@@ -37,7 +37,7 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is many times slo
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $Repo = 'scottconverse/civiccast-brief'
-$WriterModel = 'deepseek-v4.1-flash:1017-cloud'
+$WriterModel = 'deepseek-v4.1-flash:1214-cloud'
 $FfmpegZip = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
 $ToolsDir = Join-Path $env:LOCALAPPDATA 'CivicCastBrief'
 $script:Missing = @()
