@@ -37,7 +37,18 @@ def buttons(page: str, slug: str, item_id: int) -> list[str]:
     return BUTTON.findall(row(page, slug, item_id))
 
 
+def with_hash(app, pick: str) -> str:
+    """The pick as the page sends it: with the hash of the story's text."""
+    slug, _, rest = pick.partition(":")
+    if pick.count(":") != 2:
+        return pick
+    desk = app.state.hub.ensure(slug)
+    item = desk.store.get_item(int(rest.split(":")[0])) if desk else None
+    return f"{pick}:{item.content_hash[:16] if item else '0' * 16}"
+
+
 def press(client, app, action: str, picks: list[str], view: str = "today", **where):
+    picks = [with_hash(app, pick) for pick in picks]
     return client.post(
         f"/stories/{action}",
         data={"token": app.state.hub.token, "view": view, "pick": picks, **where},
@@ -189,6 +200,29 @@ def test_partial_failure_and_stale_rows_are_named_and_the_rest_go_through(tmp_pa
         assert status(alpha, stale) == "published"
         assert status(bravo, broken) == "review"
         assert told == []  # the only change was never public
+
+
+def test_publish_refuses_text_that_changed_after_the_page_was_shown(tmp_path, monkeypatch):
+    cities, alpha, _ = two_cities(tmp_path)
+    item = add_item(alpha, "Waiting one", meeting_id="w")
+    app = hub_app(tmp_path, monkeypatch, cities)
+    with anon(app) as client:
+        sign_up(client, app)
+        shown = re.search(r'name="pick" value="([^"]+)"', client.get("/").text)
+        assert shown is not None
+        with sqlite3.connect(alpha) as conn:  # a weekly run writes a new text
+            conn.execute("UPDATE items SET title = title || ' new', script = script || ' new'")
+            conn.execute(
+                'UPDATE items SET article = replace(article, \'"dek":"\', \'"dek":"New \')'
+            )
+        reply = press(client, app, "publish", [shown[1]])
+        page = unescape(client.get(reply.headers["location"]).text)
+        assert "its text changed after this page was shown" in page
+        assert status(alpha, item) == "review"
+        again = re.search(r'name="pick" value="([^"]+)"', page)
+        assert again is not None and again[1] != shown[1]
+        press(client, app, "publish", [again[1]])
+        assert status(alpha, item) == "published"
 
 
 def test_a_press_the_state_does_not_allow_changes_nothing(tmp_path, monkeypatch):

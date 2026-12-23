@@ -56,7 +56,9 @@ _STATE_WORDS: Final = {
     "killed": "killed",
 }
 
-_PICK: Final = re.compile(r"^([a-z0-9_-]+):([0-9]{1,18}):(review|held|published|killed)$")
+_PICK: Final = re.compile(
+    r"^([a-z0-9_-]+):([0-9]{1,18}):(review|held|published|killed):([0-9a-f]{16})$"
+)
 
 
 @dataclass
@@ -81,7 +83,7 @@ class ListRow:
 
     @property
     def pick(self) -> str:
-        return f"{self.key}:{self.item.status}"
+        return f"{self.key}:{self.item.status}:{self.item.content_hash[:16]}"
 
     @property
     def headline(self) -> str:
@@ -124,7 +126,7 @@ def city_rows(slug: str, city: str, store: Any) -> dict[str, list[ListRow]]:
 def next_anchor(before: Sequence[ListRow], after: Sequence[ListRow], picks: Sequence[str]) -> str:
     """The row to land on after a press: the first pressed row if it is still where it was,
     else the next row that is, else the one before it. Empty when there is none."""
-    keys = {pick.rsplit(":", 1)[0] for pick in picks}
+    keys = {pick.rsplit(":", 2)[0] for pick in picks}
     start = next((number for number, row in enumerate(before) if row.key in keys), None)
     if start is None:
         return ""
@@ -157,8 +159,8 @@ class Outcome:
 def run_batch(desk_for: Callable[[str], Any | None], action: str, picks: Sequence[str]) -> Outcome:
     """Do one press on every picked story, each through its own city's desk.
 
-    ``picks`` are ``slug:id:shown_status``. A story that is no longer in the state the page
-    showed is left alone. One story's failure is its own; the rest still go through. Each city
+    ``picks`` are ``slug:id:shown_status:shown_text_hash``. A story whose state or text is no
+    longer what the page showed is left alone. One story's failure is its own; the rest still go through. Each city
     whose public pages changed is told once, after the batch.
     """
     outcome = Outcome(action, nothing_ticked=not picks)
@@ -184,6 +186,12 @@ def run_batch(desk_for: Callable[[str], Any | None], action: str, picks: Sequenc
                 outcome.failed.append(
                     f"{name}: it changed after this page was shown (it is now "
                     f"{_STATE_WORDS[item.status]}). Nothing was changed."
+                )
+                continue
+            if action == "publish" and item.content_hash[:16] != match[4]:
+                outcome.failed.append(
+                    f"{name}: its text changed after this page was shown. Read it again. "
+                    "Nothing was changed."
                 )
                 continue
             if item.status not in ALLOWED_FROM[action]:

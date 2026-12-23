@@ -1211,9 +1211,14 @@ def make_hub_app(
                 "That list is not known. Reload the desk and try again.\n", status_code=400
             )
         picks = [str(value) for value in raw.getlist("pick")]
-        before = hub.press_rows(view, city, tab)
-        outcome = listing.run_batch(hub.desk_app, action, picks)
-        anchor = listing.next_anchor(before, hub.press_rows(view, city, tab), picks)
+
+        def press() -> tuple[listing.Outcome, str]:
+            before = hub.press_rows(view, city, tab)
+            done = listing.run_batch(hub.desk_app, action, picks)
+            return done, listing.next_anchor(before, hub.press_rows(view, city, tab), picks)
+
+        # Off the event loop, so a city's locked file never stops the other pages.
+        outcome, anchor = await run_in_threadpool(press)
         params = {"tab": tab, "city": "" if view == "city" else city, "show": show}
         params["done"] = hub.flashes.put(outcome)
         path = {"today": "/", "city": f"/c/{city}/"}.get(view, f"/{view}")
