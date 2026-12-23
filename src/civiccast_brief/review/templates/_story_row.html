@@ -52,7 +52,7 @@
         <span class="status {{ tag_class }}">{{ tag }}</span>
         <span>{{ row.city }}</span><span>&middot;</span>
         <span class="row-body" title="{{ row.item.body }}">{{ row.item.body or "Meeting body" }}</span><span>&middot;</span>
-        <span>{{ row.item.meeting_date }}</span>
+        <span class="row-date" title="{{ row.item.meeting_date }}">{{ row.item.meeting_date }}</span>
       </p>
       <h2 class="row-title"><a href="{{ row.read_url }}">{{ row.headline }}</a></h2>
       <p class="row-reason">

@@ -318,7 +318,8 @@
     .queue-tools .tabs { margin: 0; }
 
     /* The one story row, on every list */
-    .story-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+    /* One long line in a row must never widen the page and push the buttons off it. */
+    .story-list { contain: inline-size; list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
     .story-row { border-bottom: 1px solid var(--line); border-left: 3px solid transparent; scroll-margin-top: 4rem; }
     .story-row.is-next { background: var(--side); border-left-color: var(--ink); }
     .story-row.is-open { border-left-color: var(--ink); }
@@ -327,7 +328,7 @@
     .row-text { min-width: 0; }
     .row-meta { display: flex; flex-wrap: nowrap; white-space: nowrap; gap: .1rem .45rem; align-items: center; color: var(--ink-2); font-size: .8rem; line-height: 1.3; margin: 0; }
     .row-meta > span { flex: none; }
-    .row-meta > .row-body { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .row-meta > .row-body, .row-meta > .row-date { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .row-meta .status, .row-meta .next-tag { padding-top: 0; padding-bottom: 0; margin: 0; }
     .row-title { font-size: 1.02rem; line-height: 1.25; margin: .1rem 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
     .row-title a { text-decoration: none; }
