@@ -581,7 +581,7 @@ def _skill(args: argparse.Namespace) -> int:
             )
         fell_back = run.model and run.model != args.model
         receipt = (
-            f", model {run.model} fallback_from=claude:{args.model} reason=usage_limit"
+            f", model {run.model} fallback_from=claude:{args.model} reason={run.fallback_reason}"
             if fell_back
             else ""
         )

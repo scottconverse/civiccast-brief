@@ -490,7 +490,7 @@ A model pick is `provider:model`. `claude:<model>` runs `claude -p` on a Claude 
 from that process, so no API key is used. `ollama:<model>` runs through Ollama at
 `127.0.0.1:11434`. The five tasks are `recap`, `judge`, `article`, `script` and `roundup`. Out of
 the box City Council uses `claude:claude-opus-5-5` and every other body uses
-`ollama:deepseek-v4.1-flash:1017-cloud`.
+`ollama:deepseek-v4.1-flash:1214-cloud`.
 
 A meeting's story is written by the report-local-news skill, which runs the `claude` CLI in its
 own folder; `article skill --model` picks the CLI model or alias (default `opus`).

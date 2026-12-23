@@ -70,7 +70,7 @@ Brief, so nothing is installed for them. Add `-Diarize` for speaker diarization 
 | Python 3.12 and `uv` | everything | `uv sync` installs the project. |
 | `ffmpeg` on PATH | audio, Granicus audio | |
 | The `browser` extra (Playwright) | cities read in Chrome: Laserfiche WebLink and some city sites | `install.ps1` installs it. With a manual setup run `uv sync --extra browser`. Chrome itself must be installed. |
-| Ollama at `127.0.0.1:11434` with the writer model | recap, script | The default model is `deepseek-v4.1-flash:1017-cloud`. Pass `--model` to use another. City Council's built-in pick is `claude:claude-opus-5-5`, so a Claude sign-in is also needed for it. |
+| Ollama at `127.0.0.1:11434` with the writer model | recap, script | The default model is `deepseek-v4.1-flash:1214-cloud`. Pass `--model` to use another. City Council's built-in pick is `claude:claude-opus-5-5`, so a Claude sign-in is also needed for it. |
 | Claude Code, signed in to a Claude subscription | the weekly story (`article skill`) | The report-local-news skill runs the `claude` CLI. `article skill --model` picks the CLI model or alias (default `opus`). |
 | yt-dlp, installed by CivicCast Brief | YouTube capture | Run `python -m civiccast_brief tools --test-video <URL>` once, with any public YouTube meeting video that has captions. It installs yt-dlp into `~/.civiccast-brief/record/runtimes/yt-dlp` and makes it active only after it fetches that video's captions. Not needed for a Granicus city. |
 | The `diarize` extra and cached pyannote model | `--diarize` only | Prepare the model cache from the Windows account that runs the weekly job. Without diarization the run can still name speakers from the roll call and records. See [Speaker model cache](../ops/README.md#speaker-model-cache). |
@@ -273,18 +273,18 @@ The screen checks each field, names the one that is wrong, and keeps what you ty
 
 Go to **Models** in the desk. Each task (recap, judge, article, script, roundup)
 has a default model, and any body can use a different one. Out of the box, City Council uses Claude
-and every other body uses DeepSeek (`deepseek-v4.1-flash:1017-cloud` through Ollama). The desk
+and every other body uses DeepSeek (`deepseek-v4.1-flash:1214-cloud` through Ollama). The desk
 saves the picks to `cities/yourcity/models.json`:
 
 ```json
 {
   "format": 1,
   "tasks": {
-    "recap":   {"default": "ollama:deepseek-v4.1-flash:1017-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}},
-    "judge":   {"default": "ollama:deepseek-v4.1-flash:1017-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}},
-    "article": {"default": "ollama:deepseek-v4.1-flash:1017-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}},
-    "script":  {"default": "ollama:deepseek-v4.1-flash:1017-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}},
-    "roundup": {"default": "ollama:deepseek-v4.1-flash:1017-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}}
+    "recap":   {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}},
+    "judge":   {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}},
+    "article": {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}},
+    "script":  {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}},
+    "roundup": {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}}
   }
 }
 ```
@@ -297,11 +297,16 @@ apply. Code gets a writer for a task with
 prompt and returns the text and a receipt (provider, model, seconds).
 
 When a `claude` pick fails because the subscription is out of allowance ("hit your ... limit",
-"usage limit", "out of usage credits", "rate limit", "429", "quota"), the same step runs once more on
-DeepSeek through Ollama (`deepseek-v4.1-flash:1017-cloud`), for both one-shot calls and the article
-skill. The receipt then says `provider=ollama` with `fallback_from=claude:<model> reason=usage_limit`,
-and later Claude calls in the same process go straight to DeepSeek until the message's reset time
-(or an hour). Any other Claude failure still fails as before.
+"usage limit", "out of usage credits", "rate limit", "429", "quota") or because Claude is signed out
+("Failed to authenticate", "OAuth session expired", "OAuth token has expired" or "been revoked",
+"Not logged in", "Please run /login", "Invalid authentication credentials"), the same step runs once
+more on DeepSeek through Ollama (`deepseek-v4.1-flash:1214-cloud`), for both one-shot calls and the
+article skill. The receipt then says `provider=ollama` with `fallback_from=claude:<model>` and
+`reason=usage_limit` or `reason=signed_out` (the article skill's log line says
+`model deepseek-v4.1-flash:1214-cloud fallback_from=...`). After a usage limit, later Claude calls in
+the same process go straight to DeepSeek until the message's reset time (or an hour). After a
+sign-out, the next step tries Claude again; run `claude auth login` to sign back in. Any other Claude
+failure still fails as before.
 
 ## 2. The roster fills itself from the records
 
