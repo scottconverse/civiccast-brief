@@ -505,7 +505,7 @@ def test_a_source_added_to_a_paragraph_of_the_run_is_the_runs(published) -> None
     run = load_recap(path)
     named = Claim(RECAP.claims[0].id, "", "Mayor Lee opened the meeting.", "0:01:05", "I am Lee")
     save_recap(replace(run, claims=(*run.claims, named)), path)
-    published.edit(lambda a: a["sections"][0]["paragraphs"][0]["claim_ids"].append(named.id))
+    published.edit(lambda a: a["sections"][0]["paragraphs"][0]["cites"].append(named.id))
     assert published.build() == ([OLD_LINE, named.text], [[OLD_LINE, named.text]])
 
 
