@@ -87,7 +87,13 @@ from civiccast_brief.script.writer import (
     save_script,
 )
 from civiccast_brief.site.build import is_site_output
-from civiccast_brief.site.model import CITY_FILE, ROSTER_FILE, SLUG_MAX_LENGTH, STORIES_DIR
+from civiccast_brief.site.model import (
+    CITY_FILE,
+    EPISODES_KEY,
+    ROSTER_FILE,
+    SLUG_MAX_LENGTH,
+    STORIES_DIR,
+)
 from civiccast_brief.weekly import rosterfill
 from civiccast_brief.weekly.choose import choose_runs
 from civiccast_brief.weekly.docbrief import (
@@ -1915,10 +1921,11 @@ def _drop_unpublished_stories(
 
 
 def _take_story_out(state: State, path: Path, meeting_id: str) -> bool:
-    """Remove the copy of its story from an episode's file. Whether it had one."""
-    episode = json.loads(path.read_text(encoding="utf-8"))
-    if not episode.pop("article", None):
+    """Remove the copy of its story from an episode's file. Whether it had one that can be read."""
+    if not _carries_story(path):
         return False
+    episode = json.loads(path.read_text(encoding="utf-8"))
+    del episode["article"]
     text = json.dumps(episode, indent=2, ensure_ascii=False) + "\n"
     path.write_text(text, encoding="utf-8", newline="\n")
     state.data["story_from"].pop(meeting_id, None)
@@ -2226,7 +2233,7 @@ def _drop_left_out(
     if not left_out.is_file():
         return []
     said: dict[str, str] = json.loads(left_out.read_text(encoding="utf-8"))
-    log = []
+    log = _name_lost_episodes(site, state, said)
     for _, meta in items:
         meeting_id = str(meta.get("meeting_id"))
         name = f"{STORIES_DIR}/{slug(meeting_id)}.json"
@@ -2247,6 +2254,30 @@ def _drop_left_out(
         log.append((f"{meeting_id}: {line}", True))
     if log:
         state.save()
+    return log
+
+
+def _name_lost_episodes(
+    site: Site, state: State, said: Mapping[str, str]
+) -> list[tuple[str, bool]]:
+    """Name each episode file the site build could not use, as a failure: its page is gone. The
+    state then no longer says the episode is on the site, so the desk says why it is not, and
+    every publish builds the file again. The file itself stays, so a run that cannot build it
+    again reports it again."""
+    log: list[tuple[str, bool]] = []
+    built: dict[str, str] = state.data["built"]
+    for key, why in said.items():
+        if not key.startswith(EPISODES_KEY):
+            continue
+        file = key.removeprefix(EPISODES_KEY)
+        owners = [meeting_id for meeting_id, name in built.items() if f"{name}.json" == file]
+        for meeting_id in owners:
+            state.data["built_from"].pop(meeting_id, None)
+            # The copy of the story on that page went with it.
+            _take_story_out(state, site.episodes / file, meeting_id)
+            log.append((f"{meeting_id}: its episode is not on the site: {why}", True))
+        if not owners:
+            log.append((f"{file}: this episode is not on the site: {why}", True))
     return log
 
 

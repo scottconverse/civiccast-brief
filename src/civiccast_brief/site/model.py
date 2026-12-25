@@ -11,6 +11,7 @@ and reported together, so one bad file does not hide the others.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, replace
 from datetime import date, datetime
@@ -27,6 +28,8 @@ CITY_FILE = "city.json"
 ROSTER_FILE = "roster.json"
 #: Folder (inside the episodes directory) of stories that have no episode yet.
 STORIES_DIR = "stories"
+#: How an episode file that cannot be used is named in ``excluded``: this, then the file's name.
+EPISODES_KEY = "episodes/"
 #: The longest id the site accepts: an episode and a story id is a public address and a media key.
 SLUG_MAX_LENGTH = 80
 #: The most characters of a claim's text and of its quote.
@@ -276,7 +279,7 @@ class SiteInput:
     episodes: tuple[Episode, ...]
     """Approved episodes, newest first."""
     excluded: tuple[tuple[str, str], ...]
-    """(episode id, reason) for each file that was valid but not approved."""
+    """(name, reason) for each file, or story in a file, that is not used (load_site_input)."""
     stories: tuple[Story, ...] = ()
     """Approved stories with no episode of the same id, newest first."""
     merged_stories: tuple[str, ...] = ()
@@ -384,7 +387,9 @@ class _Checker:
 
     def number(self, data: dict[str, Any], key: str, *, positive: bool = True) -> float | None:
         value = data.get(key)
-        if isinstance(value, bool) or not isinstance(value, int | float):
+        # Python reads NaN and Infinity from JSON as numbers.
+        number = isinstance(value, int | float) and not isinstance(value, bool)
+        if not number or not math.isfinite(value):
             self.fail(key, "must be a number")
             return None
         if positive and value <= 0:
@@ -396,9 +401,11 @@ class _Checker:
 def load_site_input(directory: Path) -> SiteInput:
     """Read ``city.json`` and every other ``*.json`` file in ``directory``.
 
-    Raises InputError listing every problem. Episodes that are valid but not approved are returned
-    in ``excluded`` and are not in ``episodes``. A story that cannot be used costs only that story:
-    ``excluded`` has it as "stories/<file>", or as "<file>" when it is in an episode's, with why.
+    Raises InputError listing every problem of ``city.json``. Episodes that are valid but not
+    approved are returned in ``excluded`` and are not in ``episodes``. A file that cannot be used
+    costs only its own page: ``excluded`` has an episode's as "episodes/<file>", a story's as
+    "stories/<file>", and a story inside an episode's file as "<file>", with why. When that leaves
+    no page at all it is an InputError, so a fault in every file cannot empty a site.
     """
     if not directory.is_dir():
         raise InputError([f"{directory}: not a directory"])
@@ -408,36 +415,46 @@ def load_site_input(directory: Path) -> SiteInput:
         raise InputError([f"{city_path}: city.json is required in the episodes directory"])
     city = _load_city(city_path, directory, problems)
 
+    if problems:
+        raise InputError(problems)
+
     approved: list[Episode] = []
     excluded: list[tuple[str, str]] = []
+    #: Each episode file that cannot be used, with why.
+    unusable: list[tuple[str, str]] = []
     seen_ids: dict[str, str] = {}
     #: Why the story in an episode's file cannot be used, by episode id.
     bad_stories: dict[str, str] = {}
     for path in sorted(directory.glob("*.json")):
         if path.name in (CITY_FILE, ROSTER_FILE):
             continue
-        episode = _load_episode(path, problems, bad_stories)
+        name = f"{EPISODES_KEY}{path.name}"
+        faults: list[str] = []
+        episode = _load_episode(path, faults, bad_stories)
         if episode is None:
+            said = (
+                fault.removeprefix(f"{path}: ").removeprefix(f"{path.name}: ") for fault in faults
+            )
+            unusable.append((name, "; ".join(said)))
             continue
         if episode.id in seen_ids:
-            problems.append(
-                f"{path.name}: id {episode.id!r} is also used by {seen_ids[episode.id]}"
-            )
+            why = f"id {episode.id!r} is also used by {seen_ids[episode.id]}"
+            unusable.append((name, why))
+            continue
+        if episode.city != city.slug:
+            why = f"city {episode.city!r} does not match city.json ({city.slug!r})"
+            unusable.append((name, why))
             continue
         seen_ids[episode.id] = path.name
-        if episode.city != city.slug:
-            problems.append(
-                f"{path.name}: city {episode.city!r} does not match city.json ({city.slug!r})"
-            )
-            continue
         if episode.approved_by:
             approved.append(episode)
         else:
             excluded.append((episode.id, "not approved"))
 
-    if problems:
-        raise InputError(problems)
     stories = _load_stories(directory / STORIES_DIR, city, excluded)
+    if unusable and not approved and not stories:
+        raise InputError([f"{name}: {why}" for name, why in unusable])
+    excluded += unusable
     approved.sort(key=lambda item: (item.published, item.meeting_date, item.id), reverse=True)
     approved, alone, merged = _merge_stories(approved, stories)
     # The story's own file, when it has a good one, takes the place of the copy in the episode.

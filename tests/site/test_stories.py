@@ -254,6 +254,25 @@ def test_one_bad_story_file_costs_that_story_and_never_the_site(tmp_path: Path, 
     assert "left out stories/bad.json: " in capsys.readouterr().out
 
 
+def test_one_bad_episode_file_costs_that_episode_and_its_story_stays(tmp_path: Path) -> None:
+    from civiccast_brief.site.cli import main
+
+    lost = "2026-10-20-example-council"
+    episodes = _episodes(tmp_path, story_id=lost)
+    page = episodes / f"ep-{lost}.json"
+    data = json.loads(page.read_text("utf-8"))
+    page.write_text(json.dumps({**data, "script": ""}), "utf-8")
+    left_out, out = tmp_path / "left-out.json", tmp_path / "site"
+    argv = ["build", "--episodes", str(episodes), "--out", str(out), "--base-url", BASE_URL]
+    assert main([*argv, "--left-out", str(left_out)]) == 0
+
+    said = json.loads(left_out.read_text("utf-8"))
+    assert said[f"episodes/{page.name}"] == "script is required"
+    assert not (out / "episodes" / lost).exists()
+    assert (out / "episodes" / "2026-10-06-example-sample" / "index.html").is_file()
+    assert (out / "stories" / lost / "index.html").is_file()
+
+
 def test_a_story_with_its_own_claims_brings_them_to_its_episode(tmp_path: Path) -> None:
     episodes = _episodes(tmp_path, story_id="2026-10-20-example-council")
     path = episodes / "stories" / "2026-10-20-example-council.json"

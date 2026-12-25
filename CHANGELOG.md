@@ -94,6 +94,11 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   the episode's page still shows an older version, the log and the desk say that. A long
   paragraph that rests on one source no longer makes such a file: its source text is cut after a
   whole sentence.
+- One episode file the site cannot use costs that episode's page only, not the whole site build. Its
+  story still has a page of its own. The log names the episode, with why, as a failure of the run,
+  the desk says it is not on the site, and every publish builds the file again. `site build` lists it
+  in `--left-out` as `episodes/<file>`. When no page at all would be left, the build is refused, so a
+  fault in every file cannot empty a site.
 - A meeting that failed, was still waiting, or was cut off by the time budget is no longer dropped
   when its date leaves the run's window. The next runs look for it again, for 21 days after the run
   that first left it unfinished and at most 3 attempts (waiting is not an attempt). Then the log

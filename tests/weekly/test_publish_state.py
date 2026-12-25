@@ -365,6 +365,56 @@ def test_a_story_left_out_of_its_episode_is_off_the_site_until_it_can_be_used(
     assert W.in_build(state, desk.settings.site, "article", meeting) == "a1"
 
 
+@pytest.mark.parametrize("broken", [False, True])
+@pytest.mark.parametrize(("meeting", "group"), [(EPISODE, "meetings"), (ROUNDUP, "roundups")])
+def test_an_episode_the_site_cannot_use_is_a_failure_and_is_built_again(
+    desk, monkeypatch, meeting, group, broken
+):
+    desk.meeting(meeting, group)
+    desk.publish(("episode", meeting, "h1"), ("article", meeting, "a1"))
+    page = f"ep-{W.slug(meeting)}.json"
+    build = desk._build
+
+    def left_out(argv) -> int:
+        if broken:
+            (desk.settings.site.episodes / page).write_text("{not json", encoding="utf-8")
+        target = Path(argv[argv.index("--left-out") + 1])
+        target.write_text(json.dumps({f"episodes/{page}": "script is required"}), "utf-8")
+        return build(argv)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(desk, "_build", left_out)
+        report = desk.run()
+    assert report.site_built
+    assert report.problems == [f"{meeting}: its episode is not on the site: script is required"]
+    state, site = State(desk.work / STATE_NAME), desk.settings.site
+    assert W.in_build(state, site, "episode", meeting) is None
+    # A meeting's story has a page of its own; a roundup's was on the lost page.
+    assert W.in_build(state, site, "article", meeting) == ("a1" if group == "meetings" else None)
+
+    assert desk.run().failed == 0
+    state = State(desk.work / STATE_NAME)
+    assert W.in_build(state, site, "episode", meeting) == "h1"
+    assert W.in_build(state, site, "article", meeting) == "a1"
+
+
+def test_a_left_out_page_that_no_item_owns_is_reported_too(desk, monkeypatch):
+    desk.meeting(EPISODE)
+    desk.publish(("episode", EPISODE, "h1"))
+    _leave_out(desk, monkeypatch, **{"episodes/by-hand.json": "not valid JSON"})
+    assert desk.run().problems == ["by-hand.json: this episode is not on the site: not valid JSON"]
+
+
+def test_a_broken_page_does_not_stop_a_killed_story_from_leaving_the_site(desk):
+    desk.meeting(EPISODE)
+    desk.publish(("episode", EPISODE, "h1"), ("article", EPISODE, "a1"))
+    desk.run()
+    page = desk.settings.site.episodes / f"ep-{W.slug(EPISODE)}.json"
+    page.write_text("{not json", encoding="utf-8")
+    desk.publish(("episode", EPISODE, "h1"))
+    assert desk.run().site_built
+
+
 def test_an_edited_roundup_story_that_cannot_be_added_says_the_old_one_is_still_online(desk):
     desk.meeting(ROUNDUP, "roundups")
     desk.publish(("episode", ROUNDUP, "h1"), ("article", ROUNDUP, "a1"))

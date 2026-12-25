@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from site_support import FIXTURES
 
-from civiccast_brief.site.model import InputError, load_site_input
+from civiccast_brief.site.model import InputError, SiteInput, load_site_input
 from civiccast_brief.site.timecode import clock, iso_duration, parse_seconds, timecode, vtt_time
 
 
@@ -19,6 +19,13 @@ def _episode(path: Path) -> dict:
 
 def _write(directory: Path, name: str, data: dict) -> None:
     (directory / name).write_text(json.dumps(data), encoding="utf-8")
+
+
+def _left_out(directory: Path, name: str) -> tuple[SiteInput, str]:
+    """The site without one bad episode file, and why that file was left out."""
+    site = load_site_input(directory)
+    assert site.episodes, "the other episodes stay"
+    return site, dict(site.excluded)[f"episodes/{name}"]
 
 
 def test_fixture_loads_approved_episodes_newest_first_and_excludes_unapproved() -> None:
@@ -62,9 +69,9 @@ def test_script_tags_must_name_a_speaker(episodes_dir: Path) -> None:
     data = _episode(path)
     data["script"] = "[S1] Fine.\nNo tag on this line."
     _write(episodes_dir, path.name, data)
-    with pytest.raises(InputError) as caught:
-        load_site_input(episodes_dir)
-    assert any("line 2 must start with a speaker tag" in p for p in caught.value.problems)
+    site, why = _left_out(episodes_dir, path.name)
+    assert "line 2 must start with a speaker tag" in why
+    assert [e.id for e in site.episodes] == ["2026-10-20-example-council"]
 
 
 def test_every_problem_is_reported_together(episodes_dir: Path) -> None:
@@ -76,9 +83,7 @@ def test_every_problem_is_reported_together(episodes_dir: Path) -> None:
     data["recap"]["claims"][1]["timestamp"] = "0:99:00"
     data["video_url"] = "javascript:alert(1)"
     _write(episodes_dir, path.name, data)
-    with pytest.raises(InputError) as caught:
-        load_site_input(episodes_dir)
-    problems = "\n".join(caught.value.problems)
+    _site, problems = _left_out(episodes_dir, path.name)
     assert "published must include a timezone offset" in problems
     assert "meeting_date must be a date" in problems
     assert "bytes must be greater than zero" in problems
@@ -106,15 +111,15 @@ def test_episode_must_match_the_city(episodes_dir: Path) -> None:
     data = _episode(path)
     data["city"] = "elsewhere"
     _write(episodes_dir, path.name, data)
-    with pytest.raises(InputError, match="does not match city.json"):
-        load_site_input(episodes_dir)
+    assert "does not match city.json" in _left_out(episodes_dir, path.name)[1]
 
 
-def test_duplicate_episode_ids_are_refused(episodes_dir: Path) -> None:
+def test_the_second_file_of_one_episode_id_is_left_out(episodes_dir: Path) -> None:
     source = _episode(episodes_dir / "ep-2026-10-06-example-sample.json")
-    _write(episodes_dir, "copy-of-sample.json", source)
-    with pytest.raises(InputError, match="is also used by"):
-        load_site_input(episodes_dir)
+    _write(episodes_dir, "ep-copy-of-sample.json", source)
+    site, why = _left_out(episodes_dir, "ep-copy-of-sample.json")
+    assert "is also used by ep-2026-10-06-example-sample.json" in why
+    assert len(site.episodes) == 2
 
 
 def test_approval_needs_a_name(episodes_dir: Path) -> None:
@@ -122,13 +127,28 @@ def test_approval_needs_a_name(episodes_dir: Path) -> None:
     data = _episode(path)
     del data["approved_by"]
     _write(episodes_dir, path.name, data)
-    with pytest.raises(InputError, match="approved_by is required"):
-        load_site_input(episodes_dir)
+    assert "approved_by is required" in _left_out(episodes_dir, path.name)[1]
 
 
 def test_invalid_json_is_reported_with_its_file(episodes_dir: Path) -> None:
     (episodes_dir / "broken.json").write_text("{not json", encoding="utf-8")
-    with pytest.raises(InputError, match="broken.json: not valid JSON"):
+    site, why = _left_out(episodes_dir, "broken.json")
+    assert why.startswith("not valid JSON")
+    assert len(site.episodes) == 2
+
+
+def test_a_size_that_is_no_number_costs_that_episode_only(episodes_dir: Path) -> None:
+    path = episodes_dir / "ep-2026-10-06-example-sample.json"
+    data = _episode(path)
+    data["audio"]["bytes"] = float("nan")
+    _write(episodes_dir, path.name, data)
+    assert _left_out(episodes_dir, path.name)[1] == "bytes must be a number"
+
+
+def test_a_site_with_no_usable_episode_or_story_is_refused_not_emptied(episodes_dir: Path) -> None:
+    for path in episodes_dir.glob("ep-*.json"):
+        path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(InputError, match="not valid JSON"):
         load_site_input(episodes_dir)
 
 
