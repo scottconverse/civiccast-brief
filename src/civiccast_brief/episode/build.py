@@ -277,14 +277,19 @@ def site_claims(evidence: Recap) -> list[dict[str, str]]:
 
 
 def _evidence_of(
-    article_dir: Path, meeting_dir: Path, recap: Recap, article: Article
+    article_dir: Path, meeting_dir: Path, recap: Recap, article: Article, by_person: bool
 ) -> tuple[Recap, bool]:
     """The claims that belong to this text, and whether a skill story's are among them: those
-    saved with it, else the ones it cites from the run's own story and from the meeting's recap."""
+    saved with it, else the ones it cites from the run's own story and from the meeting's recap.
+
+    A text no person published is the run's, so it gets the run's claims as they are: one that is
+    on the site already must build again with all its sources."""
     try:
         return cited_recap(load_recap(article_dir / "story-recap.json"), article), False
     except (OSError, ValueError, KeyError, TypeError):
         pass  # not a redraft, or one from before its claims were saved with it
+    if not by_person:
+        return _story_recap(meeting_dir, recap)
     own = _claims_of_run(meeting_dir, recap, article)
     taken = {claim.id for claim in own}
     rest = [claim for claim in cited_recap(recap, article).claims if claim.id not in taken]
@@ -329,9 +334,14 @@ def _claims_of_run(meeting_dir: Path, recap: Recap, article: Article) -> tuple[C
     for ours in article.paragraphs:
         for theirs in ran.paragraphs:
             shared = (set(ours.claim_ids) & set(theirs.claim_ids)) - kept
-            if shared and SequenceMatcher(None, ours.text, theirs.text).ratio() >= SAME_PARAGRAPH:
+            if shared and _likeness(ours.text, theirs.text) >= SAME_PARAGRAPH:
                 kept |= shared
     return tuple(claim for claim in evidence.claims if claim.id in kept)
+
+
+def _likeness(one: str, other: str) -> float:
+    # Without autojunk=False, common letters do not count in a text of 200 characters or more.
+    return SequenceMatcher(None, one, other, autojunk=False).ratio()
 
 
 def _story_recap(meeting_dir: Path, recap: Recap) -> tuple[Recap, bool]:
@@ -372,13 +382,15 @@ def _article(
             _verify_export_hash(meta, article=json.loads(article_path.read_text(encoding="utf-8")))
         pages = load_documents(documents) if documents.exists() else None
         people = _people_of(documents.parent, documents)
-        evidence, skill_story = _evidence_of(article_dir, documents.parent, recap, article)
         checked = meta.get("checks_passed")
         if checked is None:
             # Earlier desk exports recorded this approval in the publisher field.
             checked = meta.get("published_by") == "auto-publish (checks passed)"
         # A person who read the story and pressed Publish has the last word on this exact text.
         by_person = published_by_person(meta.get("published_by"))
+        evidence, skill_story = _evidence_of(
+            article_dir, documents.parent, recap, article, by_person
+        )
         decided = checked or by_person
         if not (content_hash and decided):
             # A story with no person or no hash on record still needs a factual check.

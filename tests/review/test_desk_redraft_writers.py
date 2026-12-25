@@ -466,6 +466,28 @@ def test_an_edit_of_the_runs_own_story_keeps_its_evidence(published) -> None:
     assert published.build() == ([OLD_LINE], [[OLD_LINE]])
 
 
+LONG_LINE = (
+    "Larsen told the Nederland Board of Trustees meeting that room would have to be found in the "
+    "general, wastewater and water treatment funds. The board took no vote on the purchase at the "
+    "regular meeting."
+)
+
+
+def test_one_changed_word_in_a_long_paragraph_keeps_its_source(published) -> None:
+    ran = json.loads(story((LONG_LINE, ["s01"]), headline="Old story"))
+    (published.folder / "article.json").write_text(json.dumps(ran), "utf-8")
+    edited = LONG_LINE.replace("Larsen", "changed")
+    published.edit(lambda a: a["sections"][0]["paragraphs"][0].update(text=edited))
+    assert published.build() == ([OLD_LINE], [[OLD_LINE]])
+
+
+def test_a_story_that_published_itself_is_built_again_as_it_was(published) -> None:
+    """Superior and a roundup, Dec 2026: the run folder's story had changed since."""
+    new = json.loads(story(("Trustees hired a town engineer.", ["s02"]), headline="New"))
+    (published.folder / "article.json").write_text(json.dumps(new), "utf-8")
+    assert published.build() == ([OLD_LINE], [[OLD_LINE]])
+
+
 def test_a_text_never_gets_the_claims_of_another_story_and_still_builds(published) -> None:
     published.edit(lambda a: a.update(headline="Edited", votes=[{**VOTE, "claim_id": "s01"}]))
     # The run was made again: its new story has other claims under the same ids.
