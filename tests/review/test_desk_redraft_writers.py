@@ -498,6 +498,17 @@ def test_the_runs_story_a_person_published_keeps_every_fact_of_the_run(published
     assert published.build() == (facts, [[OLD_LINE], [ANNEXED]])
 
 
+def test_a_source_added_to_a_paragraph_of_the_run_is_the_runs(published) -> None:
+    """Longmont, Nov 17 2026: m5-c08 was one fact in the roundup and another in its recap, and
+    the page would have shown the recap's."""
+    path = published.folder / "story-recap.json"
+    run = load_recap(path)
+    named = Claim(RECAP.claims[0].id, "", "Mayor Lee opened the meeting.", "0:01:05", "I am Lee")
+    save_recap(replace(run, claims=(*run.claims, named)), path)
+    published.edit(lambda a: a["sections"][0]["paragraphs"][0]["claim_ids"].append(named.id))
+    assert published.build() == ([OLD_LINE, named.text], [[OLD_LINE, named.text]])
+
+
 def test_a_story_that_published_itself_is_built_again_as_it_was(published) -> None:
     """Superior and a roundup, Dec 2026: the run folder's story had changed since."""
     new = json.loads(story(("Trustees hired a town engineer.", ["s02"]), headline="New"))

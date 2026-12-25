@@ -323,8 +323,8 @@ def _claims_of_run(meeting_dir: Path, recap: Recap, article: Article) -> tuple[C
     """The claims of the run's own story that ``article``, that story or an edit of it, cites.
 
     The run may have been made again since, with other claims under the same ids. So a claim counts
-    only for a paragraph close to one of the run's that cites it too, or for the same vote or
-    quote."""
+    only in a paragraph close to one of the run's that shares a claim with it, or for the same vote
+    or quote. Such a paragraph's other claims are the run's too, added in an edit."""
     evidence, found = _story_recap(meeting_dir, recap)
     if not found:
         return ()
@@ -336,9 +336,11 @@ def _claims_of_run(meeting_dir: Path, recap: Recap, article: Article) -> tuple[C
     kept |= {quote.claim_id for quote in article.quotes if quote in ran.quotes}
     for ours in article.paragraphs:
         for theirs in ran.paragraphs:
-            shared = (set(ours.claim_ids) & set(theirs.claim_ids)) - kept
-            if shared and _likeness(ours.text, theirs.text) >= SAME_PARAGRAPH:
-                kept |= shared
+            shared = set(ours.claim_ids) & set(theirs.claim_ids)
+            if not shared or kept.issuperset(ours.claim_ids):
+                continue
+            if _likeness(ours.text, theirs.text) >= SAME_PARAGRAPH:
+                kept.update(ours.claim_ids)
     return tuple(claim for claim in evidence.claims if claim.id in kept)
 
 
