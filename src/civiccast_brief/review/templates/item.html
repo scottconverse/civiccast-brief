@@ -53,6 +53,7 @@
         <strong>State:</strong> {{ state_help[saved.status] }} &middot;
         <strong>Checks:</strong> {{ check_label(saved.checks_passed) }}{% if saved.status == "held" and latest_held_kind != "did_not_run" %} &middot; {{ saved|check_summary }}{% endif %}
       </p>
+      {% if site %}<p class="check-note site-line {{ site.state }}"{% if site.state == "waiting" and not edit_open %} data-follow{% endif %}{% if site.state == "failed" %} role="alert"{% endif %}><strong>{{ site.text }}</strong></p>{% endif %}
       {% if saved.published_at %}<p class="check-note"><strong>Published:</strong> {{ saved.published_at|localtime }}{% if saved.published_by %} by {{ saved.published_by }}{% endif %}</p>{% endif %}
     </section>
 
@@ -224,8 +225,9 @@
     </form>
   </div>
   <p class="story-action-note">
-    {% if saved.status == "published" %}This item is live. Unpublish takes it off the site.
-    {% elif publishes_now %}Marks it published. This desk starts publishing the website about 30 seconds later, if a website is set up.
+    {% if saved.status == "published" and publishes_now %}Unpublish and Kill take it off the site. The desk starts about 30 seconds later and says here when it is off.
+    {% elif saved.status == "published" %}Unpublish and Kill take it off the site with the next weekly run for {{ city_name or "this city" }}.
+    {% elif publishes_now %}Publish puts it on the site. The desk starts about 30 seconds later and says here when it is on.
     {% else %}Marks it published. It goes out with the next weekly run for {{ city_name or "this city" }}.{% endif %}
   </p>
 </section>

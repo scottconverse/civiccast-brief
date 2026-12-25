@@ -104,3 +104,12 @@ window.addEventListener("pageshow", function () {
   // Back restores the ticks, so count them again.
   document.querySelectorAll("form[data-bulk]").forEach(countTicks);
 });
+
+// A site update is under way: look again every 5 seconds until the page says how it ended. A page
+// with something typed or a Redraft panel open is left alone, so no text is lost.
+if (document.querySelector("[data-follow]")) {
+  setInterval(function () {
+    var typing = document.querySelector("details.redraft-panel[open], form[data-sent]");
+    if (!typing) window.location.reload();
+  }, 5000);
+}

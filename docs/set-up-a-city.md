@@ -491,10 +491,11 @@ The buttons on an item page:
   item goes back to review.
 - **Publish** puts the item out with its exact saved text. A killed item cannot be published until
   it is edited or redrafted.
-- **Unpublish** (published items) takes the item off the site and holds it.
+- **Unpublish** (published items) holds the item and takes it off the site.
 - **Hold** and **Kill** take an item out of the export.
-- In the station, Publish, Save on a published item, Unpublish and Kill rebuild and deploy the site
-  about half a minute later.
+- When the city has a website set up, Publish, Save on a published item, Unpublish and Kill rebuild
+  and deploy the site about half a minute later, and the item says when that worked. Without one,
+  the change goes out with the next weekly run.
 - **Redraft** sends your note and the current draft to the writer (the city's model pick for that
   body) and puts the new draft in review. It runs the same checks as the weekly run: one rewrite
   with the check report, then anything still unsupported is cut. The writer works from the

@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,10 @@ from civiccast_brief.speech.windows_process import hidden_process_kwargs
 #: The wrangler the repo's worker pins (worker/signup/package.json).
 WRANGLER_VERSION: Final = "4.158.0"
 TOKEN_CREDENTIAL: Final = "CivicCastBrief/cloudflare-deploy"
+#: Where the city scripts read the account id when wrangler's own variable is not set.
+ACCOUNT_ENV: Final = "CIVICCAST_CF_ACCOUNT_ID"
+#: One media file's name: no folder, no wildcard.
+MEDIA_FILE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\.(?:mp3|json|vtt)")
 CONTENT_TYPES: Final = {".mp3": "audio/mpeg", ".json": "application/json", ".vtt": "text/vtt"}
 #: What the folder target wrote, so a later deploy removes only its own files.
 MANIFEST: Final = ".civiccast-deployed.json"
@@ -131,6 +136,20 @@ def media_files(media: Path) -> Iterator[Path]:
         yield from sorted(p for p in media.iterdir() if p.is_file())
 
 
+def _sign_in(target: Cloudflare, token: str | None) -> tuple[dict[str, str], str | None]:
+    """What wrangler needs in its environment, and the token to keep out of the output."""
+    env: dict[str, str] = {}
+    token = token if token is not None else cloudflare_token()
+    if token:
+        env["CLOUDFLARE_API_TOKEN"] = token
+    account = (
+        target.account or os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get(ACCOUNT_ENV)
+    )
+    if account:
+        env["CLOUDFLARE_ACCOUNT_ID"] = account
+    return env, token
+
+
 def deploy_cloudflare(
     site: Path,
     media: Path,
@@ -142,14 +161,9 @@ def deploy_cloudflare(
     token: str | None = None,
     tool: Sequence[str] | None = None,
 ) -> None:
-    env: dict[str, str] = {}
-    token = token if token is not None else cloudflare_token()
+    env, token = _sign_in(target, token)
     if token:
-        env["CLOUDFLARE_API_TOKEN"] = token
         say("using the saved Cloudflare deploy token")
-    account = target.account or os.environ.get("CLOUDFLARE_ACCOUNT_ID")
-    if account:
-        env["CLOUDFLARE_ACCOUNT_ID"] = account
     tool = list(tool) if tool is not None else wrangler()
     uploaded = 0
     for path in media_files(media):
@@ -176,6 +190,33 @@ def deploy_cloudflare(
     if code != 0:
         raise DeployError(f"the Pages deploy failed (exit code {code})")
     say(f"site: deployed to Pages project {target.project}")
+
+
+def delete_media(
+    names: Sequence[str],
+    target: Cloudflare,
+    say: Callable[[str], None],
+    *,
+    command: Command = run_command,
+    token: str | None = None,
+    tool: Sequence[str] | None = None,
+) -> None:
+    """Remove these exact files from under the city's prefix in R2. Removing one that is not
+    there is not an error, so a removal that was cut off can be run again."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9/_-]*/", target.prefix):
+        raise DeployError(f"nothing removed: {target.prefix!r} is not a city's own prefix")
+    for name in names:
+        if not MEDIA_FILE.fullmatch(name):
+            raise DeployError(f"nothing removed: {name!r} is not a media file name")
+    env, token = _sign_in(target, token)
+    tool = list(tool) if tool is not None else wrangler()
+    for name in names:
+        key = target.prefix + name
+        argv = [*tool, "r2", "object", "delete", f"{target.bucket}/{key}", "--remote"]
+        code, out = command(argv, env)
+        if code != 0:
+            raise DeployError(f"could not remove {key}: {_clean(out, token)}")
+        say(f"removed {key}")
 
 
 def _clean(text: str, token: str | None) -> str:

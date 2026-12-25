@@ -422,7 +422,7 @@ def test_the_control_room_shows_a_failed_run_and_an_edit_queues_a_publish(desk):
         },
     )
     assert "Saved and published again" in saved.text
-    assert "The site updates in about a minute." in saved.text
+    assert "The site update starts in about 30 seconds" in saved.text
     assert s.status().publish_at == clock.now + DELAY
     client.post(f"/desk/items/{item.id}/unpublish", data={"token": token})
     assert store.get_item(item.id).status == "held"

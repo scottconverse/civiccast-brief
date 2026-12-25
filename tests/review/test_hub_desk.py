@@ -34,6 +34,9 @@ class FakeStation:
         self.stopped = 0
         self.publish_steps = []
 
+    def request_publish(self) -> None:
+        pass
+
     def status(self):
         return None
 

@@ -135,9 +135,9 @@ SECURITY_HEADERS: Final = {
 }
 STATE_HELP: Final = {
     "review": "Waiting for the editor.",
-    "held": "Set aside. It stays off the site until you publish it.",
+    "held": "Set aside until you publish it.",
     "killed": "Will not run. Edit or redraft it to bring it back to review.",
-    "published": "Published. The export writes it.",
+    "published": "Published.",
 }
 
 
@@ -187,25 +187,38 @@ def short_time(value: str | None) -> str:
     return f"{_MONTHS[parsed.month - 1]} {parsed.day}, {hour}:{parsed.minute:02d} {meridiem}"
 
 
-def item_notice(code: str, item: DeskItem, *, live: bool = False) -> tuple[str, bool] | None:
+#: What a notice says about the site when this desk does not update it itself.
+WEEKLY_ONLY: Final = {
+    "published": " It goes on the site with the next weekly run.",
+    "saved_published": " The change goes on the site with the next weekly run.",
+    "unpublished": " It comes off the site with the next weekly run.",
+    "killed": " If it is on the site, it comes off with the next weekly run.",
+}
+
+
+def item_notice(code: str, item: DeskItem, *, site: str | None = None) -> tuple[str, bool] | None:
     """Map a notice code from the query string to (text, is_error). Unknown codes give None.
 
-    ``live`` is True in the station, where a change to what readers see is deployed in about
-    a minute."""
+    ``site`` is where the change stands on the public site now, for a desk that updates the site
+    itself ("" when readers never saw the item); None for a desk that leaves it to the weekly
+    run."""
     when = local_time(item.published_at)
-    soon = " The site updates in about a minute." if live else ""
+    if site is None:
+        soon = WEEKLY_ONLY.get(code, "")
+    else:
+        soon = f" {site}" if site else ""
     texts = {
         "saved_unchanged": f"Saved. Nothing changed. State: {item.status}.",
         "saved_review": "Saved. The item is in review. Publish it when it is ready.",
         "saved_reset": "Saved. The item went back to review; publish it again before export.",
-        "published": f"Published at {when}. The export will write this item.{soon}",
+        "published": f"Published at {when}.{soon}",
         "saved_published": f"Saved and published again at {when}.{soon}",
-        "unpublished": f"Unpublished. It is held and off the site; publish it to put it back.{soon}",
+        "unpublished": f"Unpublished. It is held; publish it to put it back.{soon}",
         "already_published": f"Already published at {when}. Nothing changed.",
-        "held": "Held. It stays off the site until you publish it.",
+        "held": "Held. Publish it to put it on the site.",
         "already_held": "Already held. Nothing changed.",
         "already_decided": "This story was already decided. Nothing changed.",
-        "killed": f"Killed. It stays off the site. Edit or redraft it to bring it back.{soon}",
+        "killed": f"Killed. Edit or redraft it to bring it back.{soon}",
         "already_killed": "Already killed. Nothing changed.",
         "redrafted": "Redrafted with your note. The new draft is below, in review.",
         "regenerate_requested": "Audio regeneration requested. The request is listed below.",
@@ -317,6 +330,10 @@ class DeskApp:
         self.weekly_work: Path | None = None
         #: Called after a desk action changes what readers see (the station queues a publish).
         self.on_public_change: Callable[[], None] | None = None
+        self.station: Station | None = None
+        #: True when the station's publish step records how each press went (station/live.py). A
+        #: station.json's own publish commands do not, so nothing is promised about them.
+        self.tracks_site = False
         self.templates.filters["pretty"] = lambda v: json.dumps(v, indent=2, ensure_ascii=False)
 
     def page(self, name: str, status: int = 200, **context: Any) -> HTMLResponse:
@@ -347,6 +364,34 @@ class DeskApp:
             **context,
         )
         return HTMLResponse(html, status_code=status)
+
+    @property
+    def goes_out_now(self) -> bool:
+        """True when a public change starts a site update, not only the next weekly run."""
+        if self.on_public_change is None:
+            return False
+        return self.station is None or bool(self.station.publish_steps)
+
+    def site_lines(self) -> dict[int, plain.SiteLine]:
+        """Where each item's last press stands on the public site, by item id."""
+        if not self.tracks_site or not self.goes_out_now:
+            return {}
+        changes = self.store.site_changes()
+        updating = (
+            any(change.state == "waiting" for change in changes.values())
+            and self.station is not None
+            and self.station.updating()
+        )
+        return {key: plain.site_line(change, updating) for key, change in changes.items()}
+
+    def site_sentence(self, item: DeskItem) -> str | None:
+        """``item_notice``'s ``site`` for this item."""
+        if not self.goes_out_now:
+            return None
+        if not self.tracks_site:
+            return "The site update starts in about 30 seconds; the Weekly job page shows it."
+        line = self.site_lines().get(item.id)
+        return line.text if line else ""
 
     def token_ok(self, form: Mapping[str, str]) -> bool:
         given = str(form.get("token", ""))
@@ -418,7 +463,8 @@ class DeskApp:
             hub_current=hub_current,
             hide_city_context=True,
             has_writer=self.writer is not None,
-            publishes_now=self.on_public_change is not None,
+            publishes_now=self.goes_out_now,
+            site=self.site_lines().get(item.id),
         )
 
     def after_hub_action(
@@ -465,6 +511,23 @@ class DeskApp:
         )
 
     def run_action(self, action: str, item: DeskItem, form: Mapping[str, str]) -> str:
+        """Do one press. When it changes what readers should see, record that for the site
+        update, which the caller then starts with ``on_public_change``."""
+        code = self._act(action, item, form)
+        if self.tracks_site and self.goes_out_now and self.changes_site(item):
+            self.store.want_on_site(item.id)
+        return code
+
+    def changes_site(self, before: DeskItem) -> bool:
+        """True when a press on an item leaves the public site to be updated: readers saw it, or
+        should now, or an earlier press on it has not reached the site yet."""
+        after = self.store.get_item(before.id)
+        if "published" in (before.status, after.status if after is not None else ""):
+            return True
+        change = self.store.site_change(before.id) if self.tracks_site else None
+        return change is not None and change.state != "done"
+
+    def _act(self, action: str, item: DeskItem, form: Mapping[str, str]) -> str:
         note = str(form.get("note", "")).strip()
         if action == "save":
             if item.kind == "article":
@@ -808,8 +871,11 @@ class Problem:
     href: str
 
 
-def _problems(items: Sequence[DeskItem], job: Any) -> list[Problem]:
-    """Runs and items that need the editor: a failed last run, failed checks, unpublished work."""
+def _problems(
+    items: Sequence[DeskItem], job: Any, site_lines: Mapping[int, plain.SiteLine]
+) -> list[Problem]:
+    """What needs the editor: a failed last run, a site that does not show what was decided,
+    failed checks, unpublished work."""
     found: list[Problem] = []
     if job is not None and job.last is not None and job.last.status in ("failed", "interrupted"):
         why = f"The last run {job.last.status}"
@@ -820,6 +886,9 @@ def _problems(items: Sequence[DeskItem], job: Any) -> list[Problem]:
         )
     for item in items:
         name = item.headline or item.title
+        line = site_lines.get(item.id)
+        if line is not None and line.state == "failed":
+            found.append(Problem(name, line.text, f"/items/{item.id}"))
         if item.status in ("review", "held") and item.checks_passed is False:
             note = f": {plain.check_issue(item.checks_note)}" if item.checks_note else ""
             found.append(
@@ -1235,9 +1304,13 @@ def make_desk_app(
 
     if station is not None or plain_weekly:
         state.has_station = True
-        if station is not None and not plain_weekly:
-            # Only the station has publish steps; the plain desk publishes each brief that passes.
-            state.on_public_change = station.request_publish
+        state.station = station
+        state.tracks_site = plain_weekly
+        if station is not None:
+            state.on_public_change = lambda: station.request_publish()
+            if state.goes_out_now and store.open_site_changes():
+                # A press that an earlier desk could not finish is tried again now.
+                station.request_publish()
         _add_run_routes(
             app,
             state,
@@ -1288,7 +1361,7 @@ def make_desk_app(
         lists = None
         if state.hub is not None and not status:
             names = dict(state.cities() if state.cities is not None else [])
-            lists = listing.city_rows(state.current, names.get(state.current, state.current), store)
+            lists = listing.city_rows(state.current, names.get(state.current, state.current), state)
             listing.link_rows(
                 [row for rows in lists.values() for row in rows], f"{root}/", {}, read
             )
@@ -1307,7 +1380,7 @@ def make_desk_app(
             setup=setup if setup.show else None,
             job=job,
             weekly_summary=weekly_summary.latest(store, station) if not status else None,
-            problems=_problems(everything, job),
+            problems=_problems(everything, job, state.site_lines()),
             went_out=[i for i in everything if i.status == "published"],
         )
 
@@ -1322,11 +1395,14 @@ def make_desk_app(
         item = store.get_item(item_id)
         if item is None:
             return PlainTextResponse(f"No item with id {item_id}.\n", status_code=404)
-        live = state.on_public_change is not None
         hub_notice = (
             state.hub.action_notice(notice, from_city, from_item) if state.hub is not None else None
         )
-        standard = None if hub_notice is not None else item_notice(notice, item, live=live)
+        standard = (
+            None
+            if hub_notice is not None
+            else item_notice(notice, item, site=state.site_sentence(item))
+        )
         return state.item_page(
             item,
             notice=standard,
@@ -1359,7 +1435,6 @@ def make_desk_app(
             and action in ("publish", "hold", "kill")
         ):
             before_waiting = state.hub.waiting()
-        was_public = item.status == "published"
         try:
             code = state.run_action(action, item, form)
         except ReviewError as exc:
@@ -1372,9 +1447,7 @@ def make_desk_app(
                 edit_open=action == "save",
             )
         after = store.get_item(item_id)
-        if state.on_public_change is not None and (
-            was_public or (after is not None and after.status == "published")
-        ):
+        if state.on_public_change is not None and state.changes_site(item):
             state.on_public_change()
         if (
             state.hub is not None
@@ -2151,7 +2224,7 @@ def city_station(
         settings = weekly_job.load(city_dir)
     except weekly_job.WeeklyJobError as exc:
         print(f"warning: {exc}; starting with the schedule off", file=sys.stderr)
-    site, site_warning = site_settings.load(Path(db).parent / site_settings.SETTINGS_NAME)
+    site, site_warning = site_settings.for_city(db, city_dir)
     if site_warning:
         print(f"warning: {site_warning}", file=sys.stderr)
     return Station(

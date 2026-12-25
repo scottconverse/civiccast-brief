@@ -156,3 +156,58 @@ def test_the_station_cli_deploys_to_a_folder(tmp_path, capsys):
     assert code == 0
     assert (out / "index.html").is_file()
     assert "site: 3 file(s) copied" in capsys.readouterr().out
+
+
+def test_removing_media_names_each_exact_key_under_the_city_s_prefix():
+    tool, said = Wrangler(), []
+    deploy.delete_media(
+        ["ep.mp3", "ep-chapters.json"], TARGET, said.append, command=tool, token=SECRET, tool=["wr"]
+    )
+    assert [argv for argv, _ in tool.calls] == [
+        ["wr", "r2", "object", "delete", f"civiccast-brief-media/longmont/{name}", "--remote"]
+        for name in ("ep.mp3", "ep-chapters.json")
+    ]
+    assert tool.calls[0][1] == {
+        "CLOUDFLARE_API_TOKEN": SECRET,
+        "CLOUDFLARE_ACCOUNT_ID": "acct123",
+    }
+    assert said == ["removed longmont/ep.mp3", "removed longmont/ep-chapters.json"]
+
+
+@pytest.mark.parametrize("name", ["", "*", "../boulder/ep.mp3", "ep/", "ep*.mp3", "ep", ".mp3"])
+def test_removing_media_refuses_anything_but_one_media_file_name(name):
+    tool = Wrangler()
+    with pytest.raises(deploy.DeployError, match="not a media file name"):
+        deploy.delete_media([name], TARGET, print, command=tool, token=SECRET, tool=["wr"])
+    assert tool.calls == []
+
+
+@pytest.mark.parametrize("prefix", ["", "/", "longmont"])
+def test_removing_media_needs_the_city_s_own_prefix(prefix):
+    tool = Wrangler()
+    target = deploy.Cloudflare("p", "b", prefix, "https://media.example.org")
+    with pytest.raises(deploy.DeployError, match="prefix"):
+        deploy.delete_media(["ep.mp3"], target, print, command=tool, token=SECRET, tool=["wr"])
+    assert tool.calls == []
+
+
+def test_a_failed_removal_names_the_key_and_hides_the_token():
+    with pytest.raises(deploy.DeployError) as failed:
+        deploy.delete_media(
+            ["ep.mp3"], TARGET, print, command=Wrangler({"r2": 1}), token=SECRET, tool=["wr"]
+        )
+    assert "could not remove longmont/ep.mp3" in str(failed.value)
+    assert SECRET not in str(failed.value)
+
+
+def test_the_saved_account_id_is_used_when_wrangler_s_own_is_not_set(tmp_path, monkeypatch):
+    """The city scripts read CIVICCAST_CF_ACCOUNT_ID; the desk's own deploy must find it too."""
+    monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
+    monkeypatch.setenv("CIVICCAST_CF_ACCOUNT_ID", "from-user")
+    site, media = _built(tmp_path)
+    tool = Wrangler()
+    target = deploy.Cloudflare("p", "b", "longmont/", "https://media.example.org/longmont/")
+    deploy.deploy_cloudflare(
+        site, media, target, print, command=tool, head=_head, token=SECRET, tool=["wr"]
+    )
+    assert {env["CLOUDFLARE_ACCOUNT_ID"] for _, env in tool.calls} == {"from-user"}

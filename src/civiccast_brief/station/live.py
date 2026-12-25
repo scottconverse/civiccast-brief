@@ -1,0 +1,226 @@
+"""Put what the desk publishes in front of readers, and take away what it withdrew.
+
+    python -m civiccast_brief.station publish cloudflare|folder --city ... --work ... --db ...
+        <the weekly run's site options> <the deploy options>
+
+This is what a press on the desk runs (review/site_settings.py makes the command). It looks for no
+meeting. In order: build the site from what is published, deploy it, remove the media of withdrawn
+episodes, and record for each pressed item whether it is really on or off the site.
+
+All of it happens under the city's one publish lock, which the weekly run's own publish step also
+takes. It may run while the weekly run is still writing meetings: that part of the run touches
+neither the site folders nor the export, audio is made only in the publish step, and each side
+saves only its own part of ``weekly-state.json``.
+
+The site is deployed whenever it was built, even when one item could not be: a story that fails
+must not keep a killed one online.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Final
+
+from civiccast_brief.file_lock import held
+from civiccast_brief.review.store import DeskItem, ReviewStore, SiteChange
+from civiccast_brief.site.build import is_site_output
+from civiccast_brief.site.live_check import END_LINES, log_start, newest_log
+from civiccast_brief.station import deploy
+from civiccast_brief.weekly.run import (
+    STATE_NAME,
+    Report,
+    Settings,
+    Site,
+    State,
+    Steps,
+    drop_media,
+    in_build,
+    media_names,
+    publish_lock,
+    publish_site,
+    slug,
+)
+
+#: A city script whose log has not grown for this long has ended without saying so.
+SILENT: Final = timedelta(minutes=60)
+POLL_S: Final = 10.0
+MAX_REASON_CHARS: Final = 300
+
+Say = Callable[[str], None]
+
+
+@dataclass(frozen=True)
+class Folder:
+    """A web server's folders, in place of Pages and R2."""
+
+    out: Path
+    media_out: Path
+
+
+def put_live(
+    settings: Settings,
+    target: deploy.Cloudflare | Folder,
+    say: Say,
+    *,
+    steps: Steps | None = None,
+    poll_s: float = POLL_S,
+    wrangler: Mapping[str, Any] | None = None,
+) -> int:
+    """Build, deploy, remove, record. Returns 0 only when all of it worked.
+
+    ``wrangler`` holds ``deploy_cloudflare``'s stand-ins for tests."""
+    waiting = "publish: waiting for the weekly run to finish its own publish step"
+    lock = held(publish_lock(settings.db), who="publish", waiting=waiting, say=say, poll_s=poll_s)
+    with lock, ReviewStore(settings.db) as store:
+        _wait_for_city_script(settings, say, poll_s)
+        # Read before the export: a press made after this stays open for the next run.
+        changes = store.open_site_changes()
+        try:
+            return _publish(settings, target, say, steps, dict(wrangler or {}), store, changes)
+        except Exception as exc:
+            _fail(store, changes, f"{type(exc).__name__}: {exc}")
+            raise
+
+
+def _publish(
+    settings: Settings,
+    target: deploy.Cloudflare | Folder,
+    say: Say,
+    steps: Steps | None,
+    wrangler: dict[str, Any],
+    store: ReviewStore,
+    changes: list[SiteChange],
+) -> int:
+    assert settings.site is not None
+    report = publish_site(replace(settings, media_after_deploy=True), steps)
+    for line in report.lines:
+        say(line)
+    if not report.site_built:
+        _fail(store, changes, report.lines[-1].removeprefix("site: "))
+        return 1
+    try:
+        # A city with nothing published has no site yet, so there is nothing to put online.
+        if is_site_output(settings.site.out):
+            _deploy(settings.site, target, say, wrangler)
+    except (deploy.DeployError, OSError) as exc:
+        say(f"error: {exc}")
+        _fail(store, changes, str(exc))
+        return 1
+    state = State(settings.work / STATE_NAME, publishing=True)
+    media_problem = _remove_media(settings.site, state, target, say, wrangler)
+    for change in changes:
+        item = store.get_item(change.item_id)
+        assert item is not None
+        problem = _problem(change, item, report, state, settings.site, media_problem)
+        store.settle_site_change(change, "failed" if problem else "done", _short(problem))
+    return 1 if report.failed or media_problem else 0
+
+
+def _wait_for_city_script(settings: Settings, say: Say, poll_s: float) -> None:
+    """Wait while a city script (ops/weekly-city.ps1) uploads and deploys.
+
+    It does that after its Python part has ended and freed the lock. ``handed_over`` says when
+    that was; the script's own log says when it is done."""
+    assert settings.site is not None
+    handed_over = State(settings.work / STATE_NAME).data.get("handed_over")
+    log = newest_log(settings.site.out.parent / "logs")
+    if handed_over is None or log is None:
+        return
+    if log_start(log) > datetime.fromisoformat(handed_over):
+        return  # a newer run, still writing meetings
+    said = False
+    while not _script_ended(log):
+        if not said:
+            say(f"publish: the weekly run is still deploying ({log.name}); waiting for it")
+            said = True
+        time.sleep(poll_s)
+
+
+def _script_ended(log: Path) -> bool:
+    text = log.read_text(encoding="utf-8", errors="replace").lower()
+    if any(line in text for line in END_LINES):
+        return True
+    return datetime.now(UTC) - datetime.fromtimestamp(log.stat().st_mtime, tz=UTC) > SILENT
+
+
+def _deploy(
+    site: Site, target: deploy.Cloudflare | Folder, say: Say, wrangler: dict[str, Any]
+) -> None:
+    if isinstance(target, Folder):
+        deploy.deploy_folder(site.out, site.media, target.out, target.media_out, say)
+    else:
+        deploy.deploy_cloudflare(site.out, site.media, target, say, **wrangler)
+
+
+def _remove_media(
+    site: Site,
+    state: State,
+    target: deploy.Cloudflare | Folder,
+    say: Say,
+    wrangler: dict[str, Any],
+) -> str:
+    """Remove the media of episodes the deployed site no longer has. Returns the problem, or "".
+
+    A name leaves ``media_off`` only when its files are gone, so a failed removal is tried again
+    by the next run. A name that is on the site again is only taken off the list."""
+    in_use = set(state.data.get("built", {}).values())
+    names: list[str] = state.data.get("media_off", [])
+    tools = {key: value for key, value in wrangler.items() if key != "head"}
+    try:
+        for name in list(names):
+            if name not in in_use:
+                if isinstance(target, deploy.Cloudflare):
+                    deploy.delete_media(media_names(name), target, say, **tools)
+                drop_media(site.media, name)
+            names.remove(name)
+            state.save()
+        if isinstance(target, Folder):
+            deploy.sync_folder(site.media, target.media_out, say, "media")
+    except (deploy.DeployError, OSError) as exc:
+        say(f"error: {exc}")
+        return str(exc)
+    return ""
+
+
+def _problem(
+    change: SiteChange,
+    item: DeskItem,
+    report: Report,
+    state: State,
+    site: Site,
+    media_problem: str,
+) -> str:
+    """Why a press has not done what it says, or "" when it has."""
+    text = in_build(state, site, item.kind, item.meeting_id)
+    if change.wanted == "off":
+        if text is not None:
+            return "it is still part of the site that was built"
+        if media_problem and item.kind == "episode":
+            return f"the page is down, but its audio is still online: {media_problem}"
+        return ""
+    if text == item.content_hash:
+        return ""
+    return _line_about(item, report) or "it was left out of the site"
+
+
+def _line_about(item: DeskItem, report: Report) -> str:
+    """What the build said about an item it left out: a failure first, else any other reason."""
+    for line in [*report.problems, *report.lines]:
+        for name in (item.meeting_id, slug(item.meeting_id)):
+            said = line.removeprefix(f"{name}: ")
+            if said != line and not said.startswith("built "):
+                return said
+    return ""
+
+
+def _fail(store: ReviewStore, changes: list[SiteChange], reason: str) -> None:
+    for change in changes:
+        store.settle_site_change(change, "failed", _short(reason))
+
+
+def _short(reason: str) -> str:
+    return " ".join(reason.split())[:MAX_REASON_CHARS]

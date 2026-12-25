@@ -37,6 +37,9 @@ KINDS: Final = ("episode", "article")
 STATUSES: Final = ("review", "held", "killed", "published")
 UNKNOWN_SPEAKER: Final = "unknown"
 SCHEMA_VERSION: Final = 2
+#: ``published_by`` values the software writes itself; any other name is a person's press.
+AUTO_PUBLISHER: Final = "auto-publish"
+PRODUCER_SCREEN: Final = "producer screen (approved before the desk)"
 #: Old producer-screen status -> desk status.
 MIGRATED_STATUS: Final = {"draft": "review", "approved": "published", "rejected": "killed"}
 
@@ -78,6 +81,13 @@ CREATE TABLE IF NOT EXISTS history (
     action TEXT NOT NULL,
     status TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS site_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id INTEGER NOT NULL UNIQUE REFERENCES items(id),
+    wanted TEXT NOT NULL CHECK (wanted IN ('on', 'off')),
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'done', 'failed')),
+    reason TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -193,6 +203,12 @@ def _canonical(payload: Mapping[str, Any]) -> str:
     return json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
+def published_by_person(published_by: str | None) -> bool:
+    """True when the publish record names a person, not the weekly run or the old screen."""
+    by = str(published_by or "").strip()
+    return bool(by) and by != PRODUCER_SCREEN and not by.startswith(AUTO_PUBLISHER)
+
+
 def compute_content_hash(
     *,
     meeting_id: str,
@@ -288,6 +304,17 @@ class AudioRequest:
 
 
 @dataclass(frozen=True)
+class SiteChange:
+    """What the last press on an item asked of the public site, and how that went."""
+
+    id: int
+    item_id: int
+    wanted: str
+    state: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class HistoryEntry:
     at: str
     action: str
@@ -352,7 +379,7 @@ def _migrate_v1(conn: sqlite3.Connection) -> int:
                 status,
                 row["approved_at"] if published else None,
                 row["approved_hash"] if published else None,
-                "producer screen (approved before the desk)" if published else None,
+                PRODUCER_SCREEN if published else None,
                 row["updated_at"],
             ),
         )
@@ -878,6 +905,41 @@ class ReviewStore:
     def kill(self, item_id: int, note: str = "") -> bool:
         """The item will not run. A published item is unpublished. False if already killed."""
         return self._set_status(item_id, "killed", "killed", str(note))
+
+    # ----- the public site ------------------------------------------------------------------
+
+    def want_on_site(self, item_id: int) -> None:
+        """Record that the public site must follow the item's state now.
+
+        It replaces the item's earlier press under a new id, so a publish run already going
+        cannot settle this one."""
+        with self._connect(write=True) as conn:
+            wanted = "on" if self._load(conn, item_id).status == "published" else "off"
+            conn.execute(
+                "INSERT OR REPLACE INTO site_changes (item_id, wanted, state)"
+                " VALUES (?, ?, 'waiting')",
+                (item_id, wanted),
+            )
+
+    def settle_site_change(self, change: SiteChange, state: str, reason: str = "") -> None:
+        with self._connect(write=True) as conn:
+            conn.execute(
+                "UPDATE site_changes SET state = ?, reason = ? WHERE id = ?",
+                (state, reason, change.id),
+            )
+
+    def site_change(self, item_id: int) -> SiteChange | None:
+        return self.site_changes().get(item_id)
+
+    def site_changes(self) -> dict[int, SiteChange]:
+        """Every item's last press that changed the public site, by item id."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM site_changes").fetchall()
+        return {row["item_id"]: SiteChange(**dict(row)) for row in rows}
+
+    def open_site_changes(self) -> list[SiteChange]:
+        """The presses the site does not show yet: waiting, or failed and to be tried again."""
+        return [change for change in self.site_changes().values() if change.state != "done"]
 
     # ----- audio ----------------------------------------------------------------------------
 

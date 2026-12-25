@@ -5,6 +5,7 @@
   <p class="hub-kicker">{{ today_label }} &middot; all {{ city_count }} {{ "city" if city_count == 1 else "cities" }}</p>
   <h1>
     {% if waiting|length == 0 and failed_cities %}Could not check every city.
+    {% elif waiting|length == 0 and site_problems %}The site needs you.
     {% elif waiting|length == 0 %}Nothing needs you.
     {% elif waiting|length == 1 %}1 story needs you.
     {% else %}{{ waiting|length }} stories need you.{% endif %}
@@ -14,6 +15,12 @@
 </div>
 {% if failed_cities %}
 <p class="notice error" role="alert">Could not read {{ failed_cities|join(", ") }}. The other cities are shown.</p>
+{% endif %}
+{% if site_problems %}
+<div class="notice error" role="alert">
+  <p><strong>The site does not show what you decided:</strong></p>
+  <ul>{% for row in site_problems %}<li><a href="/c/{{ row.slug }}/items/{{ row.item.id }}">{{ row.headline }}</a> ({{ row.city }}): {{ row.site.text }}</li>{% endfor %}</ul>
+</div>
 {% endif %}
 {% if hub_notice %}
 <p class="notice hub-notice" role="status"><strong>{{ hub_notice.text }}</strong> <a href="{{ hub_notice.href }}">Open that story</a></p>

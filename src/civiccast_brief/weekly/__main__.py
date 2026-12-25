@@ -43,12 +43,14 @@ from civiccast_brief.weekly.find import (
 )
 from civiccast_brief.weekly.run import (
     STATE_NAME,
+    Report,
     Settings,
     Site,
     State,
     StateError,
+    Steps,
+    locked_publish,
     owed_meetings,
-    publish_site,
     run_week,
 )
 
@@ -243,22 +245,23 @@ def _run(args: argparse.Namespace, listers: Listers | None = None) -> int:
         )
 
 
+def publish_settings(args: argparse.Namespace) -> Settings:
+    """The settings for the site steps alone; the error says what is missing or wrong."""
+    site = _site(args, load_city(args.city).slug)
+    if site is None:
+        raise ValueError("publish needs the site settings (--episodes ... --media-base-url)")
+    return Settings(city=args.city, work=args.work, db=args.db, site=site, worker=args.worker)
+
+
 def _publish(args: argparse.Namespace) -> int:
     try:
-        city = load_city(args.city)
-        site = _site(args, city.slug)
+        settings = publish_settings(args)
     except (CityError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    if site is None:
-        print(
-            "error: publish needs the site settings (--episodes ... --media-base-url)",
-            file=sys.stderr,
-        )
-        return 1
-    settings = Settings(city=args.city, work=args.work, db=args.db, site=site, worker=args.worker)
+    report = Report()
     try:
-        report = publish_site(settings)
+        locked_publish(report, Steps(), settings)
     except StateError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -405,11 +408,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _site_options(run)
     publish = commands.add_parser("publish", help="build the site from what is published now")
-    publish.add_argument("--city", type=Path, required=True, help="city folder (city.json ...)")
-    publish.add_argument("--work", type=Path, required=True, help="the weekly run's work folder")
-    publish.add_argument("--db", type=Path, required=True, help="editor desk database")
-    _site_options(publish)
+    publish_options(publish)
     return parser
+
+
+def publish_options(parser: argparse.ArgumentParser) -> None:
+    """The options of the site steps alone, for ``weekly publish`` and ``station publish``."""
+    parser.add_argument("--city", type=Path, required=True, help="city folder (city.json ...)")
+    parser.add_argument("--work", type=Path, required=True, help="the weekly run's work folder")
+    parser.add_argument("--db", type=Path, required=True, help="editor desk database")
+    _site_options(parser)
 
 
 def _site_options(parser: argparse.ArgumentParser) -> None:

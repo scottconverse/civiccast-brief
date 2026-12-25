@@ -384,28 +384,84 @@ def test_assembly_uses_checked_article_export_and_rejects_changed_bytes(
         B.assemble_story(**options)
 
 
-def test_assemble_refuses_an_article_edited_on_the_desk_to_add_a_number(
-    tmp_path, meeting, monkeypatch
-):
-    meeting_dir, audio = meeting
-    monkeypatch.setattr(B, "probe_duration", lambda path: 61.234)
-    item_dir = _approved_export(tmp_path, meeting_dir)
+def _edited_to_fail_its_check(tmp_path, meeting_dir):
+    """A story an editor changed on the desk, adding a number its cited claim does not have, then
+    published by hand. Returns its export folder."""
     db, _ = _published_article(tmp_path, meeting_dir, _story())
     with ReviewStore(db) as store:
         [item] = store.list_items()
         store.update_content(item.id, article=_story("The consent agenda passed 7-0."))
         store.publish(item.id)
     [article_dir] = export_published(db, tmp_path / "article-export").exported
+    return article_dir
+
+
+def _change_item(article_dir, **changes):
+    path = article_dir / "item.json"
+    meta = json.loads(path.read_text(encoding="utf-8")) | changes
+    path.write_text(json.dumps(meta), encoding="utf-8")
+
+
+def test_a_story_an_editor_published_goes_out_even_when_it_fails_the_check(
+    tmp_path, meeting, monkeypatch
+):
+    """Scott, Dec 2026: when a person presses Publish on a story that failed the automatic check,
+    the person's Publish wins."""
+    meeting_dir, audio = meeting
+    monkeypatch.setattr(B, "probe_duration", lambda path: 61.234)
+    item_dir = _approved_export(tmp_path, meeting_dir)
+    article_dir = _edited_to_fail_its_check(tmp_path, meeting_dir)
+    episode = B.assemble(
+        item_dir=item_dir,
+        meeting_dir=meeting_dir,
+        script_json=meeting_dir / "script.json",
+        audio_dir=audio,
+        media_base_url="https://media.example.com/longmont/",
+        city_slug="example",
+        published="2026-10-21T09:00:00-06:00",
+        article_dir=article_dir,
+    )
+    [section] = episode["article"]["sections"]
+    assert section["paragraphs"][0]["text"] == "The consent agenda passed 7-0."
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"published_by": None},
+        {"published_by": ""},
+        {"published_by": "auto-publish (recheck passed)"},
+        {"published_by": "producer screen (approved before the desk)"},
+        {"content_hash": None},
+    ],
+)
+def test_a_failing_story_with_no_person_or_no_hash_on_record_is_still_refused(
+    tmp_path, meeting, changes
+):
+    meeting_dir, _ = meeting
+    article_dir = _edited_to_fail_its_check(tmp_path, meeting_dir)
+    _change_item(article_dir, **changes)
     with pytest.raises(B.EpisodeError, match="number 7 is not in the cited claims"):
-        B.assemble(
-            item_dir=item_dir,
+        B.assemble_story(
+            article_dir=article_dir,
             meeting_dir=meeting_dir,
-            script_json=meeting_dir / "script.json",
-            audio_dir=audio,
-            media_base_url="https://media.example.com/longmont/",
             city_slug="example",
             published="2026-10-21T09:00:00-06:00",
+        )
+
+
+def test_a_person_s_publish_does_not_cover_text_changed_after_it(tmp_path, meeting):
+    meeting_dir, _ = meeting
+    article_dir = _edited_to_fail_its_check(tmp_path, meeting_dir)
+    path = article_dir / "article.json"
+    story = json.loads(path.read_text(encoding="utf-8")) | {"headline": "Changed after export"}
+    path.write_text(json.dumps(story), encoding="utf-8")
+    with pytest.raises(B.EpisodeError, match="does not match its desk hash"):
+        B.assemble_story(
             article_dir=article_dir,
+            meeting_dir=meeting_dir,
+            city_slug="example",
+            published="2026-10-21T09:00:00-06:00",
         )
 
 

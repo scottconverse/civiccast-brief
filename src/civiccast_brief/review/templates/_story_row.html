@@ -5,7 +5,7 @@
 {% set consequences = {
   "publish": "Each one is published for readers.",
   "kill": "Each one will not run and stays off the site.",
-  "unpublish": "Each one comes off the site and is held.",
+  "unpublish": "Each one is held and taken off the site.",
 } %}
 
 {% macro hidden(where) -%}
@@ -59,9 +59,10 @@
         {%- if status == "review" -%}<strong>Stopped because:</strong> {{ row.item|stop_reason }}
         {%- elif status == "held" -%}{{ row.held_entry|held_reason }}
         {%- elif status == "published" -%}Published {{ (row.item.published_at or row.item.updated_at)|short_time }}{% if show_by and row.item.published_by %} by {{ row.item.published_by }}{% endif %}
-        {%- else -%}Killed {{ row.item.updated_at|short_time }}. It stays off the site.
+        {%- else -%}Killed {{ row.item.updated_at|short_time }}.{% if not row.site %} It stays off the site.{% endif %}
         {%- endif -%}
       </p>
+      {% if row.site %}<p class="row-site site-line {{ row.site.state }}">{{ row.site.text }}</p>{% endif %}
     </div>
     {% if not row.open %}
     <div class="row-buttons">
@@ -87,7 +88,7 @@
 {% if flash and (flash.message or flash.failed or flash.nothing_ticked) %}
 <div class="desk-flash">
   {% if flash.nothing_ticked %}<p role="status">Tick at least one story first.</p>{% endif %}
-  {% if flash.message %}<p role="status"><strong>{{ flash.message }}</strong></p>{% endif %}
+  {% if flash.message %}<p role="status"><strong>{{ flash.message }}</strong>{% if flash.updating %} The desk is updating the site. The Published, Held and Killed lists say when each story is on or off it.{% endif %}</p>{% endif %}
   {% if flash.failed %}
   <div role="alert">
     <p><strong>Not done:</strong></p>

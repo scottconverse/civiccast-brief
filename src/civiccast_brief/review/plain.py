@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime
 
-from civiccast_brief.review.store import DeskItem, HistoryEntry
+from civiccast_brief.review.store import DeskItem, HistoryEntry, SiteChange
 
 _MONTHS = (
     "Jan",
@@ -186,6 +187,28 @@ def stop_reason(item: DeskItem) -> str:
     return _sentence(check_issue(item.checks_note))
 
 
+@dataclass(frozen=True)
+class SiteLine:
+    """Where an item's last press stands on the public site, in one sentence."""
+
+    text: str
+    state: str
+
+
+def site_line(change: SiteChange, updating: bool) -> SiteLine:
+    """``updating`` is False when no site update is running or about to: then a press that is
+    still waiting was never done, and the line must not say it will be."""
+    off = change.wanted == "off"
+    if change.state == "done":
+        return SiteLine("Off the site." if off else "This version is on the site.", "done")
+    if change.state == "waiting" and updating:
+        now = "Taking it off the site now." if off else "Putting this version on the site now."
+        return SiteLine(now, "waiting")
+    reason = change.reason or "the site update did not finish. The Weekly job page has its output"
+    start = "NOT off the site" if off else "This version is NOT on the site"
+    return SiteLine(f"{start}: {reason.rstrip('.')}.", "failed")
+
+
 def held_kind(entry: HistoryEntry | None) -> str:
     """Classify a held item for its label and section: did_not_run, old_story, or held."""
     note = _held_note(entry)
@@ -247,7 +270,7 @@ def held_reason(entry: HistoryEntry | None) -> str:
         return f"Held automatically after a redo{detail}. It stays off the site."
 
     if lower == "unpublished":
-        return f"You took it off the site{on}. It stays off the site until you publish it."
+        return f"You unpublished it{on}. It is held until you publish it."
 
     if not note:
         return f"You set it aside{on}, so it stays off the site until you publish it."
@@ -295,7 +318,7 @@ def history_sentence(entry: HistoryEntry) -> str:
         return "You asked for a redraft."
     if action == "held":
         if lower == "unpublished":
-            return "You took it off the site."
+            return "You unpublished it."
         if lower.startswith(("trimmed", "auto-", "auto ", "system ", "redo:")):
             return held_reason(entry)
         if not note:

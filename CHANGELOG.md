@@ -52,6 +52,19 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Editor desk
 
+- Publish, Unpublish, Kill, and Save on a published item now update the public site about 30 seconds
+  later, for every city with a website. Before, a live city's site kept the page until its next
+  weekly run. A live city's settings are read from its own `weekly-<city>.ps1`; restart the desk
+  after updating.
+- The desk says "Taking it off the site now", then "Off the site" only after the deploy worked, or
+  "NOT off the site" with the reason. A failed update is tried again, also after a desk restart.
+- Killing or unpublishing an episode also removes its audio, chapters and transcript from the public
+  media storage. Publishing it again puts them back.
+- Killing only an episode's story now takes the story off the episode's page, and an edit to a
+  roundup's story now reaches the roundup's page.
+- A story an editor publishes goes out even when it failed its automatic check. The check still
+  decides for a story no person published.
+- The desk and the weekly run can no longer publish the same city at the same time.
 - Every decision is made on the list. Each row on Today, Held, Published, and a city's Items page
   has its own Publish, Hold, Kill, or Unpublish buttons, with tick boxes and "Select all shown"
   for doing many at once.

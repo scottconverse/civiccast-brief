@@ -38,6 +38,9 @@ class RecordingStation:
         self.stopped = 0
         self.reconfigured: list[dict] = []
 
+    def request_publish(self) -> None:
+        pass
+
     def status(self):
         return None
 

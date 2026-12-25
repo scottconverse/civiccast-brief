@@ -309,7 +309,8 @@ def test_a_save_that_stays_refused_leaves_no_spare_file_and_says_so(tmp_path, mo
     monkeypatch.setattr(weekly.time, "sleep", lambda seconds: None)
     with pytest.raises(weekly.StateError, match="could not be saved"):
         state.save()
-    assert [file.name for file in tmp_path.iterdir()] == [STATE_NAME]
+    # The lock file beside it is empty of state and stays; no half-written copy does.
+    assert {file.name for file in tmp_path.iterdir()} == {STATE_NAME, "weekly-state.lock"}
 
 
 def test_a_state_error_during_the_run_ends_the_command_with_its_message(
