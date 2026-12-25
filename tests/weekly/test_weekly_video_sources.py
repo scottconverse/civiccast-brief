@@ -5,6 +5,9 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import httpx
+import pytest
+
 from civiccast_brief.meeting import direct
 from civiccast_brief.record.video.youtube.listing import VideoError, VideoListing
 from civiccast_brief.sources import Source, make_source
@@ -317,3 +320,13 @@ def test_a_meeting_whose_recap_is_done_is_not_resolved_again(tmp_path):
     run_week(Settings(city=city, work=work, db=tmp_path / "desk.db"), [meeting_found], LAST, steps)
 
     assert asked == []
+
+
+@pytest.mark.parametrize("error", [ValueError("bad address"), httpx.InvalidURL("bad address")])
+def test_an_unreadable_address_in_the_second_answer_keeps_the_listed_links(tmp_path, error):
+    def broken():
+        raise error
+
+    argv = _run_found(tmp_path, _vimeo_found(broken), SCHOOL)
+
+    assert _links(argv) == ("https://cdn.test/listed.mp4", "https://cdn.test/listed.vtt")

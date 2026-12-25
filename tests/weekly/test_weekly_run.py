@@ -2707,7 +2707,30 @@ def _refused_run(tmp_path, *, article=True, broken=False):
     return site, settings, fake, report
 
 
-REFUSED_LINE = "oWZpzjzjwnE: the episode was built without its story because the story was refused"
+MISSING_LINE = (
+    "oWZpzjzjwnE: the episode is on the site without its story, "
+    "because the step that adds the story failed"
+)
+
+
+def _refused_run(tmp_path, *, article=True, broken=False):
+    site = _site(tmp_path)
+    settings = _settings(tmp_path, site=site)
+    fake = _RefusingFake()
+    fake.broken = broken
+    meeting_id = "oWZpzjzjwnE"
+    fake.exported = {
+        "0001-episode": {"kind": "episode", "status": "published", "meeting_id": meeting_id},
+    }
+    if article:
+        fake.exported["0002-article"] = {
+            "kind": "article",
+            "status": "published",
+            "meeting_id": meeting_id,
+            "content_hash": "refused",
+        }
+    report = run_week(settings, [COUNCIL_MEETING], LAST, fake.steps())
+    return site, settings, fake, report
 
 
 def test_the_audio_reaches_the_site_when_its_story_is_refused(tmp_path):
@@ -2718,7 +2741,7 @@ def test_the_audio_reaches_the_site_when_its_story_is_refused(tmp_path):
     assert "--article" in first and "--article" not in second
     assert (site.episodes / "ep-oWZpzjzjwnE.json").is_file()
     assert (site.media / "ep-oWZpzjzjwnE.mp3").is_file()
-    assert REFUSED_LINE in report.lines
+    assert MISSING_LINE in report.lines
     assert report.failed >= 1
 
 
@@ -2729,7 +2752,7 @@ def test_an_episode_that_fails_with_and_without_its_story_is_not_built(tmp_path)
     assert not (site.episodes / "ep-oWZpzjzjwnE.json").exists()
     assert list(site.media.iterdir()) == []
     assert "oWZpzjzjwnE: episode assemble failed" in report.lines
-    assert REFUSED_LINE not in report.lines
+    assert MISSING_LINE not in report.lines
 
 
 def test_an_assemble_failure_with_no_story_is_tried_once(tmp_path):
@@ -2739,25 +2762,52 @@ def test_an_assemble_failure_with_no_story_is_tried_once(tmp_path):
     assert "oWZpzjzjwnE: episode assemble failed" in report.lines
 
 
-def test_a_story_changed_after_it_was_refused_is_added_to_the_episode(tmp_path):
-    _, settings, fake, _ = _refused_run(tmp_path)
+def _next_run(settings, exported, *, refuse):
+    fake = _RefusingFake()
+    fake.refuse = refuse
+    fake.exported = exported
+    return fake, run_week(settings, [COUNCIL_MEETING], LAST, fake.steps())
 
-    same = _RefusingFake()
-    same.exported = fake.exported
-    run_week(settings, [COUNCIL_MEETING], LAST, same.steps())
-    assert _assembles(same) == []
 
-    fixed = _RefusingFake()
-    fixed.refuse = False
-    fixed.exported = dict(fake.exported)
-    fixed.exported["0002-article"] = {**fake.exported["0002-article"], "content_hash": "good"}
-    report = run_week(settings, [COUNCIL_MEETING], LAST, fixed.steps())
+def test_a_story_that_failed_once_is_added_by_the_next_healthy_run(tmp_path):
+    _, settings, first, _ = _refused_run(tmp_path)
 
-    (assemble,) = _assembles(fixed)
+    healthy, report = _next_run(settings, first.exported, refuse=False)
+
+    (assemble,) = _assembles(healthy)
     assert "--article" in assemble
-    assert REFUSED_LINE not in report.lines
+    assert MISSING_LINE not in report.lines
+    after, _ = _next_run(settings, first.exported, refuse=False)
+    assert _assembles(after) == []
 
-    again = _RefusingFake()
-    again.exported = fixed.exported
-    run_week(settings, [COUNCIL_MEETING], LAST, again.steps())
-    assert _assembles(again) == []
+
+def test_a_story_still_refused_is_reported_again_and_the_site_is_left_alone(tmp_path):
+    site, settings, first, _ = _refused_run(tmp_path)
+    built = site.episodes / "ep-oWZpzjzjwnE.json"
+    built.write_text('{"id": "ep-oWZpzjzjwnE", "published": "first"}', encoding="utf-8")
+    before = built.read_bytes()
+
+    again, report = _next_run(settings, first.exported, refuse=True)
+
+    (assemble,) = _assembles(again)
+    assert "--article" in assemble
+    assert built.read_bytes() == before
+    assert ("episode", "names") in again.names()
+    assert MISSING_LINE in report.lines
+    assert report.failed >= 1
+
+
+def test_a_rebuild_while_the_story_is_held_still_adds_it_once_published(tmp_path):
+    _, settings, first, _ = _refused_run(tmp_path)
+    exported = dict(first.exported)
+    exported["0001-episode"] = {**exported["0001-episode"], "content_hash": "redrafted"}
+    # The export lists only published items: a held story is not in it.
+    held = {name: meta for name, meta in exported.items() if meta["kind"] != "article"}
+
+    rebuild, _ = _next_run(settings, held, refuse=False)
+    (assemble,) = _assembles(rebuild)
+    assert "--article" not in assemble
+
+    published, _ = _next_run(settings, exported, refuse=False)
+    (assemble,) = _assembles(published)
+    assert "--article" in assemble
