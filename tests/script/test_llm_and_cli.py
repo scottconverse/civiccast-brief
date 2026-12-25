@@ -1,6 +1,7 @@
 import json
 import time
 import urllib.error
+from itertools import pairwise
 
 import pytest
 
@@ -230,8 +231,68 @@ def test_cli_write_asks_once_more_when_the_answer_hits_the_output_cap(
     out = tmp_path / "script.txt"
     assert main(["write", "--recap", str(recap_path), "--out", str(out)]) == 0
     assert len(calls) == 2
-    assert "shorter" in calls[1]
+    assert "LENGTH: 850 to 1000 spoken words" in calls[0]
+    assert "LENGTH: 600 to 750 spoken words" in calls[1]
     assert "output cap" in capsys.readouterr().err
+
+
+def _long_recap(count: int):
+    """A long meeting: a vote and a dollar amount near the start, middle and end, and a comment."""
+
+    said = {
+        3: "The motion to approve Ordinance 2026-75 passed 6 to 1.",
+        count // 2: "The contract costs $1.2 million.",
+        count - 2: "The council voted 5 to 2 to deny the appeal.",
+        count - 1: "A resident asked the council to fix the road.",
+    }
+    claims = tuple(
+        Claim(f"c{n:03d}", f"Item {n // 10}", said.get(n, "The street is wide."), "0:00:01", "q")
+        for n in range(count)
+    )
+    return Recap("Longmont", "City Council", "November 3, 2026", "abc", claims), said
+
+
+@pytest.mark.parametrize(("count", "kept"), [(278, 60), (412, 60), (60, 30)])
+def test_the_second_ask_after_a_cutoff_holds_far_fewer_claims(tmp_path, monkeypatch, count, kept):
+    """Nederland Parks, Dec 18 2026: the second ask held all 278 claims again and was cut off
+    again."""
+    from civiccast_brief.script import cli
+
+    recap, said = _long_recap(count)
+    path = tmp_path / "recap.json"
+    save_recap(recap, path)
+    asked = []
+
+    def writer(args, recap):
+        def complete(prompt):
+            asked.append(json.loads(prompt[prompt.rindex("may use):") + len("may use):") :]))
+            if len(asked) == 1:
+                raise llm.ModelCutOff("model answer hit the output cap")
+            return _short_answer()
+
+        return complete
+
+    monkeypatch.setattr(cli, "_writer", writer)
+    main(["write", "--recap", str(path), "--out", str(tmp_path / "script.txt")])
+    first, second = asked
+    assert (len(first), len(second)) == (count, kept)
+    ids = [claim["id"] for claim in second]
+    assert ids == sorted(ids)
+    assert {f"c{n:03d}" for n in said} <= set(ids)
+    # The rest is spread over the whole meeting, not taken from its start.
+    numbers = [int(claim_id[1:]) for claim_id in ids]
+    assert max(b - a for a, b in pairwise(numbers)) <= 2 * count / kept
+
+
+def test_the_second_ask_keeps_every_vote_and_amount_even_past_its_size():
+    from civiccast_brief.script.cli import main_claims
+
+    claims = tuple(
+        Claim(f"c{n:03d}", "Vote", f"The motion passed {n} to 1.", "0:00:01", "q")
+        for n in range(2, 122)
+    )
+    recap = Recap("Longmont", "City Council", "November 3, 2026", "abc", claims)
+    assert main_claims(recap) == recap
 
 
 def test_cli_write_still_fails_after_a_second_cutoff(tmp_path, monkeypatch, capsys):

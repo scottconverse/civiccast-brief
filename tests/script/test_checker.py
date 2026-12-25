@@ -1,5 +1,7 @@
 from dataclasses import replace
 
+import pytest
+
 from civiccast_brief.script.checker import (
     CheckReport,
     _named_voters,
@@ -122,14 +124,16 @@ def test_digits_in_spoken_text_fail():
     assert (3, "digits") in errors_by_code(lines)
 
 
-def test_a_chapter_title_is_shown_not_spoken_so_it_is_not_checked():
+def test_a_chapter_title_may_use_digits_and_must_match_its_chapter():
     lines = good_script()
     lines[1] = ScriptLine("CHAPTER", "Ordinance 2026-69", ("c02",))
     assert check_script(RECAP, lines).passed
-    # A heading is shown on screen, never spoken: it needs no claim citation and its words and
-    # numbers are not matched against the claims ("Ordinance 2026-70", "Review of 9Z").
-    lines[1] = ScriptLine("CHAPTER", "Ordinance 2026-70: Review of 9Z")
+    # A heading needs no claim id of its own: the chapter's lines cite Ordinance 2026-69.
+    lines[1] = ScriptLine("CHAPTER", "Review of Ordinance 2026-69")
     assert check_script(RECAP, lines).passed
+    # It is printed on the public episode page, so a wrong number in it fails.
+    lines[1] = ScriptLine("CHAPTER", "Ordinance 2026-70")
+    assert (2, "number") in errors_by_code(lines)
 
 
 def test_a_cited_project_and_chapter_item_code_keep_their_own_evidence():
@@ -149,14 +153,15 @@ def test_a_cited_project_and_chapter_item_code_keep_their_own_evidence():
     report = check_script(recap, lines)
     assert report.passed, report.render()
 
-    # The chapter heading "Review of 3C: Jon Marshall" is not checked; the spoken line's
-    # "Marshall" (a person, not the project label) still is.
+    # No claim names a Jon, in the heading; the spoken line's "Marshall" is a person, not the
+    # project label.
     lines[1] = ScriptLine("CHAPTER", "Review of 3C: Jon Marshall", ("c02",))
     lines[2] = ScriptLine(
         "S2", "On the Marshall Fire Memorial Project, Marshall said they would be ready.", ("c02",)
     )
     report = check_script(recap, lines)
-    assert {(i.line, i.code) for i in report.errors} == {(3, "name")}
+    assert {(i.line, i.code) for i in report.errors} == {(2, "name"), (3, "name")}
+    assert any(i.line == 2 and "Jon" in i.message for i in report.errors)
     assert any(i.line == 3 and "Marshall" in i.message for i in report.errors)
 
 
@@ -779,15 +784,14 @@ def _chapter_report(middle: list[ScriptLine]):
     )
 
 
-def test_a_chapter_title_needs_no_claim_and_no_name_or_number_match():
-    # "Marshall Fire Memorial Project" and "Review of 3B" are headings: shown on screen, never
-    # spoken, so they need no claim citation and their words and numbers are not checked.
+def test_a_chapter_title_needs_no_claim_id_of_its_own():
+    # The names and numbers of a heading are looked up in the claims its chapter's lines cite.
     report = _chapter_report(
         [
-            ScriptLine("CHAPTER", "Marshall Fire Memorial Project"),
+            ScriptLine("CHAPTER", "December Work Plan"),
             ScriptLine("S1", "A speaker said the work plan was set for December.", ("c1",)),
-            ScriptLine("CHAPTER", "Review of 3B"),
-            ScriptLine("S2", "A speaker said the work plan was set for December.", ("c1",)),
+            ScriptLine("CHAPTER", "Rate of 3.87 percent"),
+            ScriptLine("S2", "The rate was three point eight seven percent.", ("c3",)),
             ScriptLine("CHAPTER", "Public comment"),
             ScriptLine("S1", "A speaker said the work plan was set for December.", ("c1",)),
         ]
@@ -1026,3 +1030,146 @@ def test_a_place_name_in_a_cited_topic_is_not_a_person_name():
         ),
     )
     assert not [issue for issue in report.errors if issue.code == "name"], report.render()
+
+
+# --- Questions, chapter titles, vote order and decision words (Dec 25 2026) ---
+
+
+def _fact_recap(*texts: str, topic: str = "Item") -> Recap:
+    claims = tuple(Claim(f"c{n}", topic, text, "0:01:00", "") for n, text in enumerate(texts, 1))
+    return Recap("Superior", "Town Council", "November 20, 2026", "abc", claims)
+
+
+def _middle_errors(recap: Recap, *middle: ScriptLine) -> list[tuple[int, str]]:
+    """(place in ``middle`` from 1, code) of each error in lines between a clean intro and outro."""
+    report = check_script(
+        recap,
+        [
+            ScriptLine("S1", "CivicCast Brief, Superior, November twentieth, twenty twenty-six."),
+            *middle,
+            ScriptLine("S2", "Watch the meeting video on YouTube."),
+        ],
+    )
+    return [(issue.line - 1, issue.code) for issue in report.errors]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Did the mayor really steal the two million dollars?",
+        "Did Jon Marshall resign?",
+        "Was it really forty votes?",
+        "Why did the mayor hide the tax money?",
+        "The mayor stole it. What came next?",
+        "Did the board reject the plan?",
+        "How did the mayor hide the tax money?",
+        "What did the council do with all of the money the residents gave it last year?",
+    ],
+)
+def test_an_uncited_question_that_states_a_fact_fails(question):
+    recap = _fact_recap("The council heard an item.")
+    assert _middle_errors(recap, ScriptLine("S1", question)) == [(1, "uncited")]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Really?",
+        "How much?",
+        "Which one?",
+        "Who's behind it?",
+        "Pat, what came next?",
+        "What about public comment?",
+        "And what did the next speaker ask for?",
+        "And the public hearing?",
+        "I see. What did the applicant request?",
+        "How did staff respond?",
+        "Who voted yes on that motion?",
+        "Did that motion pass?",
+    ],
+)
+def test_a_question_that_only_asks_passes_uncited(question):
+    recap = _fact_recap("The council heard an item.")
+    assert _middle_errors(recap, ScriptLine("S1", question)) == []
+
+
+def test_a_chapter_title_is_checked_against_the_claims_of_its_chapter():
+    recap = _fact_recap(
+        "Council approved Ordinance 2026-69 for the Marshall Fire memorial.",
+        "Trustee Jacobs asked about water rates.",
+    )
+    fire = ScriptLine("S1", "The council approved the memorial.", ("c1",))
+    water = ScriptLine("S2", "A trustee asked about water rates.", ("c2",))
+
+    def title(text: str, *ids: str) -> list[tuple[int, str]]:
+        other = ScriptLine("CHAPTER", "Water rates")
+        return _middle_errors(recap, ScriptLine("CHAPTER", text, ids), fire, other, water)
+
+    # The chapter's own lines carry the evidence, so a title needs no claim id of its own.
+    assert title("Ordinance 2026-69: Marshall Fire Memorial") == []
+    assert title("Public Hearing and Next Steps") == []
+    assert title("Ordinance 2026-70") == [(1, "number")]
+    assert title("Quorbex Memorial") == [(1, "name")]
+    # Jacobs is in another chapter's claim only, until the title cites it.
+    assert title("Jacobs on the memorial") == [(1, "name")]
+    assert title("Jacobs on the memorial", "c2") == []
+
+
+@pytest.mark.parametrize(
+    ("claim", "line"),
+    [
+        ("The motion passed on a vote of 5 to 2.", "The motion passed two to five."),
+        ("Council voted 5-2 to adopt the plan.", "Council voted two to five on the plan."),
+        # Each number is in the claims, but no claim has that pair.
+        (
+            "The motion passed on a vote of 5 to 2 with 3 conditions.",
+            "The motion passed five to three.",
+        ),
+    ],
+)
+def test_a_tally_the_claims_do_not_state_in_that_order_fails(claim, line):
+    assert _middle_errors(_fact_recap(claim), ScriptLine("S1", line, ("c1",))) == [(1, "tally")]
+
+
+@pytest.mark.parametrize(
+    ("claim", "line"),
+    [
+        ("The motion passed on a vote of 5 to 2.", "The motion passed five to two."),
+        ("The motion failed 2 to 5.", "The motion failed five to two."),
+        ("The appeal was denied 5 to 2.", "The council voted five to two to deny the appeal."),
+        ("The motion passed 21 to 2.", "The motion passed twenty-one to two."),
+        ("The motion passed 5 to 2. Rates go from 3 to 9 percent.", "Rates go from three to nine."),
+        ("Five members voted yes and 2 voted no.", "The vote was five to two."),
+    ],
+)
+def test_a_tally_the_claims_state_passes(claim, line):
+    assert _middle_errors(_fact_recap(claim), ScriptLine("S1", line, ("c1",))) == []
+
+
+@pytest.mark.parametrize(
+    ("claim", "line"),
+    [
+        ("Council approved the permit.", "Council rejected the permit."),
+        ("Council denied the appeal.", "Council approved the appeal."),
+        ("The motion failed.", "The motion passed."),
+        ("The motion did not pass.", "The motion passed."),
+        ("The motion carried.", "The motion failed."),
+    ],
+)
+def test_a_decision_word_the_claims_contradict_fails(claim, line):
+    assert _middle_errors(_fact_recap(claim), ScriptLine("S1", line, ("c1",))) == [(1, "decision")]
+
+
+@pytest.mark.parametrize(
+    ("claim", "line"),
+    [
+        ("Council approved the permit.", "The permit was adopted."),
+        ("The motion to deny the appeal passed.", "The council denied the appeal."),
+        ("The motion to approve the permit failed.", "The council did not approve the permit."),
+        ("The motion to approve the permit failed.", "The council rejected the permit."),
+        ("Council upheld the decision.", "The council rejected the appeal."),
+        ("The council voted against the permit.", "The council rejected the permit."),
+    ],
+)
+def test_a_decision_the_claims_do_not_contradict_passes(claim, line):
+    assert _middle_errors(_fact_recap(claim), ScriptLine("S1", line, ("c1",))) == []

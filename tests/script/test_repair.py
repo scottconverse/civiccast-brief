@@ -103,3 +103,23 @@ def test_a_partial_vote_is_reduced_to_the_count_instead_of_ending_the_script():
     assert dropped == []
     assert repaired[1].text == "The vote was five to three."
     assert check_script(VOTE_RECAP, repaired).passed
+
+
+def test_a_wrong_chapter_title_becomes_the_topic_of_a_claim_in_its_chapter():
+    # Dropping the mark would put the chapter's lines under the title of the one before it.
+    lines = good_script()
+    lines[1] = ScriptLine("CHAPTER", "Thompson farmhouse", ("c02",))
+    repaired, dropped = drop_unsupported(RECAP, lines)
+    assert dropped == [lines[1]]
+    assert repaired[1] == ScriptLine("CHAPTER", "Ordinance 2026-69", ("c02",))
+    assert repaired[2:] == lines[2:]
+    assert check_script(RECAP, repaired).passed
+
+
+def test_drops_a_line_that_turns_the_vote_or_the_outcome_round():
+    lines = good_script()
+    lines.insert(3, ScriptLine("S1", "The vote was one to six.", ("c02",)))
+    lines.insert(4, ScriptLine("S2", "Council rejected the ordinance.", ("c02",)))
+    repaired, dropped = drop_unsupported(RECAP, lines)
+    assert dropped == lines[3:5]
+    assert repaired == good_script()

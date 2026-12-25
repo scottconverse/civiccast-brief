@@ -54,6 +54,10 @@ def strip_old_disclaimer(lines: list[ScriptLine]) -> list[ScriptLine]:
     return [line for line in lines if not is_old_disclaimer(line.text)]
 
 
+#: Spoken words asked for, and for the second ask after an answer hit the output cap.
+LENGTH = "850 to 1000"
+SHORT_LENGTH = "600 to 750"
+
 PROMPT_HEAD = """You write the script for a two-host audio episode about one city council meeting. A text-to-speech voice reads the script aloud, so the words must sound right when spoken.
 
 Hosts: Pat (speaker S1) opens and leads. Alex (speaker S2) adds context and closes. They trade the points. Keep every line under 45 words.
@@ -80,7 +84,7 @@ SOUND LIKE TWO PEOPLE TALKING, NOT A LIST:
 - Do not start more than two lines in a row the same way. When a claim says "a speaker" or "an unidentified speaker", say "one speaker" or "another speaker", and never invent who they are (no roles, names or titles the claim lacks).
 - Tie each vote to its item: "On the mural, the vote was unanimous", not a bare "A vote carried."
 
-LENGTH: 850 to 1000 spoken words in total.
+LENGTH: {length} spoken words in total.
 """
 
 
@@ -97,11 +101,16 @@ EDITOR_NOTE = (
 )
 
 
-def build_prompt(recap: Recap, feedback: str = "", editor: tuple[str, str] | None = None) -> str:
+def build_prompt(
+    recap: Recap,
+    feedback: str = "",
+    editor: tuple[str, str] | None = None,
+    length: str = LENGTH,
+) -> str:
     claims = [{"id": c.id, "topic": c.topic, "text": c.text} for c in recap.claims]
     destination = video_destination(recap.video_place)
     parts = [
-        PROMPT_HEAD.replace("{video_destination}", destination),
+        PROMPT_HEAD.replace("{video_destination}", destination).replace("{length}", length),
         f"Meeting (from the recap header): {named_meeting(recap)}, {recap.meeting_date}.",
     ]
     if recap.video_id == ROUNDUP_ID:
@@ -270,11 +279,14 @@ def write_script(
     feedback: str = "",
     editor: tuple[str, str] | None = None,
     roster: Roster | None = None,
+    length: str = LENGTH,
 ) -> list[ScriptLine]:
     """Ask the model for the script and parse it. ``complete`` takes the prompt and returns
     the model's answer text. ``editor`` is (the editor's note, the script it is about). With a
-    ``roster``, a member's bare first name is printed as the record's full name."""
-    return expand_first_names(parse_script(complete(build_prompt(recap, feedback, editor))), roster)
+    ``roster``, a member's bare first name is printed as the record's full name.
+    ``length`` is the spoken words to ask for."""
+    prompt = build_prompt(recap, feedback, editor, length)
+    return expand_first_names(parse_script(complete(prompt)), roster)
 
 
 def render_txt(lines: list[ScriptLine]) -> str:

@@ -20,6 +20,17 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - When the step that adds a story to an episode fails, the finished audio still goes on the site
   without it, and the run log says so. Every later run tries the story again.
 
+### Podcast script
+
+- When the script answer runs past the model's output limit, the second try gives the model at most
+  60 of the recap's claims (more only when votes and dollar amounts alone are more) and asks for a
+  shorter script. Before, it sent every claim again and could fail the same way.
+- The script check now reads questions: one that carries a name, a number or a fact needs a claim.
+- A name or number in a chapter title must be in that chapter's claims. A title that fails is
+  replaced with the topic of one of those claims.
+- A vote count said in the wrong order, or an outcome that is the opposite of the one in the cited
+  claims, fails the check.
+
 ### Writer models
 
 - When Claude is signed out, the step now runs on the DeepSeek backup, as it already did at a usage

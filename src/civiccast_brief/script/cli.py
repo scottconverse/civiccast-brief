@@ -13,11 +13,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from civiccast_brief import models
+from civiccast_brief.article.writer import news_value
 from civiccast_brief.meeting.roster import load_roster
 from civiccast_brief.script import llm
 from civiccast_brief.script.checker import (
@@ -26,10 +29,11 @@ from civiccast_brief.script.checker import (
     drop_unsupported,
     model_check,
 )
-from civiccast_brief.script.recap import Recap, channel_place, load_recap, save_recap
+from civiccast_brief.script.recap import Claim, Recap, channel_place, load_recap, save_recap
 from civiccast_brief.script.roundup import RoundupError, combine
 from civiccast_brief.script.writer import (
     ROUNDUP_ID,
+    SHORT_LENGTH,
     ScriptFormatError,
     load_script,
     save_script,
@@ -66,6 +70,37 @@ def _writer(args: argparse.Namespace, recap) -> Callable[[str], str]:
     return _picked_call(args.city, task, recap.body)
 
 
+#: The most claims the second ask holds, unless the meeting has more votes and amounts than this.
+SHORT_CLAIMS = 60
+_VOTE_OR_MONEY_RE = re.compile(
+    r"\b(?:vote[sd]?|voting|motion|approved|adopted|passed|carried|denied|rejected|failed"
+    r"|dollars?|million|billion)\b|\$\s?\d",
+    re.IGNORECASE,
+)
+
+
+def _spread(claims: list[Claim], count: int) -> list[Claim]:
+    """``count`` of the claims, evenly over the list, so no part of the meeting is left out."""
+    if count >= len(claims):
+        return claims
+    return [claims[index * len(claims) // count] for index in range(count)]
+
+
+def main_claims(recap: Recap) -> Recap:
+    """The recap with its main claims only, in its own order: every vote and amount, then the
+    strongest news (:func:`news_value`), up to :data:`SHORT_CLAIMS` or half of a shorter recap."""
+    size = min(SHORT_CLAIMS, (len(recap.claims) + 1) // 2)
+    kept = [claim for claim in recap.claims if _VOTE_OR_MONEY_RE.search(claim.text)]
+    by_value: dict[int, list[Claim]] = {}
+    for claim in recap.claims:
+        if claim not in kept:
+            by_value.setdefault(news_value(claim), []).append(claim)
+    for value in sorted(by_value, reverse=True):
+        kept += _spread(by_value[value], max(0, size - len(kept)))
+    ids = {claim.id for claim in kept}
+    return replace(recap, claims=tuple(claim for claim in recap.claims if claim.id in ids))
+
+
 def _write(args: argparse.Namespace) -> int:
     recap = load_recap(args.recap)
     feedback = args.feedback.read_text(encoding="utf-8") if args.feedback else ""
@@ -75,20 +110,22 @@ def _write(args: argparse.Namespace) -> int:
             lines = write_script(recap, _writer(args, recap), feedback=feedback, roster=roster)
         except llm.ModelCutOff:
             # A long answer can run past the output cap, which leaves no script at all. Ask once
-            # more for a shorter one (Longmont Library, Dec 3 2026: "no script was written").
+            # more for a shorter one (Longmont Library, Dec 3 2026: "no script was written"). The
+            # cap counts the model's thinking, which goes over every claim, so asking for fewer
+            # words is not enough: the same 278 claims were cut off twice (Nederland Parks,
+            # Dec 18 2026). The second ask holds the main claims only.
+            fewer = main_claims(recap)
             print(
-                "the model answer hit the output cap; asking once more for a shorter script",
+                "the model answer hit the output cap; asking once more for a shorter script "
+                f"from {len(fewer.claims)} of the {len(recap.claims)} claims",
                 file=sys.stderr,
             )
-            shorter = (
-                "The previous answer was cut off at the output limit. Write the script "
-                "again, shorter: 850 to 950 spoken words, and keep every line short.\n"
-            )
             lines = write_script(
-                recap,
+                fewer,
                 _writer(args, recap),
-                feedback=(shorter + feedback).strip(),
+                feedback=feedback,
                 roster=roster,
+                length=SHORT_LENGTH,
             )
         except llm.ModelError as exc:
             # The model sometimes answers with nothing at all. One more ask is worth it: an
