@@ -150,3 +150,35 @@ def test_a_date_window_with_no_items_returns_an_empty_list() -> None:
     lister = VimeoLister(offline_client(transport=httpx.MockTransport(handle)), runner=FakeRunner())
 
     assert lister.list_videos(date(2026, 1, 1), date(2026, 1, 31)) == []
+
+
+def test_a_second_resolve_gets_new_links_and_keeps_the_unlisted_hash() -> None:
+    """Longmont, Dec 24 2026: the listed links had expired by the time the meeting ran."""
+    players: list[str] = []
+    page = fixture("vimeo-player-222.html")
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/svvsd/videos/rss":
+            return httpx.Response(200, content=fixture("vimeo-svvsd.rss"))
+        if request.url.path == "/video/222222222":
+            players.append(str(request.url))
+            body = page if len(players) == 1 else page.replace(b"222-540.mp4", b"222-new.mp4")
+            return httpx.Response(200, content=body)
+        return httpx.Response(404, text=request.url.path)
+
+    runner = FakeRunner()
+    runner.answers["111111111"] = (fixture("vimeo-info-111.json"), 0, "")
+    runner.answers["222222222"] = (b"", 1, "ERROR: player unavailable")
+    lister = VimeoLister(
+        offline_client(transport=httpx.MockTransport(handle)),
+        runner=runner,
+        interpreter="python",
+    )
+    video = lister.list_videos(FIRST, LAST)[1]
+
+    assert video.fresh_links is not None
+    media_url, captions_url = video.fresh_links()
+
+    assert media_url == "https://cdn.example.test/222-new.mp4"
+    assert captions_url == "https://cdn.example.test/222.en.vtt"
+    assert len(players) == 2 and players[1] == players[0] and "?h=" in players[1]

@@ -44,6 +44,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
+
 from civiccast_brief.audio.errors import ToolError
 from civiccast_brief.audio.ffmpeg import probe_duration
 from civiccast_brief.episode.build import fit_episode_id, meeting_slug, meeting_suffix
@@ -54,6 +56,7 @@ from civiccast_brief.meeting.cli import (
     LIVE_NOT_STARTED_EXIT,
 )
 from civiccast_brief.meeting.roster import MEETING_ROSTER_FILE
+from civiccast_brief.record.video.youtube.listing import VideoError
 from civiccast_brief.review import voices
 from civiccast_brief.review.export import EXPORT_INTEGRITY_EXIT, MANIFEST_NAME
 from civiccast_brief.review.store import (
@@ -514,6 +517,28 @@ def _recap_retry_key(argv: list[str], evidence: list[Path]) -> str:
     return hashlib.sha256(json.dumps([argv, revisions]).encode()).hexdigest()
 
 
+def _media_links(meeting: Found, entry: dict[str, Any]) -> tuple[str, str]:
+    """The meeting's (media, captions) links, asked for again when its source's links expire.
+
+    Longmont, Dec 24 2026: the links listed at 06:00 expired at 10:20, and the meeting the run
+    reached at 11:45 failed with HTTP 403. A failed or thinner second answer never costs the
+    meeting anything it had: the listed link is used and a plain line says so.
+    """
+    entry.pop("links", None)
+    if meeting.fresh_links is None:
+        return meeting.media_url, meeting.captions_url
+    try:
+        media_url, captions_url = meeting.fresh_links()
+    except (VideoError, httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as exc:
+        # ValueError and InvalidURL: an address in Vimeo's answer that cannot be read.
+        entry["links"] = [f"links not refreshed, the listed ones were used: {exc}"]
+        return meeting.media_url, meeting.captions_url
+    if not captions_url and meeting.captions_url:
+        entry["links"] = ["no fresh captions link; the listed one was used"]
+        return media_url, meeting.captions_url
+    return media_url, captions_url or ""
+
+
 def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[str, Any]) -> None:
     """Run one meeting's steps, skipping the ones ``entry`` says are done. Updates ``entry``."""
     folder = settings.work / folder_for(meeting)
@@ -616,16 +641,17 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
         if direct:
             # A CivicClerk, eScribe or Vimeo meeting: the source's own media and its caption
             # file when it lists one; without captions the run transcribes the audio.
+            media_url, captions_url = _media_links(meeting, entry)
             argv += [
                 "--media-url",
-                meeting.media_url,
+                media_url,
                 "--title",
                 meeting.title,
                 "--meeting-date",
                 f"{meeting.day:%B} {meeting.day.day}, {meeting.day.year}",
             ]
-            if meeting.captions_url:
-                argv += ["--captions-url", meeting.captions_url]
+            if captions_url:
+                argv += ["--captions-url", captions_url]
             if meeting.video_url:
                 argv += ["--video-url", meeting.video_url]
         if settings.diarize:
@@ -1397,6 +1423,14 @@ def _drop_unpublished_episodes(
     return log
 
 
+def _keep_built(
+    steps: Steps, site: Site, built_file: Path, entry: dict[str, Any] | None, meeting_id: str
+) -> list[tuple[str, bool]]:
+    """An episode that stays as built: only its name fixes and media links are brought up."""
+    log = _refresh_names(steps, built_file, entry, meeting_id)
+    return log + _rebase_media(built_file, site.media, site.media_base_url)
+
+
 def publish(
     steps: Steps, settings: Settings, state: State, published: str
 ) -> list[tuple[str, bool]]:
@@ -1424,6 +1458,12 @@ def publish(
     built: dict[str, str] = state.data.setdefault("built", {})
     #: The desk content each built episode was built from, so a redraft is built again.
     built_from: dict[str, str | None] = state.data.setdefault("built_from", {})
+    #: Meetings whose episode went on the site without its published story, because assemble
+    #: failed with it. Every run tries the story again until one attaches it.
+    story_missing: list[str] = state.data.setdefault("story_missing", [])
+    missing_why = (
+        "the episode is on the site without its story, because the step that adds the story failed"
+    )
     site.episodes.mkdir(parents=True, exist_ok=True)
     site.media.mkdir(parents=True, exist_ok=True)
     # The site build reads city.json from the episodes folder, so the run keeps the city
@@ -1448,21 +1488,26 @@ def publish(
         meeting_id = str(meta.get("meeting_id"))
         if meta.get("kind") != "episode":
             continue
-        if (
+        built_file = site.episodes / f"{built.get(meeting_id)}.json"
+        unchanged = (
             meeting_id in built
             and built_from.get(meeting_id) == meta.get("content_hash")
             # A file shared with another meeting of the day may hold that meeting, and a file
             # under the old id must move to its own: both are built again.
             and not _needs_new_id(built, ids, meeting_id)
-        ):
-            built_file = site.episodes / f"{built[meeting_id]}.json"
-            if built_file.is_file():
-                log += _refresh_names(steps, built_file, runs.get(meeting_id), meeting_id)
-                log += _rebase_media(built_file, site.media, site.media_base_url)
-                continue
+            and built_file.is_file()
+        )
+        if unchanged and not (meeting_id in story_missing and meeting_id in articles):
+            log += _keep_built(steps, site, built_file, runs.get(meeting_id), meeting_id)
+            continue
         entry = runs.get(meeting_id)
         if entry is None:
-            log.append((f"{meeting_id}: published, but no run of it is in this work folder", False))
+            if unchanged:
+                log.append((f"{meeting_id}: {missing_why}", True))
+                log += _keep_built(steps, site, built_file, None, meeting_id)
+            else:
+                why = "published, but no run of it is in this work folder"
+                log.append((f"{meeting_id}: {why}", False))
             continue
         folder = Path(entry["folder"])
         try:
@@ -1506,11 +1551,22 @@ def publish(
                 "--published", published,
                 "--out", str(out),
             ]  # fmt: skip
-            if meeting_id in articles:
-                argv += ["--article", str(articles[meeting_id])]
             if meeting_id in ids:
                 argv += ["--slug", ids[meeting_id]]
-            _call(steps.episode, argv, "episode assemble")
+            story = ["--article", str(articles[meeting_id])] if meeting_id in articles else []
+            story_left_out = False
+            try:
+                _call(steps.episode, [*argv, *story], "episode assemble")
+            except StepFailed:
+                # An episode already on the site without its story is left alone: building it
+                # again would only move its publish date.
+                if not story or unchanged:
+                    raise
+                # Lafayette, Dec 24 2026: an editor published a roundup story that fails the
+                # check, assemble refused it, and the finished audio never reached the site.
+                # The check stands; the audio goes on without the story.
+                _call(steps.episode, argv, "episode assemble")
+                story_left_out = True
             episode = json.loads(out.read_text(encoding="utf-8"))
             name = episode["id"]
             shutil.copyfile(out, site.episodes / f"{name}.json")
@@ -1523,12 +1579,22 @@ def publish(
         except (StepFailed, OSError) as exc:
             # One item's bad audio or missing file is logged; the other items and the site
             # build still run.
-            log.append((f"{meeting_id}: {exc}", True))
+            if unchanged:  # only the story was being tried again
+                log.append((f"{meeting_id}: {missing_why}", True))
+                log += _keep_built(steps, site, built_file, entry, meeting_id)
+            else:
+                log.append((f"{meeting_id}: {exc}", True))
             continue
         built[meeting_id] = name
         built_from[meeting_id] = meta.get("content_hash")
+        if story_left_out and meeting_id not in story_missing:
+            story_missing.append(meeting_id)
+        elif story and not story_left_out and meeting_id in story_missing:
+            story_missing.remove(meeting_id)
         state.save()
         log.append((f"{meeting_id}: built episode {name}", False))
+        if story_left_out:
+            log.append((f"{meeting_id}: {missing_why}", True))
     # An episode whose id is fitted to a shorter one leaves its old file behind. The old id is
     # one the site refuses, so the stale file would fail the whole build: remove what it owned
     # once no meeting's current file uses the name.
@@ -1726,7 +1792,7 @@ def run_week(
             counted += 1
             _record(state, entry, str(exc))
             report.add(f"{meeting.day} {meeting.title}: failed: {exc}", failed=True)
-            for line in entry.get("roster", []):
+            for line in [*entry.get("roster", []), *entry.get("links", [])]:
                 report.add(f"{meeting.day} {meeting.title}: {line}")
             continue
         counted += 1
@@ -1734,7 +1800,8 @@ def run_week(
         report.add(f"{meeting.day} {meeting.title}: done")
         if redoing:
             report.add(_redo_line(settings, meeting))
-        for line in [*entry.get("documents", []), *entry.get("roster", [])]:
+        lines = [*entry.get("documents", []), *entry.get("roster", []), *entry.get("links", [])]
+        for line in lines:
             report.add(f"{meeting.day} {meeting.title}: {line}")
     if redo:
         report.add("roundup: skipped (redo)")

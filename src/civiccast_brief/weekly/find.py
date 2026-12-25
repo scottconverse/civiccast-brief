@@ -88,6 +88,11 @@ class Found:
     documents: Callable[[], tuple[dict[str, Any], list[str]]] | None = field(
         default=None, compare=False, repr=False
     )
+    #: Asks the source for (media, captions) links again just before the meeting is run, for
+    #: links that expire during a long run (Vimeo). None when the listed links stay good.
+    fresh_links: Callable[[], tuple[str, str | None]] | None = field(
+        default=None, compare=False, repr=False
+    )
     #: Why this meeting cannot be run; empty when it can.
     reason: str = ""
     #: Explicit, reviewed link from an upload to the official record for this sitting.
@@ -728,6 +733,7 @@ def _video_source(source: Source, first: date, last: date, listers: Listers) -> 
                 captions_url=str(video.captions_url or ""),
                 reason=reason,
                 video_url=str(getattr(video, "video_url", None) or ""),
+                fresh_links=getattr(video, "fresh_links", None),
             )
         )
     return found

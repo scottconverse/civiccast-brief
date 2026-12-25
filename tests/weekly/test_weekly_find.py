@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace as NS
 
+from civiccast_brief.record.video.youtube.listing import VideoListing
 from civiccast_brief.sources import Source, make_source
 from civiccast_brief.weekly.find import Agenda, Listers, find_meetings, match_body, youtube_id
 
@@ -1502,3 +1503,24 @@ def test_a_month_title_does_not_join_a_meeting_with_its_own_video_or_a_cancelled
         found, problems = _early_month_run([meeting])
         assert problems == []
         assert [m for m in found if m.day == date(2026, 11, 12) and not m.reason] == []
+
+
+def test_a_vimeo_meeting_carries_the_way_to_ask_for_its_links_again():
+    def again():
+        return "https://cdn.test/new.mp4", None
+
+    video = VideoListing(
+        "1",
+        "Board of Education Meeting - November 11, 2026",
+        "Wed, 11 Nov 2026 21:52:16 -0500",
+        "svvsd",
+        "vimeo",
+        media_url="https://cdn.test/old.mp4",
+        fresh_links=again,
+    )
+    source = Source(kind="vimeo", bodies=("Board of Education",), tenant="svvsd")
+
+    first, last = date(2026, 11, 9), date(2026, 11, 15)
+    found, _ = find_meetings([source], first, last, Listers(vimeo=lambda *_: [video]))
+
+    assert found[0].fresh_links is again
