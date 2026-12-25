@@ -284,14 +284,16 @@ def _week(
         return 1
     meetings, problems = find_meetings(sources, first, last, listers)
     late: list[Found] = []
+    owed: dict[str, dict[str, Any]] = {}
     if limit is None and not settings.redo and not settings.transcribe_youtube:
         listed = {meeting.key for meeting in meetings}
         owed = {k: entry for k, entry in owed_meetings(state, last).items() if k not in listed}
-        late, more = find_again(sources, owed, last, listers)
+        again, more = find_again(sources, owed, last, listers, state.data["meetings"])
+        late = [meeting for meeting in again if meeting.key not in listed]
         problems += [problem for problem in more if problem not in problems]
     print(f"{name}: {len(meetings)} meeting(s) from {first} to {last}")
-    if late:
-        print(f"{name}: {len(late)} unfinished meeting(s) from before {first} to try again")
+    if unfinished := sum(meeting.key in owed for meeting in late):
+        print(f"{name}: {unfinished} unfinished meeting(s) from before {first} to try again")
     for problem in problems:
         print(f"source problem: {problem}", file=sys.stderr)
     if settings.transcribe_youtube:

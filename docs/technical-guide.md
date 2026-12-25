@@ -28,7 +28,7 @@ A bounded weekly run uses `--time-budget-hours` with default 6 and `0` for none.
 
 ## Redo a meeting
 
-`--redo VIDEO_ID` (repeatable) runs that meeting again even when `weekly-state.json` marks it done, and replaces the content of the episode and article items it already has instead of skipping them. The item ids and the episode's page URL stay the same. The earlier run folder is kept as `<name>.before-redo-<timestamp>`, and the run then follows the normal path: checks, auto-publish unless `--review-only`, the article, audio and the site build. A passing item is published again; a held item stays held unless it passes and had been published before. Other meetings' state is left alone.
+`--redo VIDEO_ID` (repeatable) runs that meeting again even when `weekly-state.json` marks it done, and replaces the content of the episode and article items it already has instead of skipping them. The item ids and the episode's page URL stay the same. The redo works in a new folder, `redo/<name>-<timestamp>` in the work folder. Only when it ends well does `weekly-state.json` point to it; the earlier run folder and its record stay as they were, also when the redo fails or is cut off. The run then follows the normal path: checks, auto-publish unless `--review-only`, the article, audio and the site build. A passing item is published again; a held item stays held unless it passes and had been published before. Other meetings' state is left alone.
 
 `python -m civiccast_brief.weekly run --city cities/lafayette --work runs/weekly --db desk.db --first 2026-12-01 --last 2026-12-01 --redo TaMlpIthfec`
 

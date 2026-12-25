@@ -890,6 +890,12 @@ def _join_portal_documents(by_key: dict[str, Found], city: str) -> None:
         del by_key[key]
 
 
+def same_meeting(meeting: Found, city: str) -> tuple[str, date, str]:
+    """Two videos with the same value are one meeting. By the name's core words, so "Arts in Public
+    Places Commission - October 15" and "Art in Public Places Board Meeting, Oct. 15" are one."""
+    return meeting.body, meeting.day, " ".join(meeting_words(meeting.title, city))
+
+
 #: How the reason of a meeting that another video stands for begins.
 ANOTHER_VIDEO = "another video of this meeting"
 
@@ -902,9 +908,7 @@ def _one_video_per_meeting(by_key: dict[str, Found], city: str) -> None:
     for key, meeting in list(by_key.items()):
         if meeting.reason or not meeting.body or not meeting.video:
             continue
-        # By the name's core words, so "Arts in Public Places Commission - October 15" and
-        # "Art in Public Places Board Meeting, Oct. 15" are one meeting.
-        same = (meeting.body, meeting.day, " ".join(meeting_words(meeting.title, city)))
+        same = same_meeting(meeting, city)
         first = kept.setdefault(same, meeting)
         if first is meeting:
             continue
@@ -1117,35 +1121,55 @@ def find_again(
     owed: Mapping[str, Mapping[str, Any]],
     last: date,
     listers: Listers,
+    entries: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[list[Found], list[str]]:
     """The meetings earlier runs left unfinished, listed again, and the sources' problems.
 
     ``owed`` is meeting key -> its ``weekly-state.json`` entry (title, body, day). The sources are
-    read back to the oldest one's day, and only the owed keys come back, so an old meeting no run
-    ever took up is never started. A channel's public feed holds its 15 newest videos, so a video
-    it dropped is listed from what the state holds.
+    read back to the oldest one's day, and only the owed keys and the other videos of their
+    meetings come back, so an old meeting no run ever took up is never started. A channel's public
+    feed holds its 15 newest videos, so a video it dropped is listed from what the state holds:
+    ``entries``, the whole state, also names the videos put behind an owed one.
     """
     days = {key: day for key, entry in owed.items() if (day := _day(entry.get("day")))}
     if not days:
         return [], []
+    owed_days = {(owed[key].get("body"), day) for key, day in days.items()}
+    behind = {
+        key: entry
+        for key, entry in (entries or {}).items()
+        if str(entry.get("error") or "").startswith(ANOTHER_VIDEO)
+        and (entry.get("body"), _day(entry.get("day"))) in owed_days
+    }
+    saved = {**behind, **owed}
+    days = {key: day for key, entry in saved.items() if (day := _day(entry.get("day")))}
     earlier: dict[str, list[Any]] = {}
     for key, day in days.items():
         video = key.removeprefix("youtube:")
         if video == key:
             continue
-        channel = _channel_of(sources, video, str(owed[key].get("body") or ""))
-        title = str(owed[key].get("title") or "")
+        channel = _channel_of(sources, video, str(saved[key].get("body") or ""))
+        title = str(saved[key].get("title") or "")
         row = SimpleNamespace(video_id=video, title=title, published=day)
         earlier.setdefault(channel, []).append(row)
     if listers.youtube is not None:
         listers = replace(listers, youtube=_with_earlier_videos(listers.youtube, earlier))
     found, problems = find_meetings(sources, min(days.values()), last, listers)
-    again: list[Found] = []
-    for meeting in found:
-        if meeting.key not in days:
-            continue
-        if meeting.reason == NO_MEETING_DAY and meeting.body:
-            # A title with no day got its day from another source's listing on the earlier run.
-            meeting = replace(meeting, day=days[meeting.key], reason="")
-        again.append(meeting)
-    return again, problems
+    # A title with no day got its day from another source's listing on the earlier run.
+    found = [
+        replace(meeting, day=days[meeting.key], reason="")
+        if meeting.reason == NO_MEETING_DAY and meeting.body and meeting.key in days
+        else meeting
+        for meeting in found
+    ]
+    owed_videos = {
+        same_meeting(meeting, listers.city)
+        for meeting in found
+        if meeting.key in owed and meeting.video
+    }
+
+    def is_other_video(meeting: Found) -> bool:
+        runs = not meeting.reason or meeting.reason.startswith(ANOTHER_VIDEO)
+        return bool(meeting.video) and runs and same_meeting(meeting, listers.city) in owed_videos
+
+    return [m for m in found if m.key in owed or is_other_video(m)], problems

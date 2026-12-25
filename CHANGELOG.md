@@ -18,7 +18,10 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   details in the log. The run goes on with the other meetings, the roundup and the site.
 - A meeting done late goes in the roundup of the week it was done, or in the next one if that week
   made none. A roundup leaves out a second video of a body and day an earlier roundup covered.
-- A `--redo` that is cut off midway keeps the meeting's "done" record.
+- Of several videos of one meeting, the one tried least often goes first, so a broken portal video no
+  longer blocks a good upload.
+- A `--redo` works in a new folder under `redo/` and replaces the earlier run only when it ends well.
+  One that fails or is cut off leaves the earlier run and its "done" record as they were.
 - A crash while `weekly-state.json` is being saved no longer damages it. A state file that cannot be
   read, or that another program keeps open, stops the run with a message and is left as it is.
 - A Vimeo meeting's media and caption links are asked for again just before the meeting runs, so a

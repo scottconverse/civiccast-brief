@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace as NS
 
 import pytest
@@ -13,6 +13,7 @@ from test_weekly_run import (
     LAST,
     PZ,
     PZ_MEETING,
+    CaptionsNotYetFake,
     Fake,
     _failed_roundup,
     _positional,
@@ -68,14 +69,30 @@ def _agenda(source, first, last):
     return [doc] if first <= day <= last and source.kind == "civicweb" else []
 
 
-def _run(tmp_path, monkeypatch, sources, meetings, feed=(), last="2026-12-30", extra=()):
-    city = tmp_path / "city"
-    (city / "rosters").mkdir(parents=True)
-    (city / "city.json").write_text(json.dumps({"slug": "superior", "name": "Superior"}))
-    (city / "roster.json").write_text(json.dumps({"body": TOWN}))
-    (city / "sources.json").write_text(json.dumps({"format": 1, "sources": sources}))
-    _write_state(tmp_path / "work", meetings)
-    fake = Fake()
+def _set_up(folder, sources, name):
+    (folder / "rosters").mkdir(parents=True)
+    (folder / "city.json").write_text(json.dumps({"slug": name.lower(), "name": name}))
+    (folder / "roster.json").write_text(json.dumps({"body": sources[0]["bodies"][0]}))
+    (folder / "sources.json").write_text(json.dumps({"format": 1, "sources": sources}))
+
+
+def _run(
+    tmp_path,
+    monkeypatch,
+    sources,
+    meetings,
+    feed=(),
+    last="2026-12-30",
+    extra=(),
+    fake=None,
+    city="Superior",
+):
+    """One ``weekly run``. With ``sources`` None it is the next run of the same work folder."""
+    name, city = city, tmp_path / "city"
+    if sources is not None:
+        _set_up(city, sources, name)
+        _write_state(tmp_path / "work", meetings)
+    fake = fake or Fake()
     monkeypatch.setattr(weekly, "Steps", fake.steps)
     argv = ["run", "--city", str(city), "--work", str(tmp_path / "work")]
     argv += ["--db", str(tmp_path / "desk.db"), "--days", "14", "--last", last, *extra]
@@ -84,6 +101,7 @@ def _run(tmp_path, monkeypatch, sources, meetings, feed=(), last="2026-12-30", e
         civicclerk=_portal,
         documents=_agenda,
         read_documents=lambda docs: ({"format": 1, "documents": []}, []),
+        city=name,
     )
     code = cli._run(cli.build_parser().parse_args(argv), listers)
     ran = [_positional(a) for step, a in fake.calls if step == "meeting"]
@@ -94,18 +112,17 @@ def _run(tmp_path, monkeypatch, sources, meetings, feed=(), last="2026-12-30", e
 def test_an_owed_portal_meeting_and_its_late_upload_are_one_run(tmp_path, monkeypatch):
     feed = [_upload(posted=date(2026, 12, 18))]  # posted inside the window
     code, ran, state = _run(tmp_path, monkeypatch, [CLERK, YOUTUBE], {PORTAL: _owed()}, feed)
-    assert (code, ran) == (0, ["civicclerk-superiorco-15"])
-    assert state[UPLOAD]["status"] == "not run"
-    assert state[UPLOAD]["error"] == (
-        "another video of this meeting runs (civicclerk-superiorco-15)"
-    )
-
-
-def test_an_owed_upload_does_not_lose_to_a_video_that_never_runs(tmp_path, monkeypatch):
-    code, ran, state = _run(tmp_path, monkeypatch, [CLERK, YOUTUBE], {UPLOAD: _owed()}, [_upload()])
+    # The portal's video failed before, so the upload nobody tried goes first.
     assert (code, ran) == (0, ["YTUPLOAD001"])
-    assert state[UPLOAD]["status"] == "done"
-    assert PORTAL not in state
+    assert state[PORTAL]["status"] == "not run"
+    assert state[PORTAL]["error"] == "another video of this meeting runs (YTUPLOAD001)"
+
+
+def test_an_owed_uploads_meeting_runs_from_the_video_nobody_tried(tmp_path, monkeypatch):
+    code, ran, state = _run(tmp_path, monkeypatch, [CLERK, YOUTUBE], {UPLOAD: _owed()}, [_upload()])
+    assert (code, ran) == (0, ["civicclerk-superiorco-15"])
+    assert state[PORTAL]["status"] == "done"
+    assert state[UPLOAD]["status"] == "not run"
 
 
 def test_a_new_upload_of_a_meeting_done_from_another_video_does_not_run(tmp_path, monkeypatch):
@@ -353,3 +370,145 @@ def test_an_unexpected_error_in_a_retried_roundup_is_its_failure(tmp_path, capsy
     settings, _, _ = _failed_roundup(tmp_path)
     settings = replace(settings, site=_site(tmp_path))
     _roundup_failure_reaches_the_site(settings, [], date(2026, 11, 17), LAST.isoformat(), capsys)
+
+
+SPECIAL = "Town Council Special Meeting December 22, 2026"
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        {"title": SPECIAL},
+        {"title": "Town Council Meeting December 22, 2026"},  # renamed since it was done
+        {"title": SPECIAL, "day": "2026-12-21"},  # its day was corrected since
+    ],
+)
+def test_the_second_upload_of_a_done_meeting_stays_behind_it(tmp_path, monkeypatch, saved):
+    posted = date(2026, 12, 22)
+    feed = [_upload("VIDEOAAAAA1", SPECIAL, posted), _upload("VIDEOBBBBB1", SPECIAL, posted)]
+    done = {**_done(), "day": "2026-12-22", **saved}
+    code, ran, state = _run(tmp_path, monkeypatch, [YOUTUBE], {"youtube:VIDEOAAAAA1": done}, feed)
+    assert (code, ran) == (0, [])
+    assert "is done (VIDEOAAAAA1)" in state["youtube:VIDEOBBBBB1"]["error"]
+
+
+def test_an_owed_second_upload_loses_to_a_done_one_renamed_since(tmp_path, monkeypatch):
+    # Both are from before the window: the late pass must see the done video too.
+    feed = [_upload("VIDEOAAAAA1"), _upload("VIDEOBBBBB1")]
+    meetings = {
+        "youtube:VIDEOAAAAA1": _done(title="Town Council Budget Workshop December 15, 2026"),
+        "youtube:VIDEOBBBBB1": _owed(),
+    }
+    before = dict(meetings["youtube:VIDEOAAAAA1"])
+    code, ran, state = _run(tmp_path, monkeypatch, [YOUTUBE], meetings, feed)
+    assert (code, ran) == (0, [])
+    assert state["youtube:VIDEOBBBBB1"]["status"] == "not run"
+    assert state["youtube:VIDEOAAAAA1"] == before  # not counted as this week's
+
+
+#: Longmont posts one meeting twice: (body, day, one title, the other title), from its state file.
+LONGMONT = [
+    (
+        "City Council",
+        "2026-11-03",
+        "City Council Regular Session - 03 November 2026",
+        "City Council Regular Session - November 3, 2026",
+    ),
+    (
+        "Historic Preservation Commission",
+        "2026-11-05",
+        "Historic Preservation Commission - November 5, 2026",
+        "Historic Preservation Commission Nov. 5, 2026 Meeting",
+    ),
+    (
+        "Longmont Housing Authority Advisory Board",
+        "2026-11-10",
+        "Longmont Housing Authority(LHA) Advisory Board of Commissioners Meeting, Nov. 10, 2026",
+        "Longmont Housing Authority Board Meeting, Nov. 10, 2026",
+    ),
+    (
+        "Transportation Advisory Board",
+        "2026-12-14",
+        "Transportation Advisory Board - December 14, 2026",
+        "Transportation Advisory Board Meeting Dec. 14, 2026",
+    ),
+]
+
+
+@pytest.mark.parametrize("renamed", [False, True])
+@pytest.mark.parametrize("pair", LONGMONT, ids=lambda pair: pair[0])
+def test_longmonts_second_upload_never_runs(tmp_path, monkeypatch, pair, renamed):
+    body, day, first, second = pair
+    posted = date.fromisoformat(day)
+    entry = {**_done(), "body": body, "day": day, "title": "Old name" if renamed else first}
+    feed = [_upload("FIRSTVIDEO1", first, posted), _upload("SECONDVIDE1", second, posted)]
+    source = {**YOUTUBE, "bodies": [body]}
+    last = (posted + timedelta(days=7)).isoformat()
+    _, ran, state = _run(
+        tmp_path, monkeypatch, [source], {"youtube:FIRSTVIDEO1": entry}, feed, last, city="Longmont"
+    )
+    assert ran == []
+    assert "is done (FIRSTVIDEO1)" in state["youtube:SECONDVIDE1"]["error"]
+
+
+class PortalDownFake(Fake):
+    """The portal's video never downloads; the channel's upload is fine."""
+
+    def meeting(self, argv):
+        if _positional(argv).startswith("civicclerk"):
+            self.calls.append(("meeting", list(argv)))
+            return 1
+        return super().meeting(argv)
+
+
+@pytest.mark.parametrize("in_feed", [True, False])
+def test_a_broken_portal_video_does_not_block_a_good_upload(tmp_path, monkeypatch, in_feed):
+    # The upload is from before the second run's window, and may have left the feed by then.
+    feed = [_upload()]
+    _, first, state = _run(
+        tmp_path, monkeypatch, [CLERK, YOUTUBE], {}, feed, "2026-12-23", fake=PortalDownFake()
+    )
+    assert first == ["civicclerk-superiorco-15"]
+    assert state[UPLOAD]["status"] == "not run"
+    code, second, state = _run(
+        tmp_path, monkeypatch, None, None, feed if in_feed else [], fake=PortalDownFake()
+    )
+    assert (code, second) == (0, ["YTUPLOAD001"])
+    assert (state[UPLOAD]["status"], state[PORTAL]["status"]) == ("done", "not run")
+
+
+def test_two_broken_videos_of_one_meeting_take_turns_and_are_given_up_on(tmp_path, monkeypatch):
+    class Down(Fake):
+        def meeting(self, argv):
+            self.calls.append(("meeting", list(argv)))
+            return 1
+
+    _, ran, state = _run(
+        tmp_path, monkeypatch, [CLERK, YOUTUBE], {}, [_upload()], "2026-12-16", fake=Down()
+    )
+    runs = [ran]
+    for week in range(1, 9):
+        last = (date(2026, 12, 16) + timedelta(weeks=week)).isoformat()
+        _, ran, state = _run(tmp_path, monkeypatch, None, None, [_upload()], last, fake=Down())
+        runs.append(ran)
+    assert runs[:3] == [["civicclerk-superiorco-15"], ["YTUPLOAD001"], ["civicclerk-superiorco-15"]]
+    assert runs[-2:] == [[], []]
+    assert "gave up" in {entry["status"] for entry in state.values()}
+
+
+@pytest.mark.parametrize("ends", ["killed", "failed", "waiting"])
+def test_a_redo_that_does_not_end_well_leaves_the_done_run_untouched(tmp_path, ends):
+    settings = _settings(tmp_path)
+    run_week(settings, [COUNCIL_MEETING], LAST, Fake().steps())
+    saved = (settings.work / STATE_NAME).read_bytes()
+    [folder] = [path for path in settings.work.iterdir() if path.is_dir()]
+    files = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    redo = replace(settings, redo=(COUNCIL_MEETING.video,))
+    if ends == "killed":
+        with pytest.raises(KeyboardInterrupt):
+            run_week(redo, [COUNCIL_MEETING], LAST, BrokenFake(KeyboardInterrupt()).steps())
+    else:
+        fake = CaptionsNotYetFake() if ends == "waiting" else Fake(fail={"meeting": 1})
+        run_week(redo, [COUNCIL_MEETING], LAST, fake.steps())
+    assert (settings.work / STATE_NAME).read_bytes() == saved
+    assert {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()} == files

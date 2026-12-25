@@ -89,11 +89,20 @@ from civiccast_brief.weekly.docbrief import (
     write_inputs,
 )
 from civiccast_brief.weekly.documents import DOCUMENTS_NAME, write_documents
-from civiccast_brief.weekly.find import NO_MEDIA, NO_MEETING_DAY, NO_VIDEO, Found, youtube_link
+from civiccast_brief.weekly.find import (
+    ANOTHER_VIDEO,
+    NO_MEDIA,
+    NO_MEETING_DAY,
+    NO_VIDEO,
+    Found,
+    youtube_link,
+)
 from civiccast_brief.weekly.worker import AUDIO, CAPTIONS, WorkerFolder, audio_key
 
 Main = Callable[[Sequence[str]], int]
 STATE_NAME = "weekly-state.json"
+#: Redo runs live one level down, so nothing that lists the run folders takes one for the run.
+REDO_DIR = "redo"
 ROUNDUP_RETRY_DAYS = 21
 ROUNDUP_MAX_ATTEMPTS = 3
 #: An unfinished meeting is tried for this long after the run that first left it unfinished, and
@@ -209,14 +218,11 @@ def folder_for(meeting: Found) -> str:
     return f"{meeting.day.isoformat()}-{slug(meeting.body)}-{slug(meeting.video)}"
 
 
-def _set_aside_for_redo(folder: Path) -> Path | None:
-    """Move a meeting's earlier run folder aside, never deleting it. Returns the new path."""
-    if not folder.exists():
-        return None
-    stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-    aside = folder.with_name(f"{folder.name}.before-redo-{stamp}")
-    folder.rename(aside)
-    return aside
+def _redo_folder(work: Path, meeting: Found) -> Path:
+    """A new folder for a redo. It is the meeting's folder only once the redo is done and the state
+    names it; until then, and after a redo that fails, the earlier run is untouched."""
+    stamp = datetime.now().strftime("%Y%m%dT%H%M%S%f")
+    return work / REDO_DIR / f"{folder_for(meeting)}-{stamp}"
 
 
 #: A meeting names its body by type ("City Council Special Meeting"); the roster names the body.
@@ -390,8 +396,12 @@ def owed_meetings(state: State, last: date) -> dict[str, dict[str, Any]]:
 
 def _mark_owed(entry: dict[str, Any], meeting: Found, last: date) -> None:
     """Record a meeting this run means to do before its turn comes, so one the time budget, an
-    ended task or a crash cuts off is still owed. An unfinished entry keeps its history."""
-    if not _is_unfinished(entry):
+    ended task or a crash cuts off is still owed. An unfinished entry keeps its history, and so
+    does a video that stood behind another one of its meeting: two bad videos that take turns are
+    still given up on."""
+    if str(entry.get("error") or "").startswith(ANOTHER_VIDEO) and entry.get("since"):
+        entry.update(status="waiting", error=NOT_TRIED_REASON)
+    elif not _is_unfinished(entry):
         entry.pop("attempts", None)
         entry.update(
             status="waiting",
@@ -486,13 +496,9 @@ def _run_steps(steps: Callable[[], None]) -> None:
 
 
 def _work(state: State, meeting: Found, entry: dict[str, Any], steps: Callable[[], None]) -> None:
-    """Do one meeting's steps, however they end. A redo's ``entry`` is saved in place of the old one
-    only here, when the redo has ended: one killed midway leaves the "done" record."""
-    try:
-        _run_steps(steps)
-    except Exception:
-        state.data["meetings"][meeting.key] = entry
-        raise
+    """Do one meeting's steps. A redo's ``entry`` takes the old one's place only here, when every
+    step went well: one that fails, waits or is killed leaves the earlier run's record."""
+    _run_steps(steps)
     state.data["meetings"][meeting.key] = entry
 
 
@@ -749,8 +755,7 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
     """Run one meeting's steps, skipping the ones ``entry`` says are done. Updates ``entry``."""
     folder = settings.work / folder_for(meeting)
     if settings.redo:
-        # A redo starts from a fresh run folder: the earlier one is kept beside it.
-        _set_aside_for_redo(folder)
+        folder = _redo_folder(settings.work, meeting)
     if meeting.official_record is not None:
         previous = entry.get("folder")
         if previous and Path(previous).resolve() != folder.resolve():
@@ -1904,6 +1909,7 @@ def run_week(
         late, meetings, settled = choose_runs(
             state.data["meetings"],
             _is_unfinished,
+            _attempts,
             late,
             meetings,
             partial(_can_run, settings),
@@ -2012,7 +2018,12 @@ def run_week(
                 continue
             if not (_is_unfinished(entry) and meeting.reason in PASSING_REASONS):
                 entry.update(status="not run", error=meeting.reason)
-            entry.update(title=meeting.title, week=last.isoformat())
+            entry.update(
+                title=meeting.title,
+                body=meeting.body,
+                day=meeting.day.isoformat(),
+                week=last.isoformat(),
+            )
             state.save()
             report.add(f"{meeting.day} {meeting.title}: not run: {meeting.reason}")
             continue
@@ -2027,7 +2038,7 @@ def run_week(
             )
             continue
         if redoing:
-            # The redo records itself as this meeting's run, fresh: everything is done again.
+            # A fresh entry: everything is done again. _work puts it in the state at the end.
             entry = {}
         else:
             entry = state.meeting(meeting.key)
