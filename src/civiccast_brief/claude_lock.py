@@ -6,8 +6,10 @@ Each city's weekly run is its own process, and every run that writes a story cal
 Louisville, Nov 26). ``claude_turn`` takes a lock on a file beside the other CivicCast
 Brief state for the length of one ``claude -p`` call, so a second run waits its turn.
 
-The lock is a byte-locked file, so the OS frees it if the process dies; the child's
-``timeout`` still ends a hung run and frees the lock the usual way.
+The lock is a byte-locked file, so the OS frees it if the process dies. A hung run is stopped at
+its own time limit (45 minutes at most) with everything it started, which frees the lock too.
+The wait itself has no time limit: a turn always ends, and giving up would fail a meeting, and use
+up one of its few attempts, only because another city was busy.
 
 Only the batch weekly run takes turns: it sets ``CIVICCAST_CLAUDE_TURNS`` to ``"1"``
 before it starts. Every other caller (a desk button, the sign-in check) runs at once.

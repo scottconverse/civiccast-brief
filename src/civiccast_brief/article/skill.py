@@ -25,14 +25,12 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from civiccast_brief.claude_lock import claude_turn
 from civiccast_brief.models import (
     NO_MCP_ARGS,
     SIGN_IN_TOKEN,
@@ -44,10 +42,10 @@ from civiccast_brief.models import (
     error_text,
     log_fallback,
     note_usage_limit,
+    run_claude,
 )
 from civiccast_brief.script import llm
 from civiccast_brief.script.recap import Recap, seconds_of
-from civiccast_brief.speech.windows_process import hidden_process_kwargs
 
 #: The files a usable skill folder must hold.
 REQUIRED_FILES = ("SKILL.md", "scripts/audit.py")
@@ -326,40 +324,13 @@ def _agent_command(model: str) -> list[str]:
     ]
 
 
-def _run_agent(
-    prompt: str,
-    work_dir: Path,
-    model: str,
-    timeout_s: int,
-    env: Mapping[str, str],
-) -> tuple[int, str, str]:
-    program = shutil.which("claude")
-    if program is None:
-        raise ModelCallError("'claude' is not on PATH; install Claude Code and sign in")
-    args = [program, *_agent_command(model)]
-    with claude_turn():
-        done = subprocess.run(
-            args,
-            input=prompt,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=dict(env),
-            cwd=str(work_dir),
-            timeout=timeout_s,
-            check=False,
-            **hidden_process_kwargs(),
-        )
-    return done.returncode, done.stdout, done.stderr
-
-
 def claude_agent(prompt: str, work_dir: Path, model: str, timeout_s: int) -> tuple[int, str, str]:
     """``claude -p`` with tools, in the run folder, on the owner's subscription.
 
     The child gets only the variables ``agent_env`` lists, so no API key or other
     secret of this PC reaches it. ``_agent_command`` keeps it in the folder.
     """
-    return _run_agent(prompt, work_dir, model, timeout_s, agent_env())
+    return run_claude(_agent_command(model), prompt, agent_env(), work_dir, timeout_s)
 
 
 def claude_agent_deepseek(
@@ -372,7 +343,8 @@ def claude_agent_deepseek(
     """
     env = agent_env()
     env.pop(SIGN_IN_TOKEN, None)
-    return _run_agent(prompt, work_dir, model, timeout_s, deepseek_child_env(env))
+    env = deepseek_child_env(env)
+    return run_claude(_agent_command(model), prompt, env, work_dir, timeout_s)
 
 
 @dataclass(frozen=True)
@@ -1009,12 +981,12 @@ def run_skill(
             used_fallback = True
         else:
             code, out, err = run(prompt, folder, model, timeout_s)
-    except (OSError, subprocess.SubprocessError, ModelCallError) as exc:
+    except (OSError, ModelCallError) as exc:
         return SkillRun(
             False,
             folder,
             error=(
-                f"the writer could not start: {exc}"
+                f"the writer failed: {exc}"
                 f"{f'; Claude said (reason={why}): {claude_reason}' if claude_reason else ''}"
             ),
         )
@@ -1030,12 +1002,12 @@ def run_skill(
             story_path.unlink(missing_ok=True)
             try:
                 code, out, err = fallback(prompt, folder, llm.DEFAULT_MODEL, timeout_s)
-            except (OSError, subprocess.SubprocessError, ModelCallError) as exc:
+            except (OSError, ModelCallError) as exc:
                 return SkillRun(
                     False,
                     folder,
                     error=(
-                        f"the writer could not start: {exc}"
+                        f"the writer failed: {exc}"
                         f"{f'; Claude said (reason={why}): {claude_reason}' if claude_reason else ''}"
                     ),
                 )

@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
+from civiccast_brief.models import ModelCallTimeout
 from civiccast_brief.script.recap import Claim
 
 BATCH = 10
@@ -197,7 +198,8 @@ def judge(
     holds more than one sentence is asked once more with the last sentence cut: the caption
     model often joins a clean sentence to a garbled one ("I needed to resign ... Tonight's
     playing last council meeting."), and the clean sentence must not be lost with it. The claim
-    is kept only when the shortened quote still carries it.
+    is kept only when the shortened quote still carries it. A judge that hangs ends the meeting:
+    its claims are not dropped for that.
     """
     judgments: list[Judgment] = []
     calls: list[dict[str, Any]] = []
@@ -221,6 +223,8 @@ def judge(
                     }
                 )
                 break
+            except ModelCallTimeout:
+                raise  # the next batch would most likely hang as long
             except Exception as exc:  # noqa: BLE001 - any failure is recorded, never raised
                 error = f"{type(exc).__name__}: {exc}"
                 calls.append(

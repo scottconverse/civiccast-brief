@@ -44,7 +44,7 @@ from typing import Any, Final
 
 from civiccast_brief.claude_lock import claude_turn
 from civiccast_brief.script import llm
-from civiccast_brief.speech.windows_process import hidden_process_kwargs
+from civiccast_brief.speech.windows_process import run_to_deadline
 
 TASKS: Final = ("recap", "judge", "article", "script", "roundup")
 PROVIDERS: Final = ("claude", "ollama")
@@ -134,6 +134,11 @@ class ModelSettingsError(ValueError):
 
 class ModelCallError(RuntimeError):
     """The model ran but gave no usable answer."""
+
+
+class ModelCallTimeout(ModelCallError):
+    """Claude ran past its time and was stopped. Each such call costs up to 45 minutes, so a
+    caller with many calls to make ends its meeting instead of trying the next one."""
 
 
 class BackupCutOff(ModelCallError, llm.ModelCutOff):
@@ -409,26 +414,30 @@ def claude_command(model: str) -> list[str]:
     ]
 
 
-def run_process(cmd: list[str], stdin: str, env: Mapping[str, str]) -> tuple[int, str, str]:
-    """Run one command in an empty folder, so the model sees no project files."""
+def run_claude(
+    args: list[str], stdin: str, env: Mapping[str, str], cwd: Path, timeout_s: float
+) -> tuple[int, str, str]:
+    """Run ``claude`` with these arguments in this PC's turn. One that hangs is stopped with
+    everything it started, so it holds the turn no longer than ``timeout_s``."""
     # On Windows the npm install is claude.CMD, which subprocess finds only by its full path.
-    program = shutil.which(cmd[0])
+    program = shutil.which("claude")
     if program is None:
-        raise ModelCallError(f"{cmd[0]!r} is not on PATH; install Claude Code and sign in")
-    with tempfile.TemporaryDirectory(prefix="civiccast-model-") as cwd, claude_turn():
-        done = subprocess.run(
-            [program, *cmd[1:]],
-            input=stdin,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=dict(env),
-            cwd=cwd,
-            timeout=CLAUDE_TIMEOUT_S,
-            check=False,
-            **hidden_process_kwargs(),
-        )
+        raise ModelCallError("'claude' is not on PATH; install Claude Code and sign in")
+    with claude_turn():
+        try:
+            done = run_to_deadline([program, *args], stdin, timeout_s, cwd=cwd, env=env)
+        except subprocess.TimeoutExpired as exc:
+            raise ModelCallTimeout(
+                f"claude did not finish in {timeout_s / 60:g} minutes and was stopped"
+            ) from exc
     return done.returncode, done.stdout, done.stderr
+
+
+def run_process(cmd: list[str], stdin: str, env: Mapping[str, str]) -> tuple[int, str, str]:
+    """Run one ``claude`` command in an empty folder, so the model sees no project files."""
+    # A stopped program can hold the folder for a moment more; that must not hide its timeout.
+    with tempfile.TemporaryDirectory(prefix="civiccast-model-", ignore_cleanup_errors=True) as cwd:
+        return run_claude(cmd[1:], stdin, env, Path(cwd), CLAUDE_TIMEOUT_S)
 
 
 def _deepseek_fallback(

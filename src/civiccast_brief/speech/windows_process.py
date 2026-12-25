@@ -3,6 +3,8 @@
 import os
 import subprocess
 import sys
+import tempfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 
@@ -40,6 +42,42 @@ def kill_owned_tree(proc: subprocess.Popen) -> None:
         proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
         pass
+
+
+def run_to_deadline(
+    argv: Sequence[str],
+    stdin: str,
+    timeout: float,
+    *,
+    cwd: Path,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """``subprocess.run`` with captured text, that really ends at its timeout.
+
+    On Windows ``subprocess.run`` stops only the child and then waits until every program the
+    child started has closed the output. It also writes ``stdin`` before it starts to count, so a
+    child that never reads a long prompt hangs it for good. Here the prompt comes from a file,
+    and the child's whole tree is stopped. Raises ``subprocess.TimeoutExpired``."""
+    with tempfile.TemporaryFile() as prompt:
+        prompt.write(stdin.encode("utf-8"))
+        prompt.seek(0)
+        process = subprocess.Popen(
+            list(argv),
+            stdin=prompt,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            env=None if env is None else dict(env),
+            cwd=cwd,
+            **hidden_process_kwargs(),
+        )
+        try:
+            out, err = process.communicate(timeout=timeout)
+        except BaseException:
+            kill_owned_tree(process)
+            raise
+    return subprocess.CompletedProcess(process.args, process.returncode, out, err)
 
 
 def parent_alive(pid: int) -> bool:

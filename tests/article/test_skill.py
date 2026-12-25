@@ -203,11 +203,11 @@ def _started(monkeypatch, agent, tmp_path) -> tuple[list[str], dict[str, str]]:
     """The arguments and environment one of the two agents gives its child."""
     seen: list = []
 
-    def run(prompt, work_dir, model, timeout_s, env):
-        seen.extend([skill._agent_command(model), dict(env)])
+    def run(args, prompt, env, work_dir, timeout_s):
+        seen.extend([args, dict(env)])
         return 0, "", ""
 
-    monkeypatch.setattr(skill, "_run_agent", run)
+    monkeypatch.setattr(skill, "run_claude", run)
     agent("PROMPT", tmp_path, "a-model", 60)
     return seen[0], seen[1]
 

@@ -108,6 +108,11 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   made none. A roundup leaves out a second video of a body and day an earlier roundup covered.
 - Of several videos of one meeting, the one tried least often goes first, so a broken portal video no
   longer blocks a good upload.
+- A Claude call that hangs is now really stopped at its time limit (45 minutes for a story, 30 for
+  the rest), with every program it started. Before, the run could wait for ever on a program the
+  stopped one had left behind, and other cities' runs waited for its turn. The meeting it was
+  working on fails and is tried again next run, which keeps the recap parts already done. The run
+  goes on with the next meeting. Waiting for another city's turn still has no time limit.
 - A roundup whose title could not be written, because the model did not answer or could not be
   reached, keeps its dated title. Before, that error failed the whole roundup.
 - A `--redo` works in a new folder under `redo/` and replaces the earlier run only when it ends well.
