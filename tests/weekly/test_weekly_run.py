@@ -1232,10 +1232,11 @@ def test_a_story_no_longer_published_leaves_the_site(tmp_path):
 
 def test_one_meeting_published_twice_reaches_the_site_once(tmp_path):
     # Longmont uploaded the Nov 3 session twice; both videos were published on the desk and
-    # their stories got the same id, which the site build refuses.
+    # their stories got the same id, which the site build refuses. (Two videos with one name are
+    # one run now, so the second has a name of its own here.)
     site = _site(tmp_path)
     settings = _settings(tmp_path, site=site)
-    twice = Found(COUNCIL, date(2026, 11, 3), "City Council Regular Session", "p", "Q3Cpd52hWa4")
+    twice = Found(COUNCIL, date(2026, 11, 3), "City Council Recording", "p", "Q3Cpd52hWa4")
     fake = Fake()
     fake.exported = {
         f"000{n}-article": {"kind": "article", "status": "published", "meeting_id": video}
@@ -1938,7 +1939,8 @@ def _two_video_meetings():
         "civicclerk-superiorco-43",
         media_url=_TWO_VIDEOS["civicclerk-superiorco-43"],
     )
-    second = Found(COUNCIL, date(2026, 10, 26), "Town Council", "p", "If5njrlpf7M")
+    # A name of its own: two videos with one name are one run.
+    second = Found(COUNCIL, date(2026, 10, 26), "Town Council Recording", "p", "If5njrlpf7M")
     return first, second
 
 

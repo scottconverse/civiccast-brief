@@ -305,15 +305,19 @@ def _week(
         # This is a repair of one meeting, so leave the week's roundup alone.
         limit = 1
     parent_pid = task_parent_pid()
-    report = run_week(
-        settings,
-        meetings,
-        last,
-        limit=limit,
-        time_budget_s=time_budget_s,
-        parent_check=lambda: parent_alive(parent_pid),
-        late=late,
-    )
+    try:
+        report = run_week(
+            settings,
+            meetings,
+            last,
+            limit=limit,
+            time_budget_s=time_budget_s,
+            parent_check=lambda: parent_alive(parent_pid),
+            late=late,
+        )
+    except StateError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     for line in report.lines:
         print(line)
     return 1 if report.failed or problems else 0

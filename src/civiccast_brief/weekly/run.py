@@ -38,9 +38,11 @@ import os
 import re
 import shutil
 import time
-from collections.abc import Callable, Sequence
+import traceback
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlparse
@@ -78,6 +80,7 @@ from civiccast_brief.script.writer import (
 from civiccast_brief.site.build import is_site_output
 from civiccast_brief.site.model import CITY_FILE, ROSTER_FILE, SLUG_MAX_LENGTH, STORIES_DIR
 from civiccast_brief.weekly import rosterfill
+from civiccast_brief.weekly.choose import choose_runs
 from civiccast_brief.weekly.docbrief import (
     BriefSkipped,
     DocumentsUnreadable,
@@ -86,7 +89,7 @@ from civiccast_brief.weekly.docbrief import (
     write_inputs,
 )
 from civiccast_brief.weekly.documents import DOCUMENTS_NAME, write_documents
-from civiccast_brief.weekly.find import NO_MEDIA, NO_MEETING_DAY, NO_VIDEO, Found
+from civiccast_brief.weekly.find import NO_MEDIA, NO_MEETING_DAY, NO_VIDEO, Found, youtube_link
 from civiccast_brief.weekly.worker import AUDIO, CAPTIONS, WorkerFolder, audio_key
 
 Main = Callable[[Sequence[str]], int]
@@ -101,6 +104,7 @@ UNFINISHED = frozenset({"failed", "waiting", "running"})
 GAVE_UP = "gave up"
 NEVER_AIRED_REASON = "the live event never aired"
 NOT_TRIED_REASON = "the run ended before its turn"
+CUT_OFF_REASON = "the run was cut off while working on it"
 #: A source's answer about a video that can be different on the next run. It does not settle a
 #: meeting that is still unfinished.
 PASSING_REASONS = (NO_MEDIA, NO_MEETING_DAY)
@@ -244,6 +248,14 @@ def _base_name(body: str, city_name: str) -> str:
     return " ".join(text.split())
 
 
+def _city_name(city: Path) -> str:
+    """The name in ``city.json``; empty without one."""
+    file = city / CITY_FILE
+    if not file.is_file():
+        return ""
+    return str(json.loads(file.read_text(encoding="utf-8")).get("name", ""))
+
+
 def roster_for(city: Path, body: str) -> Path | None:
     """``rosters/<body>.json``, else ``roster.json`` when it is that body's roster."""
     own = city / "rosters" / f"{slug(body)}.json"
@@ -255,10 +267,7 @@ def roster_for(city: Path, body: str) -> Path | None:
         if " ".join(str(data.get("body", "")).lower().split()) == " ".join(body.lower().split()):
             return default
     # A meeting type of the same council finds that council's roster: the base names match.
-    city_name = ""
-    city_file = city / CITY_FILE
-    if city_file.is_file():
-        city_name = str(json.loads(city_file.read_text(encoding="utf-8")).get("name", ""))
+    city_name = _city_name(city)
     base = _base_name(body, city_name)
     if not base:
         return None
@@ -273,14 +282,25 @@ def roster_for(city: Path, body: str) -> Path | None:
 
 
 class StateError(Exception):
-    """``weekly-state.json`` is there and cannot be read; the message says what to do."""
+    """``weekly-state.json`` cannot be read or saved; the message says what to do."""
+
+
+def _when_free[T](action: Callable[[], T]) -> T:
+    """Do ``action`` on the state file. Windows refuses while another program (the status page, a
+    save) has the file open, so a refusal is tried again for about two seconds."""
+    for _ in range(20):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(0.1)
+    return action()
 
 
 def _read_state(path: Path) -> dict[str, Any]:
     """The saved state. A file that cannot be read is never taken for an empty one: that would
     run and publish every meeting again."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(_when_free(lambda: path.read_text(encoding="utf-8")))
         if not all(isinstance(data[part], dict) for part in ("meetings", "roundups")):
             raise ValueError("its meetings or roundups are not a list of entries")
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -293,15 +313,15 @@ def _read_state(path: Path) -> dict[str, Any]:
 
 
 def _replace_file(temp: Path, path: Path) -> None:
-    """Move ``temp`` over ``path``. Windows refuses while another program (the status page) has
-    the file open, so a refusal is tried again for about two seconds."""
-    for _ in range(20):
-        try:
-            os.replace(temp, path)
-            return
-        except PermissionError:
-            time.sleep(0.1)
-    os.replace(temp, path)
+    """Move ``temp`` over ``path``, or remove it and say what is wrong."""
+    try:
+        _when_free(lambda: os.replace(temp, path))
+    except PermissionError as exc:
+        temp.unlink(missing_ok=True)
+        raise StateError(
+            f"{path} could not be saved, so the run stopped: another program keeps it open "
+            f"({exc}). The file still holds the last save. Close that program, then run again."
+        ) from exc
 
 
 class State:
@@ -329,7 +349,7 @@ class State:
         _replace_file(temp, self.path)
 
 
-def _is_unfinished(entry: dict[str, Any]) -> bool:
+def _is_unfinished(entry: Mapping[str, Any]) -> bool:
     """Whether the software still owes this meeting a run. A live event that had not started is
     "not run", and is owed like one that waits for its captions."""
     status = entry.get("status")
@@ -381,13 +401,22 @@ def _mark_owed(entry: dict[str, Any], meeting: Found, last: date) -> None:
         )
     entry.setdefault("since", entry.get("week") or last.isoformat())
     entry.update(title=meeting.title, body=meeting.body, day=meeting.day.isoformat())
+    if meeting.link:
+        entry["link"] = meeting.link
 
 
 def _begin(state: State, entry: dict[str, Any], meeting: Found, last: date, late: bool) -> None:
     """Count an attempt and save it before the work starts, so a run killed in the middle still
-    leaves the meeting owed, and still counts."""
+    leaves the meeting owed, and still counts. The last real error stays until the work ends: it is
+    what GAVE UP names when every later run is killed too."""
     _mark_owed(entry, meeting, last)
-    entry.update(attempts=_attempts(entry) + 1, week=last.isoformat(), status="running", error="")
+    tried = entry["status"] in ("failed", "running")
+    entry.update(
+        attempts=_attempts(entry) + 1,
+        week=last.isoformat(),
+        status="running",
+        error=(tried and entry.get("error")) or CUT_OFF_REASON,
+    )
     if late:
         entry["late"] = True
     state.save()
@@ -412,11 +441,11 @@ def _give_up_or_name(
             entry["error"] = NEVER_AIRED_REASON
             state.save()
         elif key not in owed:
-            day = entry.get("day")
-            by_hand = f" To try it by hand: weekly run --first {day} --last {day}." if day else ""
+            link = youtube_link(key) if key.startswith("youtube:") else entry.get("link")
+            video = f" Video: {link}" if link else ""
             report.add(
                 f"GAVE UP: {name}: not done after {_attempts(entry)} attempt(s) since {since}; "
-                f"it will not be tried again. Last problem: {entry.get('error')}.{by_hand}",
+                f"it will not be tried again. Last problem: {entry.get('error')}.{video}",
                 failed=True,
             )
             entry["status"] = GAVE_UP
@@ -438,6 +467,27 @@ class NotStarted(Exception):
 
 class StepFailed(Exception):
     """A step returned non-zero; the message names it."""
+
+
+def _work(state: State, meeting: Found, entry: dict[str, Any], steps: Callable[[], None]) -> None:
+    """Do one meeting's steps. An error nobody foresaw is this meeting's failure, with its
+    traceback in the log, so the other meetings still run.
+
+    A redo's ``entry`` is saved in place of the old one only here, when the redo has ended: one
+    killed midway leaves the "done" record."""
+    ended: Exception | None = None
+    try:
+        steps()
+    except StateError:
+        raise
+    except (Waiting, NotStarted, StepFailed, BriefSkipped, DocumentsUnreadable) as exc:
+        ended = exc
+    except Exception as exc:  # noqa: BLE001 - one meeting must not stop the others
+        traceback.print_exc()
+        ended = StepFailed(f"unexpected error: {type(exc).__name__}: {exc}")
+    state.data["meetings"][meeting.key] = entry
+    if ended is not None:
+        raise ended
 
 
 def _call(main: Main, argv: list[str], what: str) -> None:
@@ -1069,7 +1119,8 @@ def _late_and_recent(meeting: dict[str, Any], last: date) -> bool:
 
 def run_roundup(steps: Steps, settings: Settings, state: State, last: date) -> str:
     """The roundup of the meetings done in the window that no earlier roundup covered. A meeting
-    posted twice (two videos of one body on one day) counts once. A meeting done late counts in
+    posted twice (two videos of one body on one day) counts once, also when an earlier roundup
+    covered the first. A meeting done late counts in
     the week it was done, or in the next roundup when that week made none: no later run lists it
     again, so nothing else would carry it over. Returns a line for the log."""
     key = last.isoformat()
@@ -1080,7 +1131,11 @@ def run_roundup(steps: Steps, settings: Settings, state: State, last: date) -> s
         for meeting in roundup.get("meetings", [])
     }
     meetings: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
+    seen = {
+        (m.get("body", ""), m.get("day", ""))
+        for meeting_key, m in state.data["meetings"].items()
+        if meeting_key in covered
+    }
     for meeting_key, m in sorted(state.data["meetings"].items()):
         if (
             m.get("status") != "done"
@@ -1826,7 +1881,8 @@ def run_week(
 
     ``late`` holds the unfinished meetings of earlier runs whose date is before the window
     (:func:`owed_meetings`); they run first. One that used up its days or attempts is given up
-    on, with a line that counts as a failure.
+    on, with a line that counts as a failure. :func:`choose_runs` gives each meeting one run over
+    both lists and what is already done.
 
     A run starts no new meeting once ``time_budget_s`` seconds have passed (``None`` for no
     budget): the meeting stays "waiting" in the state, and so does every meeting after it, each
@@ -1837,6 +1893,16 @@ def run_week(
     state = State(settings.work / STATE_NAME)
     report = Report()
     started = clock()
+    settled: dict[str, str] = {}
+    if not (settings.redo or settings.transcribe_youtube):  # those run the video they name
+        late, meetings, settled = choose_runs(
+            state.data["meetings"],
+            _is_unfinished,
+            late,
+            meetings,
+            partial(_can_run, settings),
+            _city_name(settings.city),
+        )
     selected = [*late, *meetings]
     late_keys = {meeting.key for meeting in late}
     redo = set(settings.redo)
@@ -1858,6 +1924,10 @@ def run_week(
         runnable.sort(key=lambda meeting: meeting.day, reverse=True)
         selected = runnable
     else:
+        for key, reason in settled.items():
+            entry = state.data["meetings"][key]
+            entry.update(status="not run", error=reason)
+            report.add(f"{entry['day']} {entry.get('title') or key}: not run: {reason}")
         for meeting in selected:
             if _can_run(settings, meeting) and (
                 state.data["meetings"].get(meeting.key, {}).get("status") != "done"
@@ -1897,7 +1967,12 @@ def run_week(
                     continue
                 _begin(state, entry, meeting, last, meeting.key in late_keys)
                 try:
-                    run_document_brief(steps, settings, meeting, entry)
+                    _work(
+                        state,
+                        meeting,
+                        entry,
+                        partial(run_document_brief, steps, settings, meeting, entry),
+                    )
                 except BriefSkipped as exc:
                     entry["status"] = "not run"
                     entry["error"] = str(exc)
@@ -1948,12 +2023,11 @@ def run_week(
         if redoing:
             # The redo records itself as this meeting's run, fresh: everything is done again.
             entry = {}
-            state.data["meetings"][meeting.key] = entry
         else:
             entry = state.meeting(meeting.key)
         _begin(state, entry, meeting, last, meeting.key in late_keys)
         try:
-            run_meeting(steps, settings, meeting, entry)
+            _work(state, meeting, entry, partial(run_meeting, steps, settings, meeting, entry))
         except Waiting as exc:
             # Nothing was wrong with the meeting, so waiting does not use up an attempt.
             entry.update(status="waiting", error=str(exc), attempts=_attempts(entry) - 1)

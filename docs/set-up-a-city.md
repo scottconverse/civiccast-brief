@@ -666,7 +666,9 @@ meeting with no roster fails with a message that names the file to add.
 with the rest of the run. Use the same city, date window, work folder and desk database to retry.
 A meeting that failed, is still waiting, or was cut off by the time budget is tried again by later
 runs even after its date has left their window: for 21 days after the run that first left it
-unfinished, and at most 3 attempts. Then the log says `GAVE UP` and how to run it by hand. If the
+unfinished, and at most 3 attempts. Then the log says `GAVE UP`, with the last problem and
+the video's link. When a city posts one meeting as several videos, only one of them is run; the
+others, and a brief written from that day's documents, are settled once a video is done. If the
 state file cannot be read, the run stops and leaves it as it is: put back a good copy.
 A recap window that gets an empty answer retries once. If it still gets no answer, the next run
 retries that window and reuses the successful windows for the same model.

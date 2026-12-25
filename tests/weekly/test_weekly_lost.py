@@ -210,7 +210,7 @@ def test_a_meeting_is_tried_for_21_days_after_it_was_first_unfinished(
     assert code == (0 if runs else 1)
     if not runs:
         assert "script write failed (no script was written)" in out
-        assert "--first 2026-12-18 --last 2026-12-18" in out
+        assert "Video: https://www.youtube.com/watch?v=5hmtB5yIB6s" in out
 
 
 def test_a_live_event_that_never_aired_is_dropped_once_and_is_not_a_failure(

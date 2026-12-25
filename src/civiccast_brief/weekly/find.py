@@ -50,6 +50,11 @@ from civiccast_brief.sources import MeetingCorrection, Source
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
+def youtube_link(key: str) -> str:
+    """The watch page of a "youtube:<id>" meeting key."""
+    return f"https://www.youtube.com/watch?v={key.removeprefix('youtube:')}"
+
+
 @dataclass(frozen=True)
 class Agenda:
     """An agenda as the pipeline reads it: where it came from and its item lines."""
@@ -100,6 +105,13 @@ class Found:
     official_record: MeetingCorrection | None = None
     #: Stable public watch page when the playable media address can expire.
     video_url: str = ""
+
+    @property
+    def link(self) -> str:
+        """Where a person can watch the meeting; empty when the source gives no address."""
+        if self.key.startswith("youtube:"):
+            return youtube_link(self.key)
+        return self.video_url or self.media_url
 
     @property
     def key(self) -> str:
@@ -821,7 +833,7 @@ def meeting_name(title: str, city: str = "") -> str:
     return " ".join(words)
 
 
-def _meeting_words(title: str, city: str) -> list[str]:
+def meeting_words(title: str, city: str) -> list[str]:
     """The name's core words with "regular" taken out: "Regular" is the default sitting, not
     a second kind of meeting, so "Town Council Meeting" and "Town Council Regular Meeting
     10/26/26" are one meeting. A title that names another kind as well ("Regular Session",
@@ -830,7 +842,7 @@ def _meeting_words(title: str, city: str) -> list[str]:
     return [w for w in words if w != "regular"]
 
 
-def _channel_upload(meeting: Found) -> bool:
+def is_channel_upload(meeting: Found) -> bool:
     """A channel's own upload, with no portal's media, agenda or archive behind it."""
     return not (
         meeting.media_url or meeting.agenda or meeting.granicus_host or meeting.cablecast_host
@@ -839,7 +851,7 @@ def _channel_upload(meeting: Found) -> bool:
 
 def _join_portal_documents(by_key: dict[str, Found], city: str) -> None:
     """A portal meeting with no video gives its agenda and documents to the video meeting of the
-    same body, same day and same ``_meeting_words``, and does not stay as its own "not run" entry.
+    same body, same day and same ``meeting_words``, and does not stay as its own "not run" entry.
 
     A portal often lists the agenda and packet of a meeting whose video the channel carries, but
     no link between them (Boulder, Nov 12 2026: "City Council Special Meeting"). The name's core
@@ -855,13 +867,13 @@ def _join_portal_documents(by_key: dict[str, Found], city: str) -> None:
     for key, portal in list(by_key.items()):
         if portal.video or portal.reason != PORTAL_NO_VIDEO or not portal.body:
             continue
-        words = " ".join(_meeting_words(portal.title, city))
+        words = " ".join(meeting_words(portal.title, city))
         matches = [
             (video_key, video)
             for video_key, video in videos.items()
             if video.body == portal.body
             and video.day == portal.day
-            and " ".join(_meeting_words(video.title, city)) == words
+            and " ".join(meeting_words(video.title, city)) == words
         ]
         if len(matches) != 1:
             continue
@@ -878,6 +890,10 @@ def _join_portal_documents(by_key: dict[str, Found], city: str) -> None:
         del by_key[key]
 
 
+#: How the reason of a meeting that another video stands for begins.
+ANOTHER_VIDEO = "another video of this meeting"
+
+
 def _one_video_per_meeting(by_key: dict[str, Found], city: str) -> None:
     """Two videos of one meeting (the portal's link and the channel's upload, or two uploads)
     would make two episodes of it. The portal meeting runs before a channel video, whatever
@@ -888,15 +904,13 @@ def _one_video_per_meeting(by_key: dict[str, Found], city: str) -> None:
             continue
         # By the name's core words, so "Arts in Public Places Commission - October 15" and
         # "Art in Public Places Board Meeting, Oct. 15" are one meeting.
-        same = (meeting.body, meeting.day, " ".join(_meeting_words(meeting.title, city)))
+        same = (meeting.body, meeting.day, " ".join(meeting_words(meeting.title, city)))
         first = kept.setdefault(same, meeting)
         if first is meeting:
             continue
-        if _channel_upload(first) and not _channel_upload(meeting):
+        if is_channel_upload(first) and not is_channel_upload(meeting):
             kept[same] = meeting
-            by_key[first.key] = replace(
-                first, reason=f"another video of this meeting runs ({meeting.video})"
-            )
+            by_key[first.key] = replace(first, reason=f"{ANOTHER_VIDEO} runs ({meeting.video})")
             # The preferred video keeps the records already joined to the dropped upload
             # (a portal meeting with no video may have given them to it). `kept` must point at
             # the updated meeting too, so a third upload is compared with the records.
@@ -908,7 +922,7 @@ def _one_video_per_meeting(by_key: dict[str, Found], city: str) -> None:
             by_key[meeting.key] = updated
             kept[same] = updated
             continue
-        reason = f"another video of this meeting runs ({first.video})"
+        reason = f"{ANOTHER_VIDEO} runs ({first.video})"
         by_key[key] = replace(meeting, reason=reason)
 
 

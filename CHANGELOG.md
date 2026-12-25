@@ -9,13 +9,18 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - A meeting that failed, was still waiting, or was cut off by the time budget is no longer dropped
   when its date leaves the run's window. The next runs look for it again, for 21 days after the run
   that first left it unfinished and at most 3 attempts (waiting is not an attempt). Then the log
-  says `GAVE UP`, with the last problem and how to run it by hand, and the run exits 1. This
+  says `GAVE UP`, with the last problem and the video's link, and the run exits 1. This
   includes failures already in `weekly-state.json`. A scheduled live event that never aired is
   dropped with one plain line instead, and is not a failure.
+- A meeting posted as several videos is run once, also when the videos turn up in different weeks. A
+  failed video or document brief is settled when a video of the same meeting is done.
+- An unexpected error in one meeting is that meeting's failure, with its details in the log. The run
+  goes on with the other meetings, the roundup and the site.
 - A meeting done late goes in the roundup of the week it was done, or in the next one if that week
-  made none.
+  made none. A roundup leaves out a second video of a body and day an earlier roundup covered.
+- A `--redo` that is cut off midway keeps the meeting's "done" record.
 - A crash while `weekly-state.json` is being saved no longer damages it. A state file that cannot be
-  read stops the run with a message and is left as it is.
+  read, or that another program keeps open, stops the run with a message and is left as it is.
 - A Vimeo meeting's media and caption links are asked for again just before the meeting runs, so a
   long run no longer fails on a link that expired.
 - When the step that adds a story to an episode fails, the finished audio still goes on the site
