@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterator, Mapping
 from datetime import date, datetime
 from email.utils import parsedate_to_datetime
+from functools import partial
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlsplit
 
@@ -359,6 +360,29 @@ class VimeoLister:
             raise VideoError(f"the Vimeo player config held no media URL for {video.video_id}")
         return media_url, captions_url, duration
 
+    def _resolve(self, video: VideoListing) -> tuple[str, str, str | None, int | None]:
+        """(method, media, captions, duration) for one RSS item: yt-dlp, then the player page.
+
+        ``video`` is the item as the feed listed it: its ``media_url`` is the player address
+        with the unlisted hash, which the player page needs.
+        """
+        try:
+            return (SOURCE_VIMEO_YTDLP, *self._ytdlp_media(video))
+        except VideoError as ytdlp_error:
+            try:
+                return (SOURCE_VIMEO_PLAYER, *self._player_media(video))
+            except VideoError as player_error:
+                raise VideoError(f"{ytdlp_error}; {player_error}") from player_error
+
+    def _fresh_links(self, video: VideoListing) -> tuple[str, str | None]:
+        """One video's (media, captions) links, resolved again from its RSS item.
+
+        Longmont, Dec 24 2026: a run listed its meetings at 06:00, the signed links expired at
+        10:20, and the meeting reached at 11:45 failed with HTTP 403 on its captions.
+        """
+        _, media_url, captions_url, _ = self._resolve(video)
+        return media_url, captions_url
+
     def list_videos(self, first: date, last: date) -> list[VideoListing]:
         """Vimeo items published in the inclusive date range, with media resolved."""
         if first > last:
@@ -379,16 +403,11 @@ class VimeoLister:
         resolved: list[VideoListing] = []
         problems: list[str] = []
         for video in videos:
-            source_method = SOURCE_VIMEO_YTDLP
             try:
-                media_url, captions_url, duration = self._ytdlp_media(video)
-            except VideoError as ytdlp_error:
-                source_method = SOURCE_VIMEO_PLAYER
-                try:
-                    media_url, captions_url, duration = self._player_media(video)
-                except VideoError as player_error:
-                    problems.append(f"{video.video_id}: {ytdlp_error}; {player_error}")
-                    continue
+                source_method, media_url, captions_url, duration = self._resolve(video)
+            except VideoError as exc:
+                problems.append(f"{video.video_id}: {exc}")
+                continue
             resolved.append(
                 VideoListing(
                     video_id=video.video_id,
@@ -401,6 +420,7 @@ class VimeoLister:
                     media_url=media_url,
                     captions_url=captions_url,
                     video_url=video.video_url,
+                    fresh_links=partial(self._fresh_links, video),
                 )
             )
         if videos and not resolved:

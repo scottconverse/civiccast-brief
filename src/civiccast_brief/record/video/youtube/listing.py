@@ -9,7 +9,7 @@ turns whatever is there into a readiness word.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from civiccast_brief.record.adapters.base import AdapterError
@@ -90,6 +90,11 @@ class VideoListing:
     captions_url: str | None = None
     #: The stable public page, separate from a direct media URL that may expire.
     video_url: str | None = None
+    #: Asks the source for this video's (media, captions) links again, for a source whose links
+    #: are signed and expire (Vimeo). None for every other source.
+    fresh_links: Callable[[], tuple[str, str | None]] | None = field(
+        default=None, compare=False, repr=False
+    )
 
     @property
     def label(self) -> str:

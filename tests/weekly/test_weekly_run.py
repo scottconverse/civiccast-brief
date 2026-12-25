@@ -2668,3 +2668,96 @@ def test_weekly_vimeo_capture_receives_media_and_stable_watch_page(tmp_path):
     assert _opt(argv, "--media-url") == media
     assert _opt(argv, "--captions-url") == meeting.captions_url
     assert _opt(argv, "--video-url") == watch
+
+
+class _RefusingFake(Fake):
+    """``episode assemble`` refuses the story, or everything when ``broken``."""
+
+    refuse = True
+    broken = False
+
+    def episode(self, argv):
+        if argv[0] == "assemble" and (self.broken or (self.refuse and "--article" in argv)):
+            self.calls.append(("episode", list(argv)))
+            return 1
+        return super().episode(argv)
+
+
+def _assembles(fake):
+    return [a for step, a in fake.calls if step == "episode" and a[0] == "assemble"]
+
+
+def _refused_run(tmp_path, *, article=True, broken=False):
+    site = _site(tmp_path)
+    settings = _settings(tmp_path, site=site)
+    fake = _RefusingFake()
+    fake.broken = broken
+    meeting_id = "oWZpzjzjwnE"
+    fake.exported = {
+        "0001-episode": {"kind": "episode", "status": "published", "meeting_id": meeting_id},
+    }
+    if article:
+        fake.exported["0002-article"] = {
+            "kind": "article",
+            "status": "published",
+            "meeting_id": meeting_id,
+            "content_hash": "refused",
+        }
+    report = run_week(settings, [COUNCIL_MEETING], LAST, fake.steps())
+    return site, settings, fake, report
+
+
+REFUSED_LINE = "oWZpzjzjwnE: the episode was built without its story because the story was refused"
+
+
+def test_the_audio_reaches_the_site_when_its_story_is_refused(tmp_path):
+    """Lafayette, Dec 24 2026: a refused story also kept the finished audio off the site."""
+    site, _, fake, report = _refused_run(tmp_path)
+
+    first, second = _assembles(fake)
+    assert "--article" in first and "--article" not in second
+    assert (site.episodes / "ep-oWZpzjzjwnE.json").is_file()
+    assert (site.media / "ep-oWZpzjzjwnE.mp3").is_file()
+    assert REFUSED_LINE in report.lines
+    assert report.failed >= 1
+
+
+def test_an_episode_that_fails_with_and_without_its_story_is_not_built(tmp_path):
+    site, _, fake, report = _refused_run(tmp_path, broken=True)
+
+    assert len(_assembles(fake)) == 2
+    assert not (site.episodes / "ep-oWZpzjzjwnE.json").exists()
+    assert list(site.media.iterdir()) == []
+    assert "oWZpzjzjwnE: episode assemble failed" in report.lines
+    assert REFUSED_LINE not in report.lines
+
+
+def test_an_assemble_failure_with_no_story_is_tried_once(tmp_path):
+    _, _, fake, report = _refused_run(tmp_path, article=False, broken=True)
+
+    assert len(_assembles(fake)) == 1
+    assert "oWZpzjzjwnE: episode assemble failed" in report.lines
+
+
+def test_a_story_changed_after_it_was_refused_is_added_to_the_episode(tmp_path):
+    _, settings, fake, _ = _refused_run(tmp_path)
+
+    same = _RefusingFake()
+    same.exported = fake.exported
+    run_week(settings, [COUNCIL_MEETING], LAST, same.steps())
+    assert _assembles(same) == []
+
+    fixed = _RefusingFake()
+    fixed.refuse = False
+    fixed.exported = dict(fake.exported)
+    fixed.exported["0002-article"] = {**fake.exported["0002-article"], "content_hash": "good"}
+    report = run_week(settings, [COUNCIL_MEETING], LAST, fixed.steps())
+
+    (assemble,) = _assembles(fixed)
+    assert "--article" in assemble
+    assert REFUSED_LINE not in report.lines
+
+    again = _RefusingFake()
+    again.exported = fixed.exported
+    run_week(settings, [COUNCIL_MEETING], LAST, again.steps())
+    assert _assembles(again) == []

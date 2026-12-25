@@ -4,6 +4,14 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+### Weekly run
+
+- A Vimeo meeting's media and caption links are asked for again just before the meeting runs, so a
+  long run no longer fails on a link that expired.
+- When an episode cannot be built with its story because the story is refused, the finished audio
+  still goes on the site without it, and the run log says so. A story edited or redone later is
+  added on a following run.
+
 ### Writer models
 
 - When Claude is signed out, the step now runs on the DeepSeek backup, as it already did at a usage

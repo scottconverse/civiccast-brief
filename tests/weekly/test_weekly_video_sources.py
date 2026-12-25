@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 from civiccast_brief.meeting import direct
-from civiccast_brief.record.video.youtube.listing import VideoListing
+from civiccast_brief.record.video.youtube.listing import VideoError, VideoListing
 from civiccast_brief.sources import Source, make_source
 from civiccast_brief.weekly.find import (
     Found,
@@ -14,7 +14,7 @@ from civiccast_brief.weekly.find import (
     find_meetings,
     match_body,
 )
-from civiccast_brief.weekly.run import Settings, Steps, run_week
+from civiccast_brief.weekly.run import STATE_NAME, Settings, Steps, run_week
 
 FIXTURES = Path(__file__).parent / "fixtures"
 FIRST, LAST = date(2026, 10, 17), date(2026, 11, 16)
@@ -243,3 +243,77 @@ def test_a_vimeo_source_is_made_from_its_account_name_or_address():
 
 def test_match_body_is_used_for_the_listing_titles():
     assert match_body("2026-11-11 Board of Education Regular Meeting", [SCHOOL]) == SCHOOL
+
+
+def _vimeo_found(fresh_links) -> Found:
+    return Found(
+        SCHOOL,
+        date(2026, 11, 11),
+        "Board of Education Meeting",
+        "vimeo:svvsd",
+        "vimeo-svvsd-1",
+        media_url="https://cdn.test/listed.mp4",
+        captions_url="https://cdn.test/listed.vtt",
+        fresh_links=fresh_links,
+    )
+
+
+def _links(argv) -> tuple[str, str]:
+    return argv[argv.index("--media-url") + 1], argv[argv.index("--captions-url") + 1]
+
+
+def test_the_meeting_command_gets_links_resolved_just_before_it(tmp_path):
+    fresh = ("https://cdn.test/fresh.mp4", "https://cdn.test/fresh.vtt")
+
+    argv = _run_found(tmp_path, _vimeo_found(lambda: fresh), SCHOOL)
+
+    assert _links(argv) == fresh
+
+
+def test_a_second_resolve_that_fails_keeps_the_listed_links_and_says_so(tmp_path):
+    def broken():
+        raise VideoError("the Vimeo player page could not be reached")
+
+    argv = _run_found(tmp_path, _vimeo_found(broken), SCHOOL)
+
+    assert _links(argv) == ("https://cdn.test/listed.mp4", "https://cdn.test/listed.vtt")
+    state = json.loads((tmp_path / "work" / STATE_NAME).read_text(encoding="utf-8"))
+    (entry,) = state["meetings"].values()
+    assert entry["links"] == [
+        "links not refreshed, the listed ones were used: the Vimeo player page could not be reached"
+    ]
+
+
+def test_a_second_resolve_without_captions_keeps_the_listed_captions(tmp_path):
+    argv = _run_found(tmp_path, _vimeo_found(lambda: ("https://cdn.test/fresh.mp4", None)), SCHOOL)
+
+    assert _links(argv) == ("https://cdn.test/fresh.mp4", "https://cdn.test/listed.vtt")
+
+
+def test_a_meeting_whose_recap_is_done_is_not_resolved_again(tmp_path):
+    asked = []
+
+    def fresh():
+        asked.append(1)
+        return "https://cdn.test/fresh.mp4", None
+
+    meeting_found = _vimeo_found(fresh)
+    work = tmp_path / "work"
+    work.mkdir()
+    entry = {"done": ["recap"], "status": "failed"}
+    (work / STATE_NAME).write_text(
+        json.dumps({"format": 1, "meetings": {meeting_found.key: entry}, "roundups": {}}),
+        encoding="utf-8",
+    )
+    city = tmp_path / "city"
+    city.mkdir()
+
+    def stop(argv):
+        return 1
+
+    steps = Steps(
+        meeting=stop, script=stop, episode=stop, article=stop, review=stop, audio=stop, site=stop
+    )
+    run_week(Settings(city=city, work=work, db=tmp_path / "desk.db"), [meeting_found], LAST, steps)
+
+    assert asked == []
