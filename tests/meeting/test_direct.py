@@ -3,6 +3,7 @@
 Every test uses fakes: no network, no GPU and no real transcription.
 """
 
+import io
 import json
 import subprocess
 import wave
@@ -131,6 +132,68 @@ def test_capture_reads_captions_when_listed_and_transcribes_otherwise(tmp_path, 
 
     with pytest.raises(direct.DirectError, match=direct.NO_MEDIA):
         direct.capture("", None, tmp_path / "none")
+
+
+NOT_WEB = [
+    "file:///C:/Users/x/secret.mp4",
+    "C:/Users/x/secret.mp4",
+    r"\\server\share\meeting.mp4",
+    "//server/share/meeting.mp4",
+    "ftp://cdn.test/9.mp4",
+    "https:///9.mp4",
+    "https://[/9.mp4",
+]
+
+
+@pytest.mark.parametrize("address", NOT_WEB)
+def test_a_media_address_that_is_not_on_the_web_is_never_opened(tmp_path, monkeypatch, address):
+    monkeypatch.setattr(direct.subprocess, "run", lambda *a, **k: pytest.fail("ffmpeg was run"))
+    with pytest.raises(direct.DirectError, match="not a web address"):
+        direct.fetch_audio(address, tmp_path, "meeting-9")
+
+
+@pytest.mark.parametrize("address", NOT_WEB)
+def test_a_caption_address_that_is_not_on_the_web_is_never_opened(tmp_path, monkeypatch, address):
+    monkeypatch.setattr(
+        direct.urllib.request, "urlopen", lambda *a, **k: pytest.fail("the address was opened")
+    )
+    with pytest.raises(direct.DirectError, match="not a web address"):
+        direct.capture("https://cdn.test/9.mp4", address, tmp_path)
+
+
+def test_captions_are_read_up_to_the_limit_and_not_past_it(monkeypatch):
+    body = b"WEBVTT\n\n"
+    monkeypatch.setattr(direct.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(body))
+    monkeypatch.setattr(direct, "CAPTION_BYTES", len(body), raising=False)
+    assert direct._fetch("https://cdn.test/9.vtt") == "WEBVTT\n\n"
+    monkeypatch.setattr(direct, "CAPTION_BYTES", len(body) - 1)
+    with pytest.raises(direct.DirectError, match="larger than"):
+        direct._fetch("https://cdn.test/9.vtt")
+
+
+def test_audio_that_reaches_the_limit_is_refused_not_cut_short(tmp_path, monkeypatch):
+    size = 100
+
+    def ffmpeg(argv, **_):
+        assert argv[argv.index("-fs") + 1] == "100"
+        Path(argv[-1]).write_bytes(b"x" * size)
+        return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(direct, "AUDIO_BYTES", 100, raising=False)
+    monkeypatch.setattr(direct.subprocess, "run", ffmpeg)
+    with pytest.raises(direct.DirectError, match="longer than"):
+        direct.fetch_audio("https://cdn.test/9.mp4", tmp_path, "meeting-9")
+    assert list(tmp_path.iterdir()) == []
+
+    size = 99
+    assert direct.fetch_audio("HTTP://cdn.test/9.mp4", tmp_path, "meeting-9").exists()
+
+
+def test_real_meetings_fit_under_the_limits():
+    """The four-hour meeting's caption file in tests/record, and a meeting of 6 h 15 min 1 s."""
+    evidence = Path(__file__).parents[1] / "record/evidence/youtube/captions-vtt"
+    assert (evidence / "3qfQAkAAC9U.en.vtt").stat().st_size * 20 < direct.CAPTION_BYTES
+    assert 22501 * 16000 * 2 * 3 < direct.AUDIO_BYTES
 
 
 def test_input_args_names_the_program_only_on_an_http_fetch():

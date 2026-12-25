@@ -88,6 +88,9 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   address that is not on the public internet, such as this computer or a device on its network. A
   web proxy set on the computer still works.
 - A Word file that unpacks to far more than it says is refused before it can fill the memory.
+- A meeting's video or caption address from CivicClerk, eScribe or Vimeo is opened only when it is
+  http or https, never a file or a network path. A caption file over 50 MB, or a recording over 24
+  hours, stops that meeting with the reason.
 - A script that fails or cannot be checked no longer holds the meeting's story, and a roundup's story
   that fails no longer holds its episode. The story is published without audio; the meeting stays
   unfinished, with the reason, and only the script is tried again. A roundup's story has no page of
