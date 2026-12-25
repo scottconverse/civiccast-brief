@@ -487,9 +487,15 @@ def test_the_runs_story_a_person_published_keeps_every_fact_of_the_run(published
     spare = Claim("s02", "", "The board meets again in May.", "0:09:00", "in May")
     path = published.folder / "story-recap.json"
     run = load_recap(path)
-    save_recap(replace(run, claims=(*run.claims, spare)), path)
+    save_recap(replace(run, claims=(*run.claims, spare, RECAP.claims[0])), path)
     published.edit(lambda a: a.update(headline="Old story, by a person"))
-    assert published.build() == ([OLD_LINE, spare.text], [[OLD_LINE]])
+    facts = [OLD_LINE, spare.text, ANNEXED]
+    assert published.build() == (facts, [[OLD_LINE]])
+
+    # A paragraph added by hand, on a fact of the meeting.
+    more = {"text": ANNEXED, "claim_ids": [RECAP.claims[0].id]}
+    published.edit(lambda a: a["sections"][0]["paragraphs"].append(more))
+    assert published.build() == (facts, [[OLD_LINE], [ANNEXED]])
 
 
 def test_a_story_that_published_itself_is_built_again_as_it_was(published) -> None:

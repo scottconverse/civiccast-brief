@@ -283,19 +283,20 @@ def _evidence_of(
     saved with it, else the ones it cites from the run's own story and from the meeting's recap.
 
     The run's own text gets the run's claims as they are: one that is on the site already must
-    build again with all its facts. That is a text no person published, or one whose every claim
-    is the run's."""
+    build again with all its facts. That is a text no person published, or an edit of the run's
+    story in which every claim still means what it means in the run."""
     try:
         return cited_recap(load_recap(article_dir / "story-recap.json"), article), False
     except (OSError, ValueError, KeyError, TypeError):
         pass  # not a redraft, or one from before its claims were saved with it
     own = _claims_of_run(meeting_dir, recap, article)
-    run, _ = found = _story_recap(meeting_dir, recap)
-    if not by_person or (own and own == cited_recap(run, article).claims):
-        return found
     taken = {claim.id for claim in own}
     rest = [claim for claim in cited_recap(recap, article).claims if claim.id not in taken]
-    return replace(recap, claims=(*own, *rest)), bool(own)
+    claims = (*own, *rest)
+    run, _ = found = _story_recap(meeting_dir, recap)
+    if not by_person or (own and all(c in claims for c in cited_recap(run, article).claims)):
+        return found
+    return replace(recap, claims=claims), bool(own)
 
 
 def _with_known_sources(article: Article, evidence: Recap, pages: dict[str, Any]) -> Article:
