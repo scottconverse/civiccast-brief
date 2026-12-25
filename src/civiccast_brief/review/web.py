@@ -23,7 +23,8 @@ Three guards keep other pages open in the same browser from using the desk:
     and is made when the app starts. A page on another site cannot read it;
   - a browser request from another site or a sibling subdomain (Sec-Fetch-Site other than
     same-origin or none, unless it is a top-level GET) is refused, as TownReporter refuses it;
-  - the Host header must name 127.0.0.1 or localhost, which stops DNS-rebinding pages.
+  - the Host header must name this computer or a name the owner set (``hosts.py``), which stops
+    DNS-rebinding pages.
 The desk also refuses to be framed, so a page cannot place its buttons over this one.
 """
 
@@ -60,6 +61,8 @@ from civiccast_brief import models as model_settings
 from civiccast_brief import setup_check
 from civiccast_brief import sources as city_sources
 from civiccast_brief.citybuild.youtube import ChannelError, resolve_channel
+from civiccast_brief.hosts import REFUSAL as HOST_REFUSAL
+from civiccast_brief.hosts import host_allowed
 from civiccast_brief.review import (
     desk,
     listing,
@@ -91,7 +94,6 @@ logger = logging.getLogger(__name__)
 
 BIND_HOST: Final = "127.0.0.1"
 DEFAULT_PORT: Final = 8765
-ALLOWED_HOSTNAMES: Final = frozenset({"127.0.0.1", "localhost"})
 MAX_FORM_BYTES: Final = 2 * 1024 * 1024
 #: Paths a visitor reaches before signing in.
 OPEN_PATHS: Final = frozenset({"/sign-in", "/sign-up", "/static/desk.js"})
@@ -274,11 +276,6 @@ def _address(request: Request) -> str:
         if value:
             return value
     return request.client.host if request.client else ""
-
-
-def _host_allowed(request: Request) -> bool:
-    host = request.headers.get("host", "")
-    return host.rsplit(":", 1)[0].lower() in ALLOWED_HOSTNAMES if host else False
 
 
 def article_from_form(article: Mapping[str, Any], form: Mapping[str, str]) -> dict[str, Any]:
@@ -1293,10 +1290,8 @@ def make_desk_app(
 
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
-        if not _host_allowed(request):
-            response: Response = PlainTextResponse(
-                "This desk answers only to 127.0.0.1 or localhost.\n", status_code=400
-            )
+        if not host_allowed(request.headers.get("host", "")):
+            response: Response = PlainTextResponse(HOST_REFUSAL, status_code=400)
         elif request.method not in ("GET", "POST", "HEAD"):
             response = PlainTextResponse(
                 "Use GET or POST.\n", status_code=405, headers={"Allow": "GET, POST"}

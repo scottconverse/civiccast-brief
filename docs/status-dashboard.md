@@ -20,7 +20,8 @@ Open <http://127.0.0.1:8770/>. The defaults are `--port 8770`, `--host 127.0.0.1
 `--scratch C:\dev\civiccast-brief-scratch`, and `--backups F:\CivicCast-Brief-backups`, so the
 same command with no options uses the production paths. The page is not authenticated; keep the
 default loopback bind unless you intentionally want to expose it on another interface with
-`--host`.
+`--host`. On the default bind it answers only to `127.0.0.1`, `localhost` and the names in the
+environment variable `CIVICCAST_DESK_HOSTS`.
 
 For a console-free manual run, use `.venv\Scripts\pythonw.exe` with the same arguments.
 

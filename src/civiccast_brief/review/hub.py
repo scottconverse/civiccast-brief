@@ -50,6 +50,8 @@ from starlette.types import Receive, Scope, Send
 
 from civiccast_brief import city as city_file
 from civiccast_brief import setup_check
+from civiccast_brief.hosts import REFUSAL as HOST_REFUSAL
+from civiccast_brief.hosts import host_allowed
 from civiccast_brief.review import (
     listing,
     plain,
@@ -67,7 +69,6 @@ from civiccast_brief.review.web import (
     TEMPLATE_DIR,
     _address,
     _cross_site,
-    _host_allowed,
     _redirect,
     _route_path,
     city_desk,
@@ -941,10 +942,8 @@ def make_hub_app(
 
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
-        if not _host_allowed(request):
-            response: Response = PlainTextResponse(
-                "This desk answers only to 127.0.0.1 or localhost.\n", status_code=400
-            )
+        if not host_allowed(request.headers.get("host", "")):
+            response: Response = PlainTextResponse(HOST_REFUSAL, status_code=400)
         elif request.method not in ("GET", "POST", "HEAD"):
             response = PlainTextResponse(
                 "Use GET or POST.\n", status_code=405, headers={"Allow": "GET, POST"}

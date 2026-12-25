@@ -115,7 +115,9 @@ def make_station_app(
 ) -> FastAPI:
     """The desk mounted at /desk with the Runs page, and the scheduler running while it is up.
 
-    With ``worker`` the PC worker's API is at /worker (station/worker.py)."""
+    With ``worker`` the PC worker's API is at /worker (station/worker.py). The desk checks the
+    Host header itself. /worker does not: it needs the worker token, which no browser holds, and
+    a PC reaches it by the station's public name."""
     desk = make_desk_app(store, city_dir=city_dir, root=DESK_ROOT, station=station)
 
     @asynccontextmanager

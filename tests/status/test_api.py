@@ -145,7 +145,7 @@ def test_api_before_first_refresh_is_not_ready_and_does_not_claim_no_problems(
         start_collector=True,
         collector=NotStartedCollector(collector),
     )
-    with TestClient(app) as raw_client:
+    with TestClient(app, base_url="http://127.0.0.1:8770") as raw_client:
         response = _get(raw_client, "/api/status")
 
     assert response.status_code == 200
@@ -188,7 +188,7 @@ def test_api_returns_200_when_a_collector_raises(tmp_path: Path) -> None:
     config = _base_config(tmp_path)
     app = create_app(config, start_collector=False, collector=_collector(tmp_path))
 
-    with TestClient(app) as raw_client:
+    with TestClient(app, base_url="http://127.0.0.1:8770") as raw_client:
         response = _get(raw_client, "/api/status")
 
     assert response.status_code == 200
@@ -210,7 +210,7 @@ def test_api_returns_200_when_the_snapshot_itself_fails(tmp_path: Path) -> None:
     config = _base_config(tmp_path)
     app = create_app(config, start_collector=False, collector=BrokenCollector())
 
-    with TestClient(app) as raw_client:
+    with TestClient(app, base_url="http://127.0.0.1:8770") as raw_client:
         response = _get(raw_client, "/api/status")
 
     assert response.status_code == 200
@@ -225,7 +225,7 @@ def test_page_static_assets_and_security_headers_are_local_and_complete(tmp_path
     config = _base_config(tmp_path)
     app = create_app(config, start_collector=False, collector=_collector(tmp_path))
 
-    with TestClient(app) as raw_client:
+    with TestClient(app, base_url="http://127.0.0.1:8770") as raw_client:
         page = _get(raw_client, "/")
         css = _get(raw_client, "/static/status.css")
         js = _get(raw_client, "/static/status.js")
