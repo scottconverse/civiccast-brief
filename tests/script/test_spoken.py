@@ -1,0 +1,288 @@
+"""An audio script says only what the meeting's own record says, line by line."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from civiccast_brief.article import ground
+from civiccast_brief.script import cli
+from civiccast_brief.script.llm import ModelUnreachable
+from civiccast_brief.script.recap import Claim, Recap, save_recap
+from civiccast_brief.script.writer import CHAPTER, ScriptLine, load_script, script_to_dict
+
+CAPTIONS = [
+    (0, "good evening and welcome to the meeting of the city council"),
+    (600, "the motion to rezone the frontier avenue property carries six to one"),
+    (1200, "we thank the parks crew for planting forty trees on main street"),
+]
+INTRO = ScriptLine(
+    "S1",
+    "Welcome to CivicCast Brief. This is the Boulder City Council meeting of November twelfth, "
+    "twenty twenty-six.",
+)
+REZONING = ScriptLine(CHAPTER, "Frontier Avenue rezoning", ("c01",))
+REZONED = ScriptLine("S2", "The council approved the Frontier Avenue rezoning.", ("c01",))
+REFUSED = ScriptLine("S2", "The council voted down the Frontier Avenue rezoning.", ("c01",))
+SIX = ScriptLine("S1", "It passed six to one.", ("c01",))
+PARKS = ScriptLine(CHAPTER, "Main Street trees", ("c02",))
+TREES = ScriptLine("S2", "The parks crew planted forty trees on Main Street.", ("c02",))
+RIGHT = ScriptLine("S1", "Right.")
+NOTE = ScriptLine("S1", "Should we keep the final line short and clear?")
+OUTRO = ScriptLine("S2", "Watch the full meeting on the city's YouTube channel.")
+
+VOTE_SAID = "rezone the frontier avenue property carries six to one"
+TREES_SAID = "the parks crew for planting forty trees"
+#: What the reader finds in each line: (verdict, proof, problem).
+FACTS = {
+    INTRO.text: ("no fact", "", ""),
+    OUTRO.text: ("no fact", "", ""),
+    RIGHT.text: ("no fact", "", ""),
+    NOTE.text: ("missing", "", "talk about writing the script, not about the meeting"),
+    REZONING.text: ("supported", VOTE_SAID, ""),
+    REZONED.text: ("supported", VOTE_SAID, ""),
+    REFUSED.text: ("wrong", VOTE_SAID, '"voted down": the motion carried'),
+    PARKS.text: ("supported", TREES_SAID, ""),
+    TREES.text: ("supported", TREES_SAID, ""),
+}
+GOOD = [INTRO, REZONING, REZONED, SIX, PARKS, TREES, RIGHT, OUTRO]
+
+
+class Reader:
+    """Knows ``FACTS``; "It passed six to one." is true only just after the rezoning."""
+
+    def __init__(self, facts=FACTS):
+        self.facts, self.prompts = facts, []
+
+    @property
+    def read(self) -> list[str]:
+        """Every line asked about, in order."""
+        return [line["line"] for row in self.rows() for line in row["lines"]]
+
+    def rows(self) -> list[dict]:
+        return [row for p in self.prompts for row in json.loads(p.split("\nROWS\n", 1)[1])]
+
+    def _found(self, row, text):
+        if text == SIX.text:
+            true = "rezoning" in row["context"]
+            return ("supported" if true else "wrong", VOTE_SAID, "that was the rezoning")
+        return self.facts.get(text, ("missing", "", "not in the record"))
+
+    def __call__(self, prompt: str):
+        self.prompts.append(prompt)
+        out = []
+        for row in json.loads(prompt.split("\nROWS\n", 1)[1]):
+            for line in row["lines"]:
+                verdict, proof, problem = self._found(row, line["line"])
+                found = {"verdict": verdict, "proof": proof, "problem": problem}
+                out.append({"index": line["index"], **found})
+        return json.dumps({"rows": out}), None
+
+
+def _meeting(folder: Path, body: str = "City Council", day: str = "November 12, 2026") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    claims = (
+        Claim("c01", "Frontier Avenue rezoning", "The council approved the Frontier Avenue "
+              "rezoning; the vote was 6 to 1.", "0:10:00", CAPTIONS[1][1]),
+        Claim("c02", "Main Street trees", "The parks crew planted 40 trees on Main Street.",
+              "0:20:00", CAPTIONS[2][1]),
+    )  # fmt: skip
+    save_recap(Recap("Boulder", body, day, "v", claims), folder / "recap.json")
+    segments = [
+        {"start": at, "end": at + 5, "text": text, "turn_start": False} for at, text in CAPTIONS
+    ]
+    (folder / "transcript.json").write_text(
+        json.dumps({"video_id": "v", "title": body, "segments": segments}), "utf-8"
+    )
+    return folder / "recap.json"
+
+
+class Studio:
+    """One meeting folder, with the script writer and the second reader both faked."""
+
+    def __init__(self, folder: Path, patch: pytest.MonkeyPatch):
+        self.folder, self.patch, self.asked = folder, patch, []
+        self.recap = _meeting(folder)
+        self.script = folder / "script.json"
+
+    def read_by(self, reader) -> None:
+        self.patch.setattr(ground, "second_reader", lambda _body="": reader)
+
+    def write(self, reader, lines, *extra: str) -> int:
+        def writer(_args, _recap):
+            def complete(prompt: str) -> str:
+                self.asked.append(prompt)
+                return "\n".join(json.dumps(row) for row in script_to_dict(lines))
+
+            return complete
+
+        self.patch.setattr(cli, "_writer", writer)
+        self.read_by(reader)
+        out = self.script.with_suffix(".txt")
+        return cli.main(["write", "--recap", str(self.recap), "--out", str(out), *extra])
+
+    def check(self) -> tuple[int, str]:
+        report = self.folder / "report.txt"
+        argv = ["check", "--recap", str(self.recap), "--script", str(self.script)]
+        code = cli.main([*argv, "--report", str(report)])
+        return code, report.read_text("utf-8")
+
+    def repair(self) -> tuple[int, list[ScriptLine]]:
+        out = self.folder / "script-final.txt"
+        argv = ["repair", "--recap", str(self.recap), "--script", str(self.script)]
+        code = cli.main([*argv, "--out", str(out)])
+        return code, load_script(out.with_suffix(".json"))
+
+
+@pytest.fixture
+def studio(tmp_path, monkeypatch) -> Studio:
+    return Studio(tmp_path / "meeting", monkeypatch)
+
+
+def _down(_prompt):
+    raise ModelUnreachable("model server unreachable")
+
+
+def test_a_true_script_passes_and_every_line_and_title_was_read(studio) -> None:
+    reader = Reader()
+    assert studio.write(reader, GOOD) == 0
+    assert sorted(reader.read) == sorted(line.text for line in GOOD)
+
+
+def test_a_reversed_outcome_goes_back_with_its_words_and_the_records(studio) -> None:
+    lines = [INTRO, REZONING, REFUSED, PARKS, TREES, OUTRO]
+    reader = Reader()
+    assert studio.write(reader, lines) == 1
+    asked = len(reader.prompts)
+    code, report = studio.check()
+    assert code == 1
+    assert REFUSED.text in report
+    assert VOTE_SAID in report
+    assert len(reader.prompts) == asked, "a saved finding is not asked for again"
+
+
+def test_what_still_fails_is_cut_and_the_rest_is_read_in_its_new_place(studio) -> None:
+    # "It passed six to one." would follow the trees once the line it leans on is gone.
+    plan = ScriptLine("S1", "The council also took up the rezoning.", ("c01",))
+    studio.write(Reader(), [INTRO, REZONING, REZONED, PARKS, TREES, plan, SIX, OUTRO])
+    code, kept = studio.repair()
+    assert (code, kept) == (0, [INTRO, REZONING, REZONED, PARKS, TREES, OUTRO])
+
+
+def test_a_chapter_that_loses_its_only_fact_goes_with_it(studio) -> None:
+    studio.write(Reader(), [INTRO, REZONING, REFUSED, PARKS, TREES, OUTRO])
+    assert studio.repair() == (0, [INTRO, PARKS, TREES, OUTRO])
+
+
+def test_a_note_to_the_writer_spoken_as_a_question_is_cut(studio) -> None:
+    lines = [INTRO, REZONING, REZONED, NOTE, OUTRO]
+    assert studio.write(Reader(), lines) == 1
+    assert studio.repair() == (0, [INTRO, REZONING, REZONED, OUTRO])
+
+
+def test_a_false_intro_fails_the_script(studio) -> None:
+    facts = {**FACTS, INTRO.text: ("wrong", CAPTIONS[0][1], "another meeting")}
+    studio.write(Reader(facts), GOOD)
+    assert studio.repair()[0] == 1
+
+
+def test_a_line_that_cites_a_claim_cannot_be_waved_through_as_no_fact(studio) -> None:
+    facts = {**FACTS, REFUSED.text: ("no fact", "", "")}
+    assert studio.write(Reader(facts), [INTRO, REZONING, REFUSED, PARKS, TREES, OUTRO]) == 1
+
+
+def test_a_false_title_gives_way_to_a_claims_topic(studio) -> None:
+    title = ScriptLine(CHAPTER, "Rezoning denied", ("c01",))
+    studio.write(Reader(), [INTRO, title, REZONED, OUTRO])
+    code, kept = studio.repair()
+    assert (code, kept[1].text) == (0, "Frontier Avenue rezoning")
+
+
+def test_the_cheap_check_comes_first(studio) -> None:
+    reader = Reader()
+    digits = ScriptLine("S2", "The vote was 6 to 1.", ("c01",))
+    assert studio.write(reader, [INTRO, REZONING, digits, OUTRO]) == 1
+    assert reader.prompts == []
+
+
+def test_an_outage_is_told_as_unchecked_and_cuts_nothing(studio) -> None:
+    assert studio.write(_down, GOOD) == cli.UNCHECKED_EXIT
+    code, report = studio.check()
+    assert code == cli.UNCHECKED_EXIT
+    assert "could not be checked" in report
+    assert "unreachable" in report
+    assert studio.repair() == (cli.UNCHECKED_EXIT, GOOD)
+    studio.read_by(Reader())
+    assert studio.check()[0] == 0
+
+
+def _weekly(tmp_path, steps_script):
+    from civiccast_brief.weekly import run as weekly
+
+    steps = weekly.Steps(script=steps_script)
+    settings = weekly.Settings(city=tmp_path, work=tmp_path, db=tmp_path / "desk.db")
+    folder = tmp_path / "meeting"
+    folder.mkdir(exist_ok=True)
+    return weekly, lambda: weekly._script(steps, settings, folder)
+
+
+def test_the_weekly_run_does_not_ask_for_a_new_script_when_the_check_is_down(tmp_path) -> None:
+    calls = []
+
+    def script(argv):
+        calls.append(argv[0])
+        return cli.UNCHECKED_EXIT
+
+    weekly, run = _weekly(tmp_path, script)
+    with pytest.raises(weekly.StepFailed, match="could not be checked"):
+        run()
+    assert calls == ["write"]
+
+
+# ---------------------------------------------------------------- the roundup
+
+
+def test_a_roundup_line_is_read_against_its_own_meetings_record(tmp_path, monkeypatch) -> None:
+    council = _meeting(tmp_path / "council", day="November 12, 2026")
+    board = _meeting(tmp_path / "board", "Planning Board", "November 10, 2026")
+    data = json.loads((board.parent / "transcript.json").read_text("utf-8"))
+    data["segments"][1]["text"] = "the board denies the setback appeal on a voice vote"
+    (board.parent / "transcript.json").write_text(json.dumps(data), "utf-8")
+    folder = tmp_path / "roundup"
+    folder.mkdir()
+    argv = ["roundup", "--recap", str(council), "--recap", str(board)]
+    assert cli.main([*argv, "--out", str(folder / "recap.json")]) == 0
+
+    studio = Studio.__new__(Studio)
+    studio.folder, studio.patch, studio.asked = folder, monkeypatch, []
+    studio.recap, studio.script = folder / "recap.json", folder / "script.json"
+    intro = ScriptLine(
+        "S1", "Welcome to CivicCast Brief, with the meetings of November tenth and twelfth."
+    )
+    # The older meeting comes first: m1 is the board, m2 the council.
+    title = ScriptLine(CHAPTER, "Frontier Avenue rezoning", ("m2-c01",))
+    line = ScriptLine("S2", REZONED.text, ("m2-c01",))
+    both = ScriptLine("S1", "Both bodies thanked the parks crew.", ("m1-c02", "m2-c02"))
+    facts = {
+        **FACTS,
+        intro.text: ("no fact", "", ""),
+        both.text: ("supported", TREES_SAID, ""),
+    }
+    reader = Reader(facts)
+    assert studio.write(reader, [intro, title, line, both, OUTRO]) == 0
+    records = {row["lines"][0]["line"]: json.dumps(row["record"]) for row in reader.rows()}
+    assert "six to one" in records[line.text]
+    assert "setback appeal" not in records[line.text]
+    assert "setback appeal" in records[both.text]
+    assert "six to one" in records[both.text]
+    assert records[intro.text] == "[]"
+
+
+def test_a_roundup_whose_meetings_are_not_known_could_not_be_checked(tmp_path, monkeypatch) -> None:
+    studio = Studio(tmp_path / "roundup", monkeypatch)
+    recap = json.loads(studio.recap.read_text("utf-8"))
+    recap["video_id"] = "roundup"
+    studio.recap.write_text(json.dumps(recap), "utf-8")
+    assert studio.write(Reader(), GOOD) == cli.UNCHECKED_EXIT

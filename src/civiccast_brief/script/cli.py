@@ -6,7 +6,9 @@
 
 ``write`` saves the spoken script (``script.txt``, with ``[S1]``/``[S2]``/``[CHAPTER]`` lines) and
 the same lines with their claim ids (``script.json``), then runs the deterministic check.
-Exit 0 when the check passes, 1 when it fails or the model call fails.
+Then a second model reads each line against the meeting's own record (``spoken.py``).
+Exit 0 when the checks pass, 1 when one fails or the model call fails, 4 when a line could not be
+read against the record.
 """
 
 from __future__ import annotations
@@ -21,24 +23,60 @@ from pathlib import Path
 
 from civiccast_brief import models
 from civiccast_brief.article.writer import news_value
-from civiccast_brief.meeting.roster import load_roster
+from civiccast_brief.meeting.roster import Roster, load_roster
 from civiccast_brief.script import llm
 from civiccast_brief.script.checker import (
+    CheckReport,
     check_script,
     drop_empty_chapters,
     drop_unsupported,
     model_check,
 )
 from civiccast_brief.script.recap import Claim, Recap, channel_place, load_recap, save_recap
-from civiccast_brief.script.roundup import RoundupError, combine
+from civiccast_brief.script.roundup import RoundupError, combine, meeting_order
+from civiccast_brief.script.spoken import (
+    CHECK_NAME,
+    MEETINGS_NAME,
+    UNCHECKED,
+    Records,
+    SpokenCheck,
+    cut_unbacked,
+)
 from civiccast_brief.script.writer import (
     ROUNDUP_ID,
     SHORT_LENGTH,
     ScriptFormatError,
+    ScriptLine,
     load_script,
     save_script,
     write_script,
 )
+
+#: Lines could not be read against the record: the checking model or the record was not there.
+#: Another script would not help; the same step can pass later.
+UNCHECKED_EXIT = 4
+
+
+def _spoken_check(args: argparse.Namespace, recap: Recap, script: Path) -> SpokenCheck:
+    records = Records(args.recap, recap, args.city, args.roster)
+    return SpokenCheck(recap, records, script.with_name(CHECK_NAME))
+
+
+def _judge(
+    check: SpokenCheck, recap: Recap, lines: list[ScriptLine], roster: Roster | None
+) -> CheckReport:
+    """The pattern check, then, on a script that passes it, each line against the record."""
+    report = check_script(recap, lines, roster=roster)
+    if report.passed:
+        check.read(report.lines)
+        report.issues += check.issues(report.lines)
+    return report
+
+
+def _exit(report: CheckReport) -> int:
+    if any(issue.code == UNCHECKED for issue in report.errors):
+        return UNCHECKED_EXIT
+    return 0 if report.passed else 1
 
 
 def _model_call(model: str) -> Callable[[str], str]:
@@ -147,24 +185,24 @@ def _write(args: argparse.Namespace) -> int:
         print(f"dropped empty chapter: {mark.text}")
     json_path = args.out.with_suffix(".json")
     save_script(lines, args.out, json_path)
-    report = check_script(recap, lines, roster=roster)
+    report = _judge(_spoken_check(args, recap, json_path), recap, lines, roster)
     print(f"wrote {args.out} and {json_path}")
     print(report.render())
-    return 0 if report.passed else 1
+    return _exit(report)
 
 
 def _check(args: argparse.Namespace) -> int:
     recap = load_recap(args.recap)
     lines = load_script(args.script)
     roster = load_roster(args.roster) if args.roster else None
-    report = check_script(recap, lines, roster=roster)
+    report = _judge(_spoken_check(args, recap, args.script), recap, lines, roster)
     if args.model_check:
         report = model_check(report, recap, _model_call(args.model))
     text = report.render()
     print(text)
     if args.report:
         args.report.write_text(text, encoding="utf-8")
-    return 0 if report.passed else 1
+    return _exit(report)
 
 
 def _site(folder: Path) -> tuple[str, list[tuple[str, str]]]:
@@ -213,6 +251,9 @@ def _roundup(args: argparse.Namespace) -> int:
         print(f"roundup failed: {exc}", file=sys.stderr)
         return 1
     save_recap(recap, args.out)
+    # The script's lines are read against these meetings' records, by the numbers in claim ids.
+    order = [str(args.recap[place].resolve()) for place in meeting_order(recaps)]
+    args.out.with_name(MEETINGS_NAME).write_text(json.dumps(order, indent=2), encoding="utf-8")
     print(f"wrote {args.out}: {len(recap.claims)} claims from {len(args.recap)} meetings")
     return 0
 
@@ -223,13 +264,20 @@ def _repair(args: argparse.Namespace) -> int:
     roster = load_roster(args.roster) if args.roster else None
     kept, dropped = drop_unsupported(recap, lines, roster)
     json_path = args.out.with_suffix(".json")
+    check = _spoken_check(args, recap, json_path)
+
+    def passes(script: list[ScriptLine]) -> bool:
+        return check_script(recap, script, roster=roster).passed
+
+    kept, unbacked = cut_unbacked(recap, kept, check, passes, roster)
+    dropped += unbacked
     save_script(kept, args.out, json_path)
     for line in dropped:
         print(f"dropped {line.speaker}: {line.text}")
-    report = check_script(recap, kept, roster=roster)
+    report = _judge(check, recap, kept, roster)
     print(f"wrote {args.out} and {json_path}")
     print(report.render())
-    return 0 if report.passed else 1
+    return _exit(report)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -265,6 +313,7 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="the body's roster file: a member's full name is allowed where a claim prints the first",
     )
+    check.add_argument("--city", type=Path, help="city folder (rosters)")
     check.set_defaults(run=_check)
 
     repair = commands.add_parser("repair", help="drop lines that add facts, then re-check")
@@ -276,6 +325,7 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="the body's roster file: a member's full name is allowed where a claim prints the first",
     )
+    repair.add_argument("--city", type=Path, help="city folder (rosters)")
     repair.set_defaults(run=_repair)
 
     roundup = commands.add_parser("roundup", help="combine meeting recaps into one roundup recap")

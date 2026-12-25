@@ -58,7 +58,7 @@ def agreeing_reader(monkeypatch: pytest.MonkeyPatch, no_second_reader: None) -> 
     what the record says (their meetings have no record to copy a proof from)."""
     from civiccast_brief.article import ground
 
-    def agree(blocks, _record, _complete, *, log=None):
+    def agree(blocks, _record, _complete, **_options):
         return [
             ground.Line(b.where, text, ground.SUPPORTED, "words of the record", context=b.context)
             for b in blocks

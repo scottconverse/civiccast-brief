@@ -57,6 +57,8 @@ CHECK_NAME = "story-check.json"
 SUPPORTED, WRONG, MISSING = "supported", "wrong", "missing"
 #: The reader gave a verdict, but the words it copied are not in the record it was shown.
 UNPROVEN = "unproven"
+#: The line states nothing: a host's greeting, question or reaction. Only a talk line can be this.
+NO_FACT = "no fact"
 #: No usable answer from the model. Not a finding about the line.
 UNCHECKED = "unchecked"
 
@@ -126,6 +128,10 @@ Output only JSON, with one entry for every line number: {"rows":[{"index":0,"ver
 
 SHARED RECORD
 """
+
+
+#: A caller's own rules (``check_claims(guide=...)``) go in just before this one.
+_PROOF_RULE = '"proof": for supported or wrong, copy'
 
 
 def _norm(text: str) -> str:
@@ -204,7 +210,7 @@ class MeetingRecord:
         out = []
         for i in range(0, len(self.captions), 15):
             part = self.captions[i : i + 20]
-            out.append((f"captions from {_stamp(part[0][0])}", " ".join(t for _, t in part)))
+            out.append((f"captions from {stamp(part[0][0])}", " ".join(t for _, t in part)))
         for page in self.pages.values():
             for i in range(0, len(page.text), 1300):
                 out.append((_page_label(page), page.text[i : i + 1500]))
@@ -288,7 +294,7 @@ class MeetingRecord:
         """What every row is judged with: the header, the names and the recorded votes."""
         held = Counter(page.kind for page in self.pages.values())
         captions = (
-            f"captions from {_stamp(self.captions[0][0])} to {_stamp(self.captions[-1][0])}"
+            f"captions from {stamp(self.captions[0][0])} to {stamp(self.captions[-1][0])}"
             if self.captions
             else "no captions"
         )
@@ -307,7 +313,7 @@ def _head(text: str) -> str:
     return text if len(text) <= SHARED_CHARS else text[:SHARED_CHARS] + _CUT
 
 
-def _stamp(seconds: float) -> str:
+def stamp(seconds: float) -> str:
     whole = int(seconds)
     return f"{whole // 3600}:{whole % 3600 // 60:02d}:{whole % 60:02d}"
 
@@ -334,6 +340,10 @@ class Block:
     #: The printed text the lines stand in. It says what "it" refers to and proves nothing.
     context: str = ""
     claim_ids: tuple[str, ...] = ()
+    #: More words to find the record by, when the lines are worded for the ear. Never shown.
+    search: str = ""
+    #: Whether the lines may state no fact at all. A story's line always states one.
+    talk: bool = False
 
 
 def _cited_places(block: Block, record: MeetingRecord, *, wide: bool) -> list[tuple[str, str]]:
@@ -352,7 +362,7 @@ def _cited_places(block: Block, record: MeetingRecord, *, wide: bool) -> list[tu
     places = []
     for start, end in merged:
         said = " ".join(text for at, text in record.captions if start <= at <= end)
-        places.append((f"captions {_stamp(max(0, start))} to {_stamp(end)}", said))
+        places.append((f"captions {stamp(max(0, start))} to {stamp(end)}", said))
     held = dict(record.pages)
     ids = list(dict.fromkeys([*_source_pages(block.sources, held), *block.page_ids]))
     if wide:
@@ -412,14 +422,14 @@ def evidence_for(
         # An item is named in one place and voted on in another, by a number or not at all.
         matches += record.votes_said(VOTE_PASSAGES)
     for line in block.lines:
-        matches += record.best_passages(f"{line} {hint}", each)
+        matches += record.best_passages(f"{line} {block.search} {hint}", each)
     for label, text in matches:
         if not any(_norm(text) in whole for whole in seen):
             extra.setdefault(text, label)
     found = [(f"also in the record, {label}", text) for text, label in extra.items()]
     # The cited places come first: the search never takes more than half of the room.
     found_room = min(sum(len(text) for _, text in found), budget // 2)
-    wanted = _tokens(" ".join(block.lines) + " " + hint)
+    wanted = _tokens(f"{' '.join(block.lines)} {block.search} {hint}")
     out = []
     for group, room in ((places, budget - found_room), (found, found_room)):
         shares = _shares([len(text) for _, text in group], room)
@@ -469,7 +479,7 @@ def _calls(rows: Iterable[_Row]) -> list[list[_Row]]:
     return calls
 
 
-def _prompt(shared: str, call: list[_Row]) -> str:
+def _prompt(shared: str, call: list[_Row], guide: str) -> str:
     shown, number = [], 0
     for row in call:
         lines = []
@@ -481,7 +491,8 @@ def _prompt(shared: str, call: list[_Row]) -> str:
             entry["context"] = row.block.context
         entry["record"] = [{"place": label, "text": text} for label, text in row.evidence]
         shown.append(entry)
-    return f"{PROMPT}{shared}\nROWS\n{json.dumps(shown, ensure_ascii=False)}\n"
+    rules = PROMPT.replace(_PROOF_RULE, guide + _PROOF_RULE)
+    return f"{rules}{shared}\nROWS\n{json.dumps(shown, ensure_ascii=False)}\n"
 
 
 def _judged(row: _Row, text: str, answer: dict[str, Any], record: MeetingRecord) -> Line:
@@ -490,6 +501,10 @@ def _judged(row: _Row, text: str, answer: dict[str, Any], record: MeetingRecord)
     verdict = str(answer.get("verdict", "")).strip().lower()
     proof = " ".join(str(answer.get("proof") or "").split())
     problem = " ".join(str(answer.get("problem") or "").split())[:300]
+    if verdict == NO_FACT:
+        if row.block.talk:
+            return replace(line, verdict=NO_FACT)
+        return replace(line, verdict=UNPROVEN, problem="no words of the record were given for it")
     if verdict == MISSING:
         return replace(line, problem=problem or "the record shown does not state this")
     shown = [part for _, whole in row.evidence for part in whole.split(_CUT)]
@@ -518,7 +533,7 @@ def _answered(answer: str) -> dict[int, dict[str, Any]]:
         for index, row in rows
         if index is not None
         and counts[index] == 1
-        and str(row.get("verdict", "")).strip().lower() in (SUPPORTED, WRONG, MISSING)
+        and str(row.get("verdict", "")).strip().lower() in (SUPPORTED, WRONG, MISSING, NO_FACT)
     }
 
 
@@ -538,6 +553,7 @@ def _ask(
     complete: models.Complete,
     down: Event,
     log: Callable,
+    guide: str,
     *,
     tries: int = 2,
 ) -> list[Line]:
@@ -550,7 +566,7 @@ def _ask(
         if down.is_set():
             break
         try:
-            answer, _receipt = complete(_prompt(record.shared, call))
+            answer, _receipt = complete(_prompt(record.shared, call, guide))
             answers = _answered(answer) | answers
             error = "the model gave no single answer for this line"
         except llm.ModelUnreachable as exc:
@@ -574,7 +590,7 @@ def _ask(
         again = [
             line
             for part in _smaller(call)
-            for line in _ask(part, record, complete, down, log, tries=1)
+            for line in _ask(part, record, complete, down, log, guide, tries=1)
         ]
         # The parts hold the same lines in the same order; a line already read keeps its finding.
         out = [
@@ -585,11 +601,15 @@ def _ask(
 
 
 def _read(
-    rows: list[_Row], record: MeetingRecord, complete: models.Complete, log: Callable[[str], None]
+    rows: list[_Row],
+    record: MeetingRecord,
+    complete: models.Complete,
+    log: Callable[[str], None],
+    guide: str,
 ) -> list[Line]:
     down = Event()
     with ThreadPoolExecutor(PARALLEL) as pool:
-        done = pool.map(lambda call: _ask(call, record, complete, down, log), _calls(rows))
+        done = pool.map(lambda call: _ask(call, record, complete, down, log, guide), _calls(rows))
         return [line for lines in done for line in lines]
 
 
@@ -612,13 +632,15 @@ def check_claims(
     complete: models.Complete,
     *,
     log: Callable[[str], None] = lambda _line: None,
+    guide: str = "",
 ) -> list[Line]:
     """One finding for every line of every block, in order.
 
     A line that is wrong, missing or unproven gets a second look beside a wider record, and the
     second finding stands. A second look that could not run leaves the line UNCHECKED.
+    ``guide`` adds rules for lines that are not a news story's.
     """
-    first = _read([_Row(b, evidence_for(b, record)) for b in blocks], record, complete, log)
+    first = _read([_Row(b, evidence_for(b, record)) for b in blocks], record, complete, log, guide)
     again: list[_Row] = []
     places: list[int] = []
     position = 0
@@ -636,7 +658,7 @@ def check_claims(
         position += len(block.lines)
     if again:
         log(f"record check: a second look at {len(places)} lines")
-        for place, line in zip(places, _read(again, record, complete, log), strict=True):
+        for place, line in zip(places, _read(again, record, complete, log, guide), strict=True):
             first[place] = line
     return first
 

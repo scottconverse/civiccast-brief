@@ -10,6 +10,9 @@ from civiccast_brief.script.cli import main
 from civiccast_brief.script.recap import Claim, Recap, save_recap
 from civiccast_brief.script.writer import ScriptLine, save_script
 
+#: These tests are about the writer and the command line; test_spoken.py is about the reader.
+pytestmark = pytest.mark.usefixtures("agreeing_reader")
+
 
 def ndjson(*chunks: dict) -> list[bytes]:
     return [(json.dumps(chunk) + "\n").encode("utf-8") for chunk in chunks]

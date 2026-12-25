@@ -1144,7 +1144,7 @@ def _check_line(
         issues.append(Issue(number, "error", "tally", message))
 
 
-def _chapter_claims(recap: Recap, lines: list[ScriptLine], index: int) -> list[Claim]:
+def chapter_claims(recap: Recap, lines: list[ScriptLine], index: int) -> list[Claim]:
     """The claims a chapter rests on: its title's own ids and those of its lines."""
     ids = list(lines[index].claim_ids)
     for line in lines[index + 1 :]:
@@ -1260,12 +1260,14 @@ def _claim_title(
     Dropping the mark would put its lines under the title of the chapter before it."""
     mark = lines[index]
     spoken = [*lines[:index], ScriptLine(mark.speaker, mark.text), *lines[index + 1 :]]
-    claims = _chapter_claims(recap, spoken, index)
+    claims = chapter_claims(recap, spoken, index)
     for claim in claims:
         topic = claim.topic.strip()
         if not topic or len(topic) > MAX_TITLE_CHARS:
             continue
         title = topic[0].upper() + topic[1:]
+        if title == mark.text:
+            continue
         issues: list[Issue] = []
         _check_title(index + 1, title, claims, recap, issues, roster)
         if not issues:
@@ -1297,14 +1299,30 @@ def drop_unsupported(
     lines).
     """
     kept = repair_partial_votes(recap, lines, roster)
+    return cut_lines(recap, kept, _bad_lines(recap, kept, roster), roster)
+
+
+def cut_lines(
+    recap: Recap,
+    lines: list[ScriptLine],
+    bad: set[int],
+    roster: Roster | None = None,
+    *,
+    retitle: bool = True,
+) -> tuple[list[ScriptLine], list[ScriptLine]]:
+    """The script without the lines at the places ``bad`` (from 0), and without what they leave
+    pointless. A bad chapter title is replaced as :func:`drop_unsupported` says, or dropped with
+    ``retitle=False``."""
     # Spoken lines first: a title is judged by, and replaced from, the lines that stay. Each
     # title is then settled once, so the repair always ends.
-    bad = {index for index in _bad_lines(recap, kept, roster) if not kept[index].is_chapter}
-    dropped = [line for index, line in enumerate(kept) if index in bad]
-    kept = [line for index, line in enumerate(kept) if index not in bad]
+    spoken = {index for index in bad if not lines[index].is_chapter}
+    dropped = [line for index, line in enumerate(lines) if index in spoken]
+    stay = [index for index in range(len(lines)) if index not in spoken]
+    kept = [lines[index] for index in stay]
+    bad_titles = {place for place, index in enumerate(stay) if index in bad}
     titles = {
-        index: _claim_title(recap, kept, index, roster)
-        for index in _bad_lines(recap, kept, roster)
+        index: _claim_title(recap, kept, index, roster) if retitle else None
+        for index in bad_titles | _bad_lines(recap, kept, roster)
         if kept[index].is_chapter
     }
     dropped += [kept[index] for index in sorted(titles)]
@@ -1361,7 +1379,7 @@ def check_script(
         frame = number in (1, len(lines)) and not line.is_chapter
         _check_line(number, line, recap, report.issues, frame=frame, roster=roster, people=people)
         if line.is_chapter:
-            claims = _chapter_claims(recap, lines, number - 1)
+            claims = chapter_claims(recap, lines, number - 1)
             _check_title(number, line.text, claims, recap, report.issues, roster)
     return report
 

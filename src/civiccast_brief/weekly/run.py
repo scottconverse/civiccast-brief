@@ -76,6 +76,8 @@ from civiccast_brief.review.store import (
     first_failure,
     is_untouched_automatic_stage,
 )
+from civiccast_brief.script.cli import UNCHECKED_EXIT
+from civiccast_brief.script.spoken import MEETINGS_NAME
 from civiccast_brief.script.writer import (
     ROUNDUP_ID,
     ScriptFormatError,
@@ -573,26 +575,29 @@ def _script(steps: Steps, settings: Settings, folder: Path, body: str = "") -> t
     roster = _sitting_roster(settings.city, body, folder)
     # A bare first name the claims carry ("Rob") prints as the roster's full name.
     roster_arg = ["--roster", str(roster)] if roster else []
-    if steps.script(["write", "--recap", recap, "--out", str(txt), *city, *roster_arg]) == 0:
+
+    def passes(argv: list[str]) -> bool:
+        code = steps.script([*argv, *city, *roster_arg])
+        if code == UNCHECKED_EXIT:
+            # Another script would not change that: the next run tries again.
+            raise StepFailed(
+                "the script could not be checked against the meeting record; "
+                "it is tried again next run"
+            )
+        return code == 0
+
+    if passes(["write", "--recap", recap, "--out", str(txt)]):
         return txt, js
     if not js.exists():
         raise StepFailed("script write failed (no script was written)")
     report = folder / "script-report.txt"
-    steps.script(
-        ["check", "--recap", recap, "--script", str(js), "--report", str(report), *roster_arg]
-    )
+    passes(["check", "--recap", recap, "--script", str(js), "--report", str(report)])
     feedback = ["--feedback", str(report)] if report.exists() else []
-    if (
-        steps.script(["write", "--recap", recap, "--out", str(txt), *feedback, *city, *roster_arg])
-        == 0
-    ):
+    if passes(["write", "--recap", recap, "--out", str(txt), *feedback]):
         return txt, js
     final = folder / "script-final.txt"
-    _call(
-        steps.script,
-        ["repair", "--recap", recap, "--script", str(js), "--out", str(final), *roster_arg],
-        "script repair",
-    )
+    if not passes(["repair", "--recap", recap, "--script", str(js), "--out", str(final)]):
+        raise StepFailed("script repair failed")
     return final, final.with_suffix(".json")
 
 
@@ -1079,12 +1084,15 @@ def _roundup_stages(
     done: list[str] = entry.setdefault("done", [])
     folder = Path(entry["folder"])
     folder.mkdir(parents=True, exist_ok=True)
-    if "recap" not in done:
+    # A roundup begun before the script check has no list of its meetings to read it against.
+    listed = "script" in done or (folder / MEETINGS_NAME).is_file()
+    if "recap" not in done or not listed:
         argv = ["roundup", "--out", str(folder / "recap.json"), "--city", str(settings.city)]
         for m in sorted(meetings, key=lambda m: m["day"]):
             argv += ["--recap", str(Path(m["folder"]) / "recap.json")]
         _call(steps.script, argv, "script roundup")
-        done.append("recap")
+        if "recap" not in done:
+            done.append("recap")
     if "script" not in done:
         # A roundup carries several bodies, so no single roster applies to its names.
         txt, js = _script(steps, settings, folder)
