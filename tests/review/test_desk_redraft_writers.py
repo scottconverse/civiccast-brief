@@ -13,7 +13,7 @@ from civiccast_brief.article import ground
 from civiccast_brief.review import cli, desk
 from civiccast_brief.review.store import ReviewError, ReviewStore
 from civiccast_brief.review.writers import desk_writer, find_folder
-from civiccast_brief.script.recap import Claim, Recap, save_recap
+from civiccast_brief.script.recap import Claim, Recap, load_recap, save_recap
 
 RECAP = Recap(
     city="Longmont",
@@ -479,6 +479,17 @@ def test_one_changed_word_in_a_long_paragraph_keeps_its_source(published) -> Non
     edited = LONG_LINE.replace("Larsen", "changed")
     published.edit(lambda a: a["sections"][0]["paragraphs"][0].update(text=edited))
     assert published.build() == ([OLD_LINE], [[OLD_LINE]])
+
+
+def test_the_runs_story_a_person_published_keeps_every_fact_of_the_run(published) -> None:
+    """Longmont's roundup of Nov 17 2026: facts the text does not cite were on its page, and a
+    topic page rested on them."""
+    spare = Claim("s02", "", "The board meets again in May.", "0:09:00", "in May")
+    path = published.folder / "story-recap.json"
+    run = load_recap(path)
+    save_recap(replace(run, claims=(*run.claims, spare)), path)
+    published.edit(lambda a: a.update(headline="Old story, by a person"))
+    assert published.build() == ([OLD_LINE, spare.text], [[OLD_LINE]])
 
 
 def test_a_story_that_published_itself_is_built_again_as_it_was(published) -> None:

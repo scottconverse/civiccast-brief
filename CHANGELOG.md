@@ -76,9 +76,9 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   script that no longer states a fact from the meeting is refused, and nothing is changed.
 - A redrafted story keeps the claims it was written from and its check, in the desk database, and an
   edit of it keeps them too. Its page showed the evidence of the story it replaced, or the site
-  refused it. An older text a person published, with none saved, shows only claims it cites itself,
-  never another story's, and a paragraph with none is printed without a source. A vote or quote
-  with none is left out.
+  refused it. An older text with none saved keeps the facts of its run when it is that run's story.
+  Else, if a person published it, it shows only claims it cites itself, never another story's, and a
+  paragraph with none is printed without a source. A vote or quote with none is left out.
 - `script check` and `script repair` take `--city`, for the rosters. Findings are saved in
   `script-check.json` beside the script.
 

@@ -282,15 +282,17 @@ def _evidence_of(
     """The claims that belong to this text, and whether a skill story's are among them: those
     saved with it, else the ones it cites from the run's own story and from the meeting's recap.
 
-    A text no person published is the run's, so it gets the run's claims as they are: one that is
-    on the site already must build again with all its sources."""
+    The run's own text gets the run's claims as they are: one that is on the site already must
+    build again with all its facts. That is a text no person published, or one whose every claim
+    is the run's."""
     try:
         return cited_recap(load_recap(article_dir / "story-recap.json"), article), False
     except (OSError, ValueError, KeyError, TypeError):
         pass  # not a redraft, or one from before its claims were saved with it
-    if not by_person:
-        return _story_recap(meeting_dir, recap)
     own = _claims_of_run(meeting_dir, recap, article)
+    run, _ = found = _story_recap(meeting_dir, recap)
+    if not by_person or (own and own == cited_recap(run, article).claims):
+        return found
     taken = {claim.id for claim in own}
     rest = [claim for claim in cited_recap(recap, article).claims if claim.id not in taken]
     return replace(recap, claims=(*own, *rest)), bool(own)
