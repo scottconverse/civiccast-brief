@@ -45,13 +45,10 @@ import re
 import shutil
 import sys
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
-from datetime import UTC, datetime, timedelta
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PureWindowsPath
 from typing import Any, Final
 from urllib.parse import urlparse
-
-from civiccast_brief.site.live_check import log_start, newest_log
 
 SETTINGS_NAME: Final = "site.json"
 TARGETS: Final = ("none", "folder", "cloudflare")
@@ -78,8 +75,14 @@ class SiteSettings:
     audio_engine: str = ""
     audio_fallback_engine: str = ""
 
+    #: A live city's weekly script. Only the computer whose Task Scheduler runs it may update the
+    #: site (review/live_tasks.py). Found by ``for_city``, never saved in ``site.json``.
+    live_script: str = ""
+
     def to_json(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        del data["live_script"]
+        return data
 
 
 DEFAULT: Final = SiteSettings()
@@ -221,38 +224,42 @@ def city_slug(city_dir: str | Path) -> str:
     return city_dir.parent.name if city_dir.name == "city" else city_dir.name
 
 
-#: A live city's weekly run has started within this long. A folder left behind when a city moved to
-#: another computer still names the live site, and must not put its old pages over it.
-STILL_LIVE: Final = timedelta(days=10)
-
-
 def for_city(db: str | Path, city_dir: str | Path) -> tuple[SiteSettings, str]:
     """A city's website settings and, when they cannot be used, a warning.
 
     ``site.json`` wins. A live city that has none is deployed by its own weekly script
-    (a copy of ops/weekly-city.ps1 in the city's folder), so its settings are read from there."""
+    (a copy of ops/weekly-city.ps1 in the city's folder), so its settings are read from there.
+    Either way a folder with such a script reaches Cloudflare only where that script is scheduled:
+    a copy of the folder may hold a ``site.json`` too."""
     path = Path(db).parent / SETTINGS_NAME
-    if path.exists():
-        return load(path)
+    city = Path(city_dir).name
     try:
-        return _from_script(path.parent, Path(city_dir).name)
+        if not path.exists():
+            return _from_script(path.parent, city)
+        settings, warning = load(path)
+        if settings.target == "cloudflare" and (script := _weekly_script(path.parent, city)):
+            settings = replace(settings, live_script=str(script))
+        return settings, warning
     except (OSError, ValueError) as exc:
         return DEFAULT, f"{exc}. The desk does not update this city's website."
 
 
-def _from_script(folder: Path, city: str) -> tuple[SiteSettings, str]:
+def _weekly_script(folder: Path, city: str) -> Path | None:
+    folder = Path(os.path.abspath(folder))  # as a scheduled task names it
     named = folder / f"weekly-{city}.ps1"
     scripts = [named] if named.is_file() else sorted(folder.glob("weekly-*.ps1"))
     if not scripts:
-        return DEFAULT, ""
+        return None
     if len(scripts) > 1:
         names = ", ".join(script.name for script in scripts)
         raise ValueError(f"{folder} has more than one weekly script ({names})")
-    script = scripts[0]
-    log = newest_log(folder / "live" / "logs")
-    if log is None or datetime.now(UTC) - log_start(log) > STILL_LIVE:
-        ran = f"since {log_start(log).astimezone():%Y-%m-%d}" if log else "yet"
-        raise ValueError(f"The weekly run has not run in {folder} {ran}, so it looks like a copy")
+    return scripts[0]
+
+
+def _from_script(folder: Path, city: str) -> tuple[SiteSettings, str]:
+    script = _weekly_script(folder, city)
+    if script is None:
+        return DEFAULT, ""
     text = script.read_text(encoding="utf-8-sig", errors="replace").replace("$City", city)
 
     def variable(name: str) -> str:
@@ -274,6 +281,7 @@ def _from_script(folder: Path, city: str) -> tuple[SiteSettings, str]:
         account=variable("env:CLOUDFLARE_ACCOUNT_ID"),
         audio_engine=option("audio-engine"),
         audio_fallback_engine=option("audio-fallback-engine"),
+        live_script=str(script),
     )
     problems = [message for _, message in validate(settings)]
     if settings.prefix != f"{city}/":
@@ -347,6 +355,8 @@ def publish_steps(
     step += ["--prefix", settings.prefix]
     if settings.account:
         step += ["--account", settings.account]
+    if settings.live_script:
+        step += ["--live-script", settings.live_script]
     return [step]
 
 

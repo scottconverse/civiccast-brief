@@ -21,6 +21,27 @@ def hidden_process_kwargs() -> dict[str, int]:
     return {}
 
 
+def kill_owned_tree(proc: subprocess.Popen) -> None:
+    """Terminate exactly this process's tree, and nothing by image name."""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=10,
+                check=False,
+                **hidden_process_kwargs(),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    if proc.poll() is None:
+        proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def parent_alive(pid: int) -> bool:
     """Whether the process with ``pid`` is still running.
 

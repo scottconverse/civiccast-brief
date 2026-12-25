@@ -752,6 +752,11 @@ def _video_url(data: dict[str, Any]) -> str | None:
     return None
 
 
+def meeting_video(data: dict[str, Any]) -> str:
+    """The address an episode or story file of this meeting carries, "" when it has no video."""
+    return _video_url(data) or _media_url(data) or ""
+
+
 def _media_url(data: dict[str, Any]) -> str | None:
     """The source's own media address, for a meeting that is not on YouTube. None otherwise."""
     source = data.get("source") or {}

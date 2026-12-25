@@ -164,6 +164,12 @@ def build_parser() -> argparse.ArgumentParser:
     folder = where.add_parser("folder", help="copy into folders a web server serves")
     publish_options(cloud)
     _cloudflare_options(cloud)
+    cloud.add_argument(
+        "--live-script",
+        type=Path,
+        help="the live city's weekly script; without an enabled scheduled task here that runs it,"
+        " nothing is published",
+    )
     publish_options(folder)
     _folder_options(folder)
     work = commands.add_parser(
@@ -226,7 +232,8 @@ def _publish(args: argparse.Namespace) -> int:
     except (CityError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    return live.put_live(settings, target, _say)
+    script = getattr(args, "live_script", None)
+    return live.put_live(settings, target, _say, live_script=script)
 
 
 def _worker(args: argparse.Namespace) -> int:

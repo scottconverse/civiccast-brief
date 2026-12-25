@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from civiccast_brief.speech.windows_process import hidden_process_kwargs
+from civiccast_brief.speech.windows_process import hidden_process_kwargs, kill_owned_tree
 
 #: The wrangler the repo's worker pins (worker/signup/package.json).
 WRANGLER_VERSION: Final = "4.158.0"
@@ -41,6 +41,8 @@ TOKEN_CREDENTIAL: Final = "CivicCastBrief/cloudflare-deploy"
 ACCOUNT_ENV: Final = "CIVICCAST_CF_ACCOUNT_ID"
 #: One media file's name: no folder, no wildcard.
 MEDIA_FILE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\.(?:mp3|json|vtt)")
+#: One upload, removal or deploy that takes longer than this has hung.
+COMMAND_TIMEOUT_S: Final = 15 * 60
 CONTENT_TYPES: Final = {".mp3": "audio/mpeg", ".json": "application/json", ".vtt": "text/vtt"}
 #: What the folder target wrote, so a later deploy removes only its own files.
 MANIFEST: Final = ".civiccast-deployed.json"
@@ -55,22 +57,36 @@ class DeployError(RuntimeError):
     """A deploy step failed; the message says which and why."""
 
 
-def run_command(argv: Sequence[str], env: dict[str, str]) -> tuple[int, str]:
+def run_command(
+    argv: Sequence[str], env: dict[str, str], timeout: float = COMMAND_TIMEOUT_S
+) -> tuple[int, str]:
+    """Run one wrangler command. One that hangs is stopped, with everything it started: npx runs
+    node as its child, and ``subprocess.run`` would go on waiting for node after stopping npx."""
     try:
-        done = subprocess.run(
+        process = subprocess.Popen(
             list(argv),
             env={**os.environ, **env},
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
             encoding="utf-8",
             errors="replace",
             stdin=subprocess.DEVNULL,
-            check=False,
             **hidden_process_kwargs(),
         )
     except OSError as exc:
         return 127, f"could not start {argv[0]}: {exc}"
-    return done.returncode, (done.stdout or "") + (done.stderr or "")
+    try:
+        out, _ = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        kill_owned_tree(process)
+        raise DeployError(
+            f"wrangler did not finish in {timeout / 60:g} minutes and was stopped"
+        ) from exc
+    except BaseException:
+        kill_owned_tree(process)
+        raise
+    return process.returncode, out or ""
 
 
 def head_etag(url: str) -> str | None:

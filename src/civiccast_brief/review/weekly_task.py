@@ -33,6 +33,7 @@ from civiccast_brief.speech.windows_process import hidden_process_kwargs
 TASK_NAME: Final = "CivicCast Brief weekly"
 #: The PowerShell executable the module runs. ``powershell.exe`` is on PATH on Windows.
 POWERSHELL: Final = "powershell.exe"
+TIMEOUT_S: Final = 60.0
 #: Task Scheduler's result code before a task has ever run.
 NEVER_RUN: Final = 267011
 
@@ -45,16 +46,23 @@ class WeeklyTaskError(RuntimeError):
 
 
 def run_powershell(argv: Sequence[str]) -> tuple[int, str, str]:
-    """The default runner: PowerShell with no profile and no prompts."""
-    proc = subprocess.run(
-        list(argv),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-        **hidden_process_kwargs(),
-    )
+    """The default runner: PowerShell with no profile and no prompts. One that hangs or is
+    missing is a failed call, so a desk page or a publish never waits for it."""
+    try:
+        proc = subprocess.run(
+            list(argv),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=TIMEOUT_S,
+            **hidden_process_kwargs(),
+        )
+    except subprocess.TimeoutExpired:
+        return 1, "", f"Task Scheduler did not answer in {TIMEOUT_S:g} seconds"
+    except OSError as exc:
+        return 1, "", f"could not start {argv[0]}: {exc}"
     return proc.returncode, proc.stdout, proc.stderr
 
 
@@ -194,7 +202,8 @@ def _plain(text: str, code: int) -> str:
     return f"PowerShell could not set up the task (code {code}): {line[:300]}"
 
 
-def _call(runner: TaskRunner, script: str) -> str:
+def call(runner: TaskRunner, script: str) -> str:
+    """Run one script and return its output; a failure is a ``WeeklyTaskError`` that says why."""
     code, out, err = runner(_argv(script))
     if code != 0:
         raise WeeklyTaskError(_plain(err or out, code))
@@ -208,12 +217,12 @@ def install(
 
     ``pythonw.exe`` beside ``python`` runs the task when it exists, so no console window
     flashes every hour."""
-    _call(runner, install_script(quiet_python(python), cities_dir))
+    call(runner, install_script(quiet_python(python), cities_dir))
 
 
 def status(runner: TaskRunner = run_powershell) -> TaskStatus:
     """Whether the task is installed, and its next run, last run and last result."""
-    text = _call(runner, status_script()).strip()
+    text = call(runner, status_script()).strip()
     try:
         data = json.loads(text.splitlines()[-1] if text else "{}")
     except ValueError as exc:
@@ -254,7 +263,7 @@ def other_desk(status: TaskStatus, cities_dir: str | Path) -> str:
 
 def remove(runner: TaskRunner = run_powershell) -> bool:
     """Remove the task; True when one was removed, False when none was installed."""
-    text = _call(runner, remove_script()).strip()
+    text = call(runner, remove_script()).strip()
     return text.splitlines()[-1].strip().lower() == "removed" if text else False
 
 

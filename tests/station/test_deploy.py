@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import sys
+import time
 from pathlib import Path
 
 import pytest
 
+from civiccast_brief.speech.windows_process import parent_alive
 from civiccast_brief.station import deploy
 from civiccast_brief.station.app import main
 
@@ -211,3 +214,21 @@ def test_the_saved_account_id_is_used_when_wrangler_s_own_is_not_set(tmp_path, m
         site, media, target, print, command=tool, head=_head, token=SECRET, tool=["wr"]
     )
     assert {env["CLOUDFLARE_ACCOUNT_ID"] for _, env in tool.calls} == {"from-user"}
+
+
+def test_a_wrangler_that_hangs_is_stopped_with_everything_it_started(tmp_path):
+    """npx starts node, and node keeps the output open after npx is gone."""
+    pid = tmp_path / "pid"
+    child = "import time; time.sleep(60)"
+    parent = (
+        "import pathlib, subprocess, sys, time;"
+        f"p = subprocess.Popen([sys.executable, '-c', {child!r}]);"
+        f"pathlib.Path({str(pid)!r}).write_text(str(p.pid));"
+        "time.sleep(60)"
+    )
+    began = time.monotonic()
+    with pytest.raises(deploy.DeployError, match="did not finish"):
+        deploy.run_command([sys.executable, "-c", parent], {}, timeout=3)
+    assert time.monotonic() - began < 30
+    if sys.platform == "win32":
+        assert not parent_alive(int(pid.read_text()))

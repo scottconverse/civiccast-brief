@@ -50,7 +50,7 @@ from civiccast_brief.speech.whistle_assets import (
     ensure_assets,
     whistle_child_env,
 )
-from civiccast_brief.speech.windows_process import hidden_process_kwargs
+from civiccast_brief.speech.windows_process import hidden_process_kwargs, kill_owned_tree
 
 #: The single logical model name Whistle exposes. The native CLI reads whichever
 #: ``.cact`` it is given, so there is exactly one correct answer here.
@@ -469,27 +469,6 @@ class _LaunchResult:
     stdout_overflowed: bool = False
 
 
-def _kill_owned_tree(proc: subprocess.Popen) -> None:
-    """Terminate exactly this process's tree, and nothing by image name."""
-    if os.name == "nt":
-        try:
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                capture_output=True,
-                timeout=10,
-                check=False,
-                **hidden_process_kwargs(),
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    if proc.poll() is None:
-        proc.kill()
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        pass
-
-
 def _launch_argv(command: list[str]) -> list[str]:
     """The argv ``Popen`` should actually run.
 
@@ -588,7 +567,7 @@ def _run_native(
 
     def _abandon() -> None:
         """Kill the child, then close the pipes so the readers cannot block."""
-        _kill_owned_tree(proc)
+        kill_owned_tree(proc)
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 try:

@@ -195,16 +195,20 @@ class SiteLine:
     state: str
 
 
-def site_line(change: SiteChange, updating: bool) -> SiteLine:
-    """``updating`` is False when no site update is running or about to: then a press that is
+def site_line(change: SiteChange, updating: bool, problem: str = "") -> SiteLine:
+    """``problem`` is why this desk cannot update the site at all, when it cannot. ``updating`` is False when no site update is running or about to: then a press that is
     still waiting was never done, and the line must not say it will be."""
     off = change.wanted == "off"
     if change.state == "done":
         return SiteLine("Off the site." if off else "This version is on the site.", "done")
-    if change.state == "waiting" and updating:
+    if change.state == "waiting" and updating and not problem:
         now = "Taking it off the site now." if off else "Putting this version on the site now."
         return SiteLine(now, "waiting")
-    reason = change.reason or "the site update did not finish. The Weekly job page has its output"
+    reason = (
+        problem
+        or change.reason
+        or "the site update did not finish. The Weekly job page has its output"
+    )
     start = "NOT off the site" if off else "This version is NOT on the site"
     return SiteLine(f"{start}: {reason.rstrip('.')}.", "failed")
 

@@ -33,6 +33,7 @@ class FakeStation:
         self.started = 0
         self.stopped = 0
         self.publish_steps = []
+        self.publish_problem = lambda: ""
 
     def request_publish(self) -> None:
         pass

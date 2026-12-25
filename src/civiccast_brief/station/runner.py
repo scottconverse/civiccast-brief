@@ -194,12 +194,15 @@ class Station:
         runner: CommandRunner = run_command,
         publish: Sequence[Sequence[str]] = (),
         scheduled: bool = True,
+        publish_problem: Callable[[], str] = lambda: "",
     ) -> None:
         if not steps:
             raise StationError("the job has no commands")
         self.db = Path(db)
         self.steps = _commands(steps)
         self.publish_steps = _commands(publish)
+        #: Why the publish steps cannot do their work now, in plain words, or "".
+        self.publish_problem = publish_problem
         self.schedule = schedule
         #: False keeps the scheduler from starting the weekly run; Run now still runs.
         self.scheduled = scheduled
@@ -324,9 +327,12 @@ class Station:
                 self._set_since(self.clock())
         self._wake.set()
 
-    def set_publish(self, steps: Sequence[Sequence[str]]) -> None:
+    def set_publish(
+        self, steps: Sequence[Sequence[str]], problem: Callable[[], str] = lambda: ""
+    ) -> None:
         """Replace the publish steps (the desk calls this when the website settings change)."""
         self.publish_steps = _commands(steps)
+        self.publish_problem = problem
         self._wake.set()
 
     def _set_since(self, when: datetime) -> None:

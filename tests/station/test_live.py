@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 import time
 from datetime import datetime, timedelta
@@ -79,6 +80,9 @@ class City:
         self.said: list[str] = []
         self.broken: set[str] = set()
         self.during_build = lambda: None
+        self.audio_starts: list[set[str]] = []
+        #: Meeting id -> the episode name assemble gives it, when a redo changed it.
+        self.names: dict[str, str] = {}
         self.store = ReviewStore(self.db)
         self.item = self.add("council")
 
@@ -87,7 +91,10 @@ class City:
         (folder / "audio").mkdir(parents=True)
         (folder / "recap.json").write_text("{}", encoding="utf-8")
         (folder / "transcript.json").write_text(
-            json.dumps({"video_id": meeting_id}), encoding="utf-8"
+            json.dumps(
+                {"video_id": meeting_id, "source": {"video_url": f"https://v.test/{meeting_id}"}}
+            ),
+            encoding="utf-8",
         )
         (folder / "script.txt").write_text("[S1] hi\n", encoding="utf-8")
         (folder / "script.json").write_text(
@@ -112,7 +119,7 @@ class City:
         getattr(self.store, action)(item.id)
         self.store.want_on_site(item.id)
 
-    def publish(self, target=TARGET) -> int:
+    def publish(self, target=TARGET, **kw) -> int:
         options = {
             "command": self.wrangler,
             "head": self.wrangler.head,
@@ -124,10 +131,11 @@ class City:
             target,
             self.said.append,
             steps=W.Steps(
-                review=self._review, episode=self._episode, audio=lambda argv: 1, site=self._build
+                review=self._review, episode=self._episode, audio=self._audio, site=self._build
             ),
             poll_s=0.01,
             wrangler=options if isinstance(target, deploy.Cloudflare) else {},
+            **kw,
         )
 
     def change(self, item=None):
@@ -143,6 +151,15 @@ class City:
 
         return main(list(argv))
 
+    def _audio(self, argv) -> int:
+        """Makes the audio, and notes what readers could still open when it started."""
+        self.audio_starts.append(set(self.wrangler.online))
+        out = Path(argv[argv.index("--out") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        for file in W.AUDIO_FILES:
+            (out / file).write_text("new", encoding="utf-8")
+        return 0
+
     def _episode(self, argv) -> int:
         argv = list(argv)
         if argv[0] == "names":
@@ -153,7 +170,8 @@ class City:
         if item["meeting_id"] in self.broken:
             return 1
         made = {
-            "id": f"2026-12-01-longmont-{item['meeting_id']}",
+            "id": self.names.get(item["meeting_id"], f"2026-12-01-longmont-{item['meeting_id']}"),
+            "video_url": f"https://v.test/{item['meeting_id']}",
             "published": argv[argv.index("--published") + 1],
         }
         Path(argv[argv.index("--out") + 1]).write_text(json.dumps(made), encoding="utf-8")
@@ -163,16 +181,22 @@ class City:
         self.during_build()
         if "site" in self.broken:
             return 1
-        self.site.out.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(self.site.out, ignore_errors=True)
+        self.site.out.mkdir(parents=True)
         (self.site.out / ".civiccast-site").write_text("ours", encoding="utf-8")
         pages = sorted(p.stem for p in self.site.episodes.glob("*.json"))
+        for page in pages:
+            (self.site.out / "episodes" / page).mkdir(parents=True)
+            (self.site.out / "episodes" / page / "index.html").write_text(page, encoding="utf-8")
         (self.site.out / "index.html").write_text(json.dumps(pages), encoding="utf-8")
         return 0
 
 
 @pytest.fixture
 def city(tmp_path, monkeypatch):
-    monkeypatch.setattr(W, "audio_ready", lambda audio: True)
+    monkeypatch.setattr(
+        W, "audio_ready", lambda audio: all((audio / file).is_file() for file in W.AUDIO_FILES)
+    )
     for module in (W, live):
         monkeypatch.setattr(module, "is_site_output", lambda out: out.is_dir())
     city = City(tmp_path)
@@ -237,6 +261,150 @@ def test_media_an_episode_on_the_site_uses_is_never_removed(city):
     assert city.publish() == 0
     assert set(city.wrangler.media) == city.keys()
     assert W.State(city.work / W.STATE_NAME).data["media_off"] == []
+
+
+def _needs_audio(city, meeting_id: str):
+    item = city.add(meeting_id)
+    shutil.rmtree(city.work / meeting_id / "audio")
+    city.store.want_on_site(item.id)
+    return item
+
+
+def test_a_killed_page_comes_down_before_any_audio_is_made(city):
+    city.publish()
+    new = _needs_audio(city, "newone")
+    city.press("kill")
+    settled = []
+    make = city._audio
+    city._audio = lambda argv: settled.append(city.change()) or make(argv)
+    assert city.publish() == 0
+    assert city.audio_starts == [set()]  # nothing of the killed page was left by then
+    assert settled == [("off", "done", "")]
+    assert city.change(new) == ("on", "done", "")
+    assert city.wrangler.online == {f"{NAME[:-7]}newone"}
+
+
+def test_a_removal_that_failed_makes_no_audio_and_is_tried_again(city):
+    city.publish()
+    _needs_audio(city, "newone")
+    city.press("kill")
+    city.wrangler.fail = {"pages"}
+    assert city.publish() == 1
+    assert city.audio_starts == []
+    assert city.change()[:2] == ("off", "failed")
+    city.wrangler.fail = set()
+    assert city.publish() == 0
+    assert city.change() == ("off", "done", "")
+
+
+def test_a_renamed_episode_leaves_no_old_page_or_media(city):
+    city.publish()
+    city.names["council"] = "2026-12-02-longmont-council"
+    state = W.State(city.work / W.STATE_NAME, publishing=True)
+    state.data["built_from"]["council"] = "older text"
+    state.save()
+    assert city.publish() == 0
+    assert city.wrangler.online == {"2026-12-02-longmont-council"}
+    assert not city.keys() & set(city.wrangler.media)
+    city.press("kill")
+    assert city.publish() == 0
+    assert city.wrangler.online == set() and city.wrangler.media == {}
+
+
+def test_a_renamed_episode_s_old_name_stays_when_another_meeting_uses_it(city):
+    city.publish()
+    other = city.add("other")
+    city.names = {"council": "2026-12-02-longmont-council", "other": NAME}
+    state = W.State(city.work / W.STATE_NAME, publishing=True)
+    state.data["built_from"]["council"] = "older text"
+    state.save()
+    assert city.publish() == 0
+    assert city.wrangler.online == {"2026-12-02-longmont-council", NAME}
+    assert city.keys() <= set(city.wrangler.media)
+    city.press("kill")
+    assert city.publish() == 0
+    assert city.wrangler.online == {NAME}
+    assert city.change() == ("off", "done", "")
+    assert city.store.get_item(other.id).status == "published"
+
+
+def test_a_page_left_by_an_older_rename_goes_with_the_kill(city):
+    """Before names were kept, a renamed episode's old page stayed and nothing knew it."""
+    city.publish()
+    old = city.site.episodes / "2026-11-30-longmont-council.json"
+    old.write_text(
+        json.dumps({"id": old.stem, "video_url": "https://v.test/council"}), encoding="utf-8"
+    )
+    city.press("kill")
+    assert city.publish() == 0
+    assert city.change() == ("off", "done", "")
+    assert city.wrangler.online == set()
+
+
+def test_off_the_site_is_never_said_while_a_page_of_the_meeting_is_built(city):
+    city.publish()
+    build = city._build
+
+    def leaves_a_page(argv) -> int:
+        code = build(argv)
+        page = city.site.out / "episodes" / NAME
+        page.mkdir(parents=True, exist_ok=True)
+        (page / "index.html").write_text("still here", encoding="utf-8")
+        return code
+
+    city._build = leaves_a_page
+    city.press("kill")
+    assert city.publish() == 1
+    assert city.change() == ("off", "failed", f"the site still has its page episodes/{NAME}")
+
+
+def test_a_media_copy_that_fails_leaves_no_page_behind(city, monkeypatch):
+    copy = shutil.copyfile
+
+    def refuses(source, target, **kw):
+        if str(target).endswith(".vtt"):
+            raise PermissionError("file in use")
+        return copy(source, target, **kw)
+
+    monkeypatch.setattr(W.shutil, "copyfile", refuses)
+    assert city.publish() == 1
+    assert city.wrangler.online == set()
+
+
+def test_the_local_copy_goes_before_the_r2_one_so_nothing_can_upload_it_again(city):
+    city.publish()
+    city.press("kill")
+    city.wrangler.fail = {"delete"}
+    city.publish()
+    assert list(city.site.media.iterdir()) == []
+    city.wrangler.fail = set()
+    city.wrangler.log.clear()
+    assert city.publish() == 0
+    assert not [line for line in city.wrangler.log if line.startswith("put")]
+    assert city.wrangler.media == {}
+
+
+def test_a_copy_of_a_live_city_changes_nothing_and_says_why(city):
+    city.press("kill")
+    script = Path("C:/old/weekly-longmont.ps1")
+    asked = []
+
+    def disabled(argv):
+        asked.append(argv)
+        action = "pwsh.exe -File C:\\old\\weekly-longmont.ps1"
+        return 0, json.dumps({"tasks": [{"enabled": False, "action": action}]}), ""
+
+    assert city.publish(live_script=script, task_runner=disabled) == 1
+    assert asked and city.wrangler.log == [] and not city.site.out.exists()
+    wanted, state, reason = city.change()
+    assert (wanted, state) == ("off", "failed")
+    assert "no enabled scheduled task" in reason
+
+    def enabled(argv):
+        code, out, err = disabled(argv)
+        return code, out.replace("false", "true"), err
+
+    assert city.publish(live_script=script, task_runner=enabled) == 0
 
 
 # ----- failures are said, never hidden -------------------------------------------------------
@@ -389,15 +557,48 @@ def test_a_weekly_script_that_died_does_not_block_for_ever(city):
     assert city.publish() == 0
 
 
+def _log(city, hours_ago: float, *lines: str, prefix: str = "") -> Path:
+    city.logs.mkdir(parents=True, exist_ok=True)
+    started = datetime.now() - timedelta(hours=hours_ago)
+    log = city.logs / f"{prefix}{started:%Y-%m-%d_%H%M}.log"
+    log.write_text("\n".join(["weekly run started", *lines]), encoding="utf-8")
+    return log
+
+
+def _ends(city, log: Path) -> None:
+    """The desk waits for this script, holding no lock, and goes on when its log ends."""
+    thread, codes = _in_thread(city)
+    _until(lambda: any("still deploying" in line for line in city.said))
+    assert city.wrangler.log == []
+    with held(W.publish_lock(city.db), who="weekly", waiting="the desk holds the lock"):
+        pass
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write("\ndeploy exit code 0\n")
+    thread.join(10)
+    assert codes == [0]
+
+
+def test_it_waits_for_a_script_whose_python_crashed_before_the_hand_over(city):
+    _ends(city, _log(city, 3, "Traceback", "weekly run exit code 1"))
+
+
+def test_a_newer_finished_log_does_not_hide_a_script_that_is_deploying(city):
+    log = _log(city, 3, "weekly run exit code 0")
+    _log(city, 1, "publish exit code 0", "deploy exit code 0", prefix="publish-")
+    _ends(city, log)
+
+
+def test_the_moment_between_the_lock_and_the_script_s_exit_line_is_covered(city, monkeypatch):
+    monkeypatch.setattr(live, "HAND_OVER", timedelta(seconds=1))
+    _weekly_script(city, started=datetime.now())
+    began = time.monotonic()
+    assert city.publish() == 0
+    assert time.monotonic() - began >= 0.9
+
+
 def test_a_weekly_run_that_is_still_writing_meetings_does_not_hold_it_up(city):
-    _weekly_script(
-        city, "weekly run exit code 0", "deploy exit code 0",
-        started=datetime.now() - timedelta(days=7),
-    )  # fmt: skip
     city.publish()
-    # Log names hold whole minutes, so this week's run is put clear of last week's hand-over.
-    log = city.logs / f"{datetime.now() + timedelta(minutes=2):%Y-%m-%d_%H%M}.log"
-    log.write_text("weekly run started\n2026-12-20 City Council", encoding="utf-8")
+    _log(city, 1, "2026-12-20 City Council")
     city.press("kill")
     assert city.publish() == 0
     assert city.change() == ("off", "done", "")
@@ -426,7 +627,9 @@ def test_the_command_line_reads_both_halves(monkeypatch, tmp_path):
     seen = {}
     (city_dir / "roster.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(
-        live, "put_live", lambda settings, target, say: seen.update(s=settings, t=target) or 0
+        live,
+        "put_live",
+        lambda settings, target, say, **kw: seen.update(s=settings, t=target, **kw) or 0,
     )
     code = app.main(
         ["publish", "cloudflare", "--city", str(city_dir), "--work", "w", "--db", "desk.db",
@@ -434,9 +637,11 @@ def test_the_command_line_reads_both_halves(monkeypatch, tmp_path):
          "--base-url", "https://longmont.example.org",
          "--media-base-url", "https://media.example.org/longmont",
          "--audio-engine", "gemini", "--audio-fallback-engine", "lfm3",
-         "--project", "p", "--bucket", "b-1", "--prefix", "longmont/"]
+         "--project", "p", "--bucket", "b-1", "--prefix", "longmont/",
+         "--live-script", "C:/w/weekly-longmont.ps1"]
     )  # fmt: skip
     assert code == 0
+    assert seen["live_script"] == Path("C:/w/weekly-longmont.ps1")
     assert seen["t"] == deploy.Cloudflare(
         "p", "b-1", "longmont/", "https://media.example.org/longmont", None
     )

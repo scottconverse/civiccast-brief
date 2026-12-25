@@ -75,6 +75,7 @@ from civiccast_brief.review.web import (
     is_open_path,
     local_time,
     short_time,
+    site_problem,
 )
 from civiccast_brief.station.runner import WEEKDAYS, Station, StationError
 
@@ -1748,12 +1749,15 @@ def make_hub_app(
                 audio_fallback_engine=now.audio_fallback_engine,
             )
             site_settings.save(spec.folder / site_settings.SETTINGS_NAME, settings)
+            # Read back: a folder with a weekly script updates the site only where that runs.
+            settings, warning = site_settings.for_city(spec.folder / "desk.db", spec.city_dir)
             desk = hub.desks.get(spec.slug)
             if desk is not None:
                 desk.station.set_publish(
                     site_settings.publish_steps(
                         settings, spec.city_dir, desk.store.path, desk.weekly_work
-                    )
+                    ),
+                    site_problem(settings, warning),
                 )
         return _redirect("/setup/website?notice=saved")
 

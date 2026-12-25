@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import datetime, timedelta
 from pathlib import Path
 
 from civiccast_brief.review import site_settings
@@ -253,14 +252,11 @@ $env:CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef'
 FROM_SCRIPT = {"audio_engine": "gemini", "audio_fallback_engine": "lfm3"}
 
 
-def live_city(tmp_path, script: str, name: str = "weekly-longmont.ps1", ran_days_ago: int = 7):
+def live_city(tmp_path, script: str, name: str = "weekly-longmont.ps1"):
     folder = tmp_path / "weekly-real"
     city_dir = folder / "cities" / "longmont"
     city_dir.mkdir(parents=True)
     (folder / "live" / "episodes").mkdir(parents=True)
-    (folder / "live" / "logs").mkdir()
-    ran = datetime.now() - timedelta(days=ran_days_ago)
-    (folder / "live" / "logs" / f"{ran:%Y-%m-%d_%H%M}.log").write_text("x", encoding="utf-8")
     if script:
         (folder / name).write_text(script, encoding="utf-8")
     return folder / "desk.db", city_dir
@@ -271,7 +267,9 @@ def test_a_live_city_s_settings_are_read_from_its_installed_script(tmp_path):
     settings, warning = site_settings.for_city(db, city_dir)
     assert warning == ""
     assert settings == cloudflare_settings(
-        account="0123456789abcdef0123456789abcdef", **FROM_SCRIPT
+        account="0123456789abcdef0123456789abcdef",
+        live_script=str(db.parent / "weekly-longmont.ps1"),
+        **FROM_SCRIPT,
     )
 
 
@@ -281,7 +279,9 @@ def test_a_copy_of_the_repo_s_own_script_reads_the_same(tmp_path):
     db, city_dir = live_city(tmp_path, script.read_text(encoding="utf-8"), "weekly-city.ps1")
     settings, warning = site_settings.for_city(db, city_dir)
     assert warning == ""
-    assert settings == cloudflare_settings(**FROM_SCRIPT)
+    assert settings == cloudflare_settings(
+        live_script=str(db.parent / "weekly-city.ps1"), **FROM_SCRIPT
+    )
 
 
 def test_a_live_city_builds_into_the_folders_its_weekly_run_uses(tmp_path):
@@ -298,15 +298,21 @@ def test_a_live_city_builds_into_the_folders_its_weekly_run_uses(tmp_path):
     assert "--voices" not in step  # the script does not pass them, so the sound stays the same
 
 
-def test_an_old_copy_of_a_live_city_never_touches_the_live_site(tmp_path):
-    """A city's folder left behind after a move still names the live bucket and project."""
-    db, city_dir = live_city(tmp_path, INSTALLED, ran_days_ago=15)
-    settings, warning = site_settings.for_city(db, city_dir)
-    assert settings.target == "none"
-    assert "looks like a copy" in warning
-    for log in (db.parent / "live" / "logs").iterdir():
-        log.unlink()
-    assert site_settings.for_city(db, city_dir)[0].target == "none"
+def test_a_live_city_s_command_names_the_script_that_must_be_scheduled(tmp_path):
+    db, city_dir = live_city(tmp_path, INSTALLED)
+    settings, _ = site_settings.for_city(db, city_dir)
+    [step] = site_settings.publish_steps(settings, city_dir, db, db.parent / "runs" / "weekly")
+    assert step[step.index("--live-script") + 1] == str(db.parent / "weekly-longmont.ps1")
+
+
+def test_a_copied_site_json_does_not_get_round_the_script_check(tmp_path):
+    db, city_dir = live_city(tmp_path, INSTALLED)
+    path = site_settings.save(db.with_name("site.json"), cloudflare_settings())
+    settings, _ = site_settings.for_city(db, city_dir)
+    script = str(db.parent / "weekly-longmont.ps1")
+    assert settings == cloudflare_settings(live_script=script)
+    site_settings.save(path, settings)
+    assert "live_script" not in path.read_text(encoding="utf-8")  # each folder finds its own
 
 
 def test_site_json_wins_over_the_script(tmp_path):

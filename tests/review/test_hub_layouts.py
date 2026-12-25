@@ -34,6 +34,7 @@ class RecordingStation:
         self.db = Path(db)
         self.scheduled = bool(kwargs.get("scheduled", False))
         self.publish_steps = [list(step) for step in kwargs.get("publish", [])]
+        self.publish_problem = lambda: ""
         self.started = 0
         self.stopped = 0
         self.reconfigured: list[dict] = []
@@ -59,7 +60,7 @@ class RecordingStation:
     def run_now(self):
         return 1
 
-    def set_publish(self, steps) -> None:
+    def set_publish(self, steps, problem=None) -> None:
         self.publish_steps = [list(step) for step in steps]
 
     def reconfigure(self, **kwargs) -> None:

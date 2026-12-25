@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 
 import pytest
 from test_hub_desk import _article, add_item, anon, make_city, sign_up
 from test_hub_lists import press, row
 
-from civiccast_brief.review import site_settings, web
+from civiccast_brief.review import live_tasks, site_settings, web
 from civiccast_brief.review.hub import make_hub_app
 from civiccast_brief.review.site_settings import SiteSettings
 from civiccast_brief.review.store import ReviewStore
@@ -257,3 +258,72 @@ def test_saving_the_website_page_keeps_a_live_city_s_voices(client, city):
     )
     assert reply.status_code == 303
     assert site_settings.load(path)[0].audio_engine == "gemini"
+
+
+@pytest.fixture
+def copy_of_live(tmp_path, monkeypatch):
+    """A live city's folder on a computer that no longer runs it: the task is disabled."""
+    city = City(tmp_path, monkeypatch, website=False)
+    folder = city.db.parent
+    (folder / "weekly-alpha.ps1").write_text(LIVE_SCRIPT, encoding="utf-8")
+    (folder / "city").rename(folder / "alpha")
+    (folder / "cities").mkdir()
+    (folder / "alpha").rename(folder / "cities" / "alpha")
+    with ReviewStore(city.db):
+        pass
+    city.tasks = {"tasks": []}
+    asks = live_tasks.LiveTasks(
+        lambda argv: (0, json.dumps(city.tasks), ""), start=lambda work: work()
+    )
+    monkeypatch.setattr(web, "LIVE_TASKS", asks)
+    city.asks = asks
+    return city
+
+
+LIVE_SCRIPT = """
+$Bucket = 'civiccast-brief-media'
+$Prefix = 'alpha/'
+$Project = 'civiccast-brief-alpha'
+--base-url https://alpha.example.org --media-base-url https://media.example.org/alpha
+"""
+
+
+def test_a_copy_says_it_does_not_update_the_site_and_keeps_the_press_visible(copy_of_live):
+    city = copy_of_live
+    city.open()
+    with anon(city.app) as client:
+        sign_up(client, city.app)
+        item = add_item(city.db, "S1", meeting_id="m1", status="published")
+        page = client.get(f"/c/alpha/items/{item}").text
+        assert "This desk cannot update the site now" in page
+        assert "no enabled scheduled task" in page
+        page = act(client, city, item, "kill")
+        assert "NOT off the site: this computer has no enabled scheduled task" in page
+        assert "Taking it off the site now" not in page
+        assert "NOT off the site" in client.get("/").text
+
+        action = f"pwsh.exe -File {city.db.with_name('weekly-alpha.ps1')}"
+        city.tasks = {"tasks": [{"enabled": True, "action": action}]}
+        city.asks.forget()
+        assert "Taking it off the site now." in client.get(f"/c/alpha/items/{item}").text
+
+
+def test_a_press_stays_visible_when_the_script_can_no_longer_be_read(copy_of_live):
+    city = copy_of_live
+    script = city.db.with_name("weekly-alpha.ps1")
+    script.write_text(LIVE_SCRIPT.replace("$Project", "$Projekt"), encoding="utf-8")
+    city.open()
+    with anon(city.app) as client:
+        sign_up(client, city.app)
+        item = add_item(city.db, "S1", meeting_id="m1", status="published")
+        page = act(client, city, item, "kill")
+        assert "NOT off the site: " in page and "weekly-alpha.ps1 cannot be used" in page
+
+
+def test_an_open_change_stays_visible_after_the_website_is_turned_off(client, city):
+    item = add_item(city.db, "S1", meeting_id="m1", status="published")
+    act(client, city, item, "kill")
+    site_settings.save(city.db.with_name("site.json"), SiteSettings())
+    city.desk.station.set_publish([])
+    page = client.get(f"/c/alpha/items/{item}").text
+    assert "NOT off the site: this desk has no website set up for the city" in page

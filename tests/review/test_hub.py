@@ -22,6 +22,7 @@ class FakeStation:
         self.stopped = 0
         self.scheduled = False
         self.publish_steps = []
+        self.publish_problem = lambda: ""
 
     def status(self):
         return None

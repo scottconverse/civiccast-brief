@@ -230,7 +230,8 @@ weekly command with `--review-only` to keep checked results in review for an edi
 When the city has a website set up, Publish, Unpublish, Kill, and Save on a published item start a
 site update about 30 seconds after you press. Several quick presses go out together. The update
 builds the site from what is published and deploys it; it does not look for meetings or ask a
-writing model. An episode that has no audio yet gets it first, which takes several minutes.
+writing model. An episode that has no audio yet gets it first, which takes several minutes. When
+something is to come off the site, that is done before any audio is made.
 
 The item says where it stands:
 
@@ -249,8 +250,9 @@ and transcript from where readers get them. It keeps its own copy, so publishing
 puts everything back. Someone who has the audio file's direct address may still be able to play a
 cached copy for some hours, and a podcast app keeps what it already downloaded.
 
-A city with no website set up, or one the desk cannot update, changes with its next weekly run, and
-the desk says that instead.
+A city with no website set up changes with its next weekly run, and the desk says that instead.
+When a website is set up but this desk cannot update it now, the item page says so with the reason,
+and a press stays in sight as NOT off the site or NOT on the site.
 
 Every button shows that it is working, and every page says what happened. The item's history
 lists every action.
@@ -323,8 +325,10 @@ publish, unpublish, edit or kill a public item, then deploys it to the place you
 
 A live city run by its own `weekly-<city>.ps1` needs no `site.json`: the desk reads the addresses,
 bucket, prefix, project and voices from that script when it starts, and uses the same `live`
-folder. It does this only when the weekly run has started in that folder in the last 10 days, so an
-old copy of a city's folder cannot change the live site.
+folder. It updates the site only when this computer has an enabled scheduled task that runs that very
+script, so an old copy of a city's folder cannot change the live site. The desk asks Task Scheduler
+again every few minutes, and each update asks before it starts. If Task Scheduler does not answer,
+nothing is changed and the desk says so.
 
 ### Test and Every week
 

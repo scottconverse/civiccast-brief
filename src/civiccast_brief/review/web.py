@@ -63,6 +63,7 @@ from civiccast_brief.citybuild.youtube import ChannelError, resolve_channel
 from civiccast_brief.review import (
     desk,
     listing,
+    live_tasks,
     plain,
     setup_steps,
     setup_wizard,
@@ -187,6 +188,9 @@ def short_time(value: str | None) -> str:
     return f"{_MONTHS[parsed.month - 1]} {parsed.day}, {hour}:{parsed.minute:02d} {meridiem}"
 
 
+#: One answer for every city's desk in this program.
+LIVE_TASKS: Final = live_tasks.LiveTasks()
+NO_WEBSITE: Final = "this desk has no website set up for the city"
 #: What a notice says about the site when this desk does not update it itself.
 WEEKLY_ONLY: Final = {
     "published": " It goes on the site with the next weekly run.",
@@ -370,28 +374,48 @@ class DeskApp:
         """True when a public change starts a site update, not only the next weekly run."""
         if self.on_public_change is None:
             return False
-        return self.station is None or bool(self.station.publish_steps)
+        if self.station is None:
+            return True
+        return bool(self.station.publish_steps) and not self.site_problem
+
+    @property
+    def site_problem(self) -> str:
+        """Why this city's website cannot be updated from this desk now, or ""."""
+        return self.station.publish_problem() if self.station is not None else ""
+
+    @property
+    def records_presses(self) -> bool:
+        """True when each press is recorded until the site shows it. That is so too when the
+        site cannot be updated now: the press must stay in sight until it can."""
+        if not self.tracks_site or self.station is None:
+            return False
+        return bool(self.station.publish_steps or self.site_problem)
 
     def site_lines(self) -> dict[int, plain.SiteLine]:
         """Where each item's last press stands on the public site, by item id."""
-        if not self.tracks_site or not self.goes_out_now:
+        if not self.tracks_site or self.station is None:
             return {}
         changes = self.store.site_changes()
+        problem = self.site_problem
+        if not problem and not self.station.publish_steps:
+            problem = NO_WEBSITE
+        if problem:
+            changes = {key: change for key, change in changes.items() if change.state != "done"}
         updating = (
             any(change.state == "waiting" for change in changes.values())
-            and self.station is not None
             and self.station.updating()
         )
-        return {key: plain.site_line(change, updating) for key, change in changes.items()}
+        return {key: plain.site_line(change, updating, problem) for key, change in changes.items()}
 
     def site_sentence(self, item: DeskItem) -> str | None:
         """``item_notice``'s ``site`` for this item."""
+        if line := self.site_lines().get(item.id):
+            return line.text
+        if self.records_presses:
+            return ""
         if not self.goes_out_now:
             return None
-        if not self.tracks_site:
-            return "The site update starts in about 30 seconds; the Weekly job page shows it."
-        line = self.site_lines().get(item.id)
-        return line.text if line else ""
+        return "The site update starts in about 30 seconds; the Weekly job page shows it."
 
     def token_ok(self, form: Mapping[str, str]) -> bool:
         given = str(form.get("token", ""))
@@ -464,6 +488,7 @@ class DeskApp:
             hide_city_context=True,
             has_writer=self.writer is not None,
             publishes_now=self.goes_out_now,
+            site_problem=self.site_problem.rstrip("."),
             site=self.site_lines().get(item.id),
         )
 
@@ -514,7 +539,7 @@ class DeskApp:
         """Do one press. When it changes what readers should see, record that for the site
         update, which the caller then starts with ``on_public_change``."""
         code = self._act(action, item, form)
-        if self.tracks_site and self.goes_out_now and self.changes_site(item):
+        if self.records_presses and self.changes_site(item):
             self.store.want_on_site(item.id)
         return code
 
@@ -1308,7 +1333,7 @@ def make_desk_app(
         state.tracks_site = plain_weekly
         if station is not None:
             state.on_public_change = lambda: station.request_publish()
-            if state.goes_out_now and store.open_site_changes():
+            if plain_weekly and store.open_site_changes():
                 # A press that an earlier desk could not finish is tried again now.
                 station.request_publish()
         _add_run_routes(
@@ -2234,7 +2259,16 @@ def city_station(
         cwd=Path(db).parent,
         scheduled=settings.enabled and allow_schedule,
         publish=site_settings.publish_steps(site, city_dir, db, weekly_work),
+        publish_problem=site_problem(site, site_warning),
     )
+
+
+def site_problem(settings: site_settings.SiteSettings, warning: str = "") -> Callable[[], str]:
+    """The Station's ``publish_problem`` for a city's website settings."""
+    if settings.live_script:
+        script = Path(settings.live_script)
+        return lambda: LIVE_TASKS.problem(script)
+    return lambda: warning
 
 
 def city_desk(

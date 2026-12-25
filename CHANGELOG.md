@@ -60,6 +60,13 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   "NOT off the site" with the reason. A failed update is tried again, also after a desk restart.
 - Killing or unpublishing an episode also removes its audio, chapters and transcript from the public
   media storage. Publishing it again puts them back.
+- A killed page comes off the site before the audio of any new episode is made.
+- An episode whose page address changes no longer leaves its old page and audio on the site. "Off
+  the site" is now said only when no page of that meeting is left in the built site.
+- A desk updates a live city's site only on the computer that has an enabled scheduled task for that
+  city's weekly script, so an old copy of the folder cannot put old pages over the live site. When
+  it cannot update the site, the desk says why and keeps the press in sight.
+- An upload or deploy that hangs is stopped after 15 minutes and reported.
 - Killing only an episode's story now takes the story off the episode's page, and an edit to a
   roundup's story now reaches the roundup's page.
 - A story an editor publishes goes out even when it failed its automatic check. The check still
