@@ -6,10 +6,41 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Weekly run
 
+- A meeting that failed, was still waiting, or was cut off by the time budget is no longer dropped
+  when its date leaves the run's window. The next runs look for it again, for 21 days after the run
+  that first left it unfinished and at most 3 attempts (waiting is not an attempt). Then the log
+  says `GAVE UP`, with the last problem and the video's link, and the run exits 1. This
+  includes failures already in `weekly-state.json`. A scheduled live event that never aired is
+  dropped with one plain line instead, and is not a failure.
+- A meeting posted as several videos is run once, also when the videos turn up in different weeks. A
+  failed video or document brief is settled when a video of the same meeting is done.
+- An unexpected error in one meeting or roundup is that meeting's or roundup's failure, with its
+  details in the log. The run goes on with the other meetings, the roundup and the site.
+- A meeting done late goes in the roundup of the week it was done, or in the next one if that week
+  made none. A roundup leaves out a second video of a body and day an earlier roundup covered.
+- Of several videos of one meeting, the one tried least often goes first, so a broken portal video no
+  longer blocks a good upload.
+- A `--redo` works in a new folder under `redo/` and replaces the earlier run only when it ends well.
+  One that fails or is cut off leaves the earlier run and its "done" record as they were.
+- A crash while `weekly-state.json` is being saved no longer damages it. A state file that cannot be
+  read, or that another program keeps open, stops the run with a message and is left as it is.
 - A Vimeo meeting's media and caption links are asked for again just before the meeting runs, so a
   long run no longer fails on a link that expired.
 - When the step that adds a story to an episode fails, the finished audio still goes on the site
   without it, and the run log says so. Every later run tries the story again.
+
+### Podcast script
+
+- When the script answer runs past the model's output limit, the second try gives the model at most
+  60 of the recap's claims (more only when votes and dollar amounts alone are more) and asks for a
+  shorter script. Before, it sent every claim again and could fail the same way. This also works
+  when DeepSeek is standing in for Claude.
+- The script check now reads questions: one that carries a name, a number or a fact needs a claim.
+- A name or number in a chapter title must be in that chapter's claims. A title that fails is
+  replaced with the topic of one of those claims.
+- A code said digit by digit ("nine one one", "House Bill twenty-six ten oh five") passes the check
+  when a cited claim prints it (9-1-1, 26-1005).
+- A vote count said in the wrong order, in a line or a chapter title, fails the check.
 
 ### Writer models
 

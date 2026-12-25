@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 from test_weekly_run import COUNCIL, Fake, _settings
 
@@ -185,11 +186,11 @@ def test_a_redo_runs_a_done_meeting_and_leaves_other_meetings_state_alone(tmp_pa
         "episode",
         "article",
     ]
-    # The earlier run folder is kept beside the fresh one, never deleted.
-    kept = list(settings.work.glob("*.before-redo-*"))
-    assert len(kept) == 1
-    assert (kept[0] / "recap.json").read_text(encoding="utf-8") == "old run"
-    assert (settings.work / "2026-12-01-city-council-tamlpithfec" / "recap.json").is_file()
+    # The earlier run folder is left as it was; the state names the redo's own folder.
+    assert (old_folder / "recap.json").read_text(encoding="utf-8") == "old run"
+    folder = Path(saved["meetings"]["youtube:TaMlpIthfec"]["folder"])
+    assert folder.parent == settings.work / "redo"
+    assert (folder / "recap.json").is_file()
 
 
 def test_a_redo_stages_with_the_redo_flag_even_when_items_are_on_the_desk(tmp_path):

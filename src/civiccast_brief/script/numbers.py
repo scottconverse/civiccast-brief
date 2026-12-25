@@ -10,6 +10,7 @@ makes an ordinal day. Other ordinals ("first reading", "Ninth Avenue") stay word
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -416,6 +417,42 @@ def spoken_to_digits(text: str) -> str:
         index = after
     pieces.append(text[position:])
     return "".join(pieces)
+
+
+#: A printed code: "9-1-1", "26-1005", "1005". Not money, a decimal or part of a bigger number.
+_CODE_RE = re.compile(r"(?<![\d$.,:-])\d+(?:-\d+)*(?![\d:-]|[.,]\d)")
+_CODE_WORD = "|".join(["oh", "dash", *UNIT_WORDS, *TENS_WORDS])
+_SPOKEN_CODE_RE = re.compile(rf"\b(?:{_CODE_WORD})(?:[ -]+(?:{_CODE_WORD}))+\b", re.IGNORECASE)
+
+
+def _said_digits(words: str) -> str:
+    """The digits of a code in the order they are said: "twenty-six ten oh five" is 261005."""
+    digits = ""
+    tens = 0
+    for word in re.findall(r"[a-z]+", words.lower()):
+        value = 0 if word == "oh" else UNIT_WORDS.get(word, TENS_WORDS.get(word))
+        if tens and value is not None and 0 < value < 10:
+            digits = digits[:-2] + str(tens + value)
+        elif value is not None:
+            digits += str(value)
+        tens = TENS_WORDS.get(word, 0)
+    return digits
+
+
+def codes_as_printed(text: str, sources: Iterable[str]) -> str:
+    """``text`` with each code said digit by digit put the way one of ``sources`` prints it.
+
+    Only a code of three digits or more counts, and only when every digit is said in its order:
+    "nine one one" is a source's "9-1-1", and "five two" is not a vote of 5-2."""
+    printed = {
+        code.replace("-", ""): code for source in sources for code in _CODE_RE.findall(source)
+    }
+
+    def as_printed(match: re.Match[str]) -> str:
+        digits = _said_digits(match.group(0))
+        return printed.get(digits, match.group(0)) if len(digits) >= 3 else match.group(0)
+
+    return _SPOKEN_CODE_RE.sub(as_printed, text)
 
 
 def number_atoms(text: str) -> frozenset[str]:

@@ -33,8 +33,24 @@ from civiccast_brief.claude_lock import TURNS_ENV
 from civiccast_brief.sources import MeetingCorrection, SourceError, load_sources
 from civiccast_brief.speech.windows_process import parent_alive, task_parent_pid
 from civiccast_brief.weekly.documents import Fetcher, read_documents
-from civiccast_brief.weekly.find import Agenda, Listers, find_meetings, match_body
-from civiccast_brief.weekly.run import Settings, Site, publish_site, run_week
+from civiccast_brief.weekly.find import (
+    Agenda,
+    Found,
+    Listers,
+    find_again,
+    find_meetings,
+    match_body,
+)
+from civiccast_brief.weekly.run import (
+    STATE_NAME,
+    Settings,
+    Site,
+    State,
+    StateError,
+    owed_meetings,
+    publish_site,
+    run_week,
+)
 
 HTML_AGENDA = 3
 
@@ -241,7 +257,11 @@ def _publish(args: argparse.Namespace) -> int:
         )
         return 1
     settings = Settings(city=args.city, work=args.work, db=args.db, site=site, worker=args.worker)
-    report = publish_site(settings)
+    try:
+        report = publish_site(settings)
+    except StateError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     for line in report.lines:
         print(line)
     return 1 if report.failed else 0
@@ -257,8 +277,23 @@ def _week(
     limit: int | None = None,
     time_budget_s: float | None = None,
 ) -> int:
+    try:
+        state = State(settings.work / STATE_NAME)
+    except StateError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     meetings, problems = find_meetings(sources, first, last, listers)
+    late: list[Found] = []
+    owed: dict[str, dict[str, Any]] = {}
+    if limit is None and not settings.redo and not settings.transcribe_youtube:
+        listed = {meeting.key for meeting in meetings}
+        owed = {k: entry for k, entry in owed_meetings(state, last).items() if k not in listed}
+        again, more = find_again(sources, owed, last, listers, state.data["meetings"])
+        late = [meeting for meeting in again if meeting.key not in listed]
+        problems += [problem for problem in more if problem not in problems]
     print(f"{name}: {len(meetings)} meeting(s) from {first} to {last}")
+    if unfinished := sum(meeting.key in owed for meeting in late):
+        print(f"{name}: {unfinished} unfinished meeting(s) from before {first} to try again")
     for problem in problems:
         print(f"source problem: {problem}", file=sys.stderr)
     if settings.transcribe_youtube:
@@ -272,14 +307,19 @@ def _week(
         # This is a repair of one meeting, so leave the week's roundup alone.
         limit = 1
     parent_pid = task_parent_pid()
-    report = run_week(
-        settings,
-        meetings,
-        last,
-        limit=limit,
-        time_budget_s=time_budget_s,
-        parent_check=lambda: parent_alive(parent_pid),
-    )
+    try:
+        report = run_week(
+            settings,
+            meetings,
+            last,
+            limit=limit,
+            time_budget_s=time_budget_s,
+            parent_check=lambda: parent_alive(parent_pid),
+            late=late,
+        )
+    except StateError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     for line in report.lines:
         print(line)
     return 1 if report.failed or problems else 0

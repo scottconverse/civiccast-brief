@@ -577,6 +577,10 @@ weekly roundup is skipped.
 meeting left is listed with a "not started" line and is picked up by the next run. The roundup and
 the site build still run.
 
+An unfinished meeting (failed, waiting, or cut off by the time budget) is tried again by later runs
+even after its date has left their window, for 21 days and at most 3 attempts. After that the log
+says `GAVE UP` with the last problem, and the run exits 1.
+
 A run starts nothing more, saves its state and skips the rest when the Windows scheduled task that
 started it has ended (Windows may have stopped it at its time limit). It checks before each meeting
 and before the site build, so a meeting already in progress finishes first. Its last line reads:

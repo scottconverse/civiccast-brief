@@ -1232,10 +1232,11 @@ def test_a_story_no_longer_published_leaves_the_site(tmp_path):
 
 def test_one_meeting_published_twice_reaches_the_site_once(tmp_path):
     # Longmont uploaded the Nov 3 session twice; both videos were published on the desk and
-    # their stories got the same id, which the site build refuses.
+    # their stories got the same id, which the site build refuses. (Two videos with one name are
+    # one run now, so the second has a name of its own here.)
     site = _site(tmp_path)
     settings = _settings(tmp_path, site=site)
-    twice = Found(COUNCIL, date(2026, 11, 3), "City Council Regular Session", "p", "Q3Cpd52hWa4")
+    twice = Found(COUNCIL, date(2026, 11, 3), "City Council Recording", "p", "Q3Cpd52hWa4")
     fake = Fake()
     fake.exported = {
         f"000{n}-article": {"kind": "article", "status": "published", "meeting_id": video}
@@ -1938,7 +1939,8 @@ def _two_video_meetings():
         "civicclerk-superiorco-43",
         media_url=_TWO_VIDEOS["civicclerk-superiorco-43"],
     )
-    second = Found(COUNCIL, date(2026, 10, 26), "Town Council", "p", "If5njrlpf7M")
+    # A name of its own: two videos with one name are one run.
+    second = Found(COUNCIL, date(2026, 10, 26), "Town Council Recording", "p", "If5njrlpf7M")
     return first, second
 
 
@@ -2511,7 +2513,8 @@ def test_a_run_starts_no_meeting_after_its_time_budget(tmp_path):
     state = json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
     assert state["meetings"]["youtube:oWZpzjzjwnE"]["status"] == "done"
     assert state["meetings"]["youtube:PZPZPZPZPZ1"]["status"] == "done"
-    assert "youtube:OLDEROLDER1" not in state["meetings"]
+    # Still owed: it is tried again even when its date has left the next run's window.
+    assert state["meetings"]["youtube:OLDEROLDER1"]["status"] == "waiting"
     assert any(line.startswith("roundup:") for line in report.lines)
 
 
@@ -2602,7 +2605,7 @@ def test_an_ended_task_stops_the_run_before_the_next_meeting(tmp_path):
     assert not any(step == "site" for step, _ in fake.calls)
     state = json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
     assert state["meetings"]["youtube:oWZpzjzjwnE"]["status"] == "done"
-    assert "youtube:PZPZPZPZPZ1" not in state["meetings"]
+    assert state["meetings"]["youtube:PZPZPZPZPZ1"]["status"] == "waiting"
 
 
 def test_an_ended_task_stops_the_run_before_the_publish(tmp_path):

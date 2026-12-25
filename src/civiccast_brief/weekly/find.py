@@ -32,11 +32,12 @@ so the run reports it instead of passing over it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from functools import partial
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -47,6 +48,11 @@ from civiccast_brief.record.video.youtube.classify import MeetingClassifier
 from civiccast_brief.sources import MeetingCorrection, Source
 
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def youtube_link(key: str) -> str:
+    """The watch page of a "youtube:<id>" meeting key."""
+    return f"https://www.youtube.com/watch?v={key.removeprefix('youtube:')}"
 
 
 @dataclass(frozen=True)
@@ -99,6 +105,13 @@ class Found:
     official_record: MeetingCorrection | None = None
     #: Stable public watch page when the playable media address can expire.
     video_url: str = ""
+
+    @property
+    def link(self) -> str:
+        """Where a person can watch the meeting; empty when the source gives no address."""
+        if self.key.startswith("youtube:"):
+            return youtube_link(self.key)
+        return self.video_url or self.media_url
 
     @property
     def key(self) -> str:
@@ -820,7 +833,7 @@ def meeting_name(title: str, city: str = "") -> str:
     return " ".join(words)
 
 
-def _meeting_words(title: str, city: str) -> list[str]:
+def meeting_words(title: str, city: str) -> list[str]:
     """The name's core words with "regular" taken out: "Regular" is the default sitting, not
     a second kind of meeting, so "Town Council Meeting" and "Town Council Regular Meeting
     10/26/26" are one meeting. A title that names another kind as well ("Regular Session",
@@ -829,7 +842,7 @@ def _meeting_words(title: str, city: str) -> list[str]:
     return [w for w in words if w != "regular"]
 
 
-def _channel_upload(meeting: Found) -> bool:
+def is_channel_upload(meeting: Found) -> bool:
     """A channel's own upload, with no portal's media, agenda or archive behind it."""
     return not (
         meeting.media_url or meeting.agenda or meeting.granicus_host or meeting.cablecast_host
@@ -838,7 +851,7 @@ def _channel_upload(meeting: Found) -> bool:
 
 def _join_portal_documents(by_key: dict[str, Found], city: str) -> None:
     """A portal meeting with no video gives its agenda and documents to the video meeting of the
-    same body, same day and same ``_meeting_words``, and does not stay as its own "not run" entry.
+    same body, same day and same ``meeting_words``, and does not stay as its own "not run" entry.
 
     A portal often lists the agenda and packet of a meeting whose video the channel carries, but
     no link between them (Boulder, Nov 12 2026: "City Council Special Meeting"). The name's core
@@ -854,13 +867,13 @@ def _join_portal_documents(by_key: dict[str, Found], city: str) -> None:
     for key, portal in list(by_key.items()):
         if portal.video or portal.reason != PORTAL_NO_VIDEO or not portal.body:
             continue
-        words = " ".join(_meeting_words(portal.title, city))
+        words = " ".join(meeting_words(portal.title, city))
         matches = [
             (video_key, video)
             for video_key, video in videos.items()
             if video.body == portal.body
             and video.day == portal.day
-            and " ".join(_meeting_words(video.title, city)) == words
+            and " ".join(meeting_words(video.title, city)) == words
         ]
         if len(matches) != 1:
             continue
@@ -877,6 +890,16 @@ def _join_portal_documents(by_key: dict[str, Found], city: str) -> None:
         del by_key[key]
 
 
+def same_meeting(meeting: Found, city: str) -> tuple[str, date, str]:
+    """Two videos with the same value are one meeting. By the name's core words, so "Arts in Public
+    Places Commission - October 15" and "Art in Public Places Board Meeting, Oct. 15" are one."""
+    return meeting.body, meeting.day, " ".join(meeting_words(meeting.title, city))
+
+
+#: How the reason of a meeting that another video stands for begins.
+ANOTHER_VIDEO = "another video of this meeting"
+
+
 def _one_video_per_meeting(by_key: dict[str, Found], city: str) -> None:
     """Two videos of one meeting (the portal's link and the channel's upload, or two uploads)
     would make two episodes of it. The portal meeting runs before a channel video, whatever
@@ -885,17 +908,13 @@ def _one_video_per_meeting(by_key: dict[str, Found], city: str) -> None:
     for key, meeting in list(by_key.items()):
         if meeting.reason or not meeting.body or not meeting.video:
             continue
-        # By the name's core words, so "Arts in Public Places Commission - October 15" and
-        # "Art in Public Places Board Meeting, Oct. 15" are one meeting.
-        same = (meeting.body, meeting.day, " ".join(_meeting_words(meeting.title, city)))
+        same = same_meeting(meeting, city)
         first = kept.setdefault(same, meeting)
         if first is meeting:
             continue
-        if _channel_upload(first) and not _channel_upload(meeting):
+        if is_channel_upload(first) and not is_channel_upload(meeting):
             kept[same] = meeting
-            by_key[first.key] = replace(
-                first, reason=f"another video of this meeting runs ({meeting.video})"
-            )
+            by_key[first.key] = replace(first, reason=f"{ANOTHER_VIDEO} runs ({meeting.video})")
             # The preferred video keeps the records already joined to the dropped upload
             # (a portal meeting with no video may have given them to it). `kept` must point at
             # the updated meeting too, so a third upload is compared with the records.
@@ -907,7 +926,7 @@ def _one_video_per_meeting(by_key: dict[str, Found], city: str) -> None:
             by_key[meeting.key] = updated
             kept[same] = updated
             continue
-        reason = f"another video of this meeting runs ({first.video})"
+        reason = f"{ANOTHER_VIDEO} runs ({first.video})"
         by_key[key] = replace(meeting, reason=reason)
 
 
@@ -1069,3 +1088,88 @@ def find_meetings(
         else:
             by_key[key] = replace(held, documents=_chain(held.documents, meeting.documents))
     return sorted(by_key.values(), key=lambda m: (m.day, m.body, m.key)), problems
+
+
+def _channel_of(sources: Sequence[Source], video: str, body: str) -> str:
+    """The channel a video from an earlier run belongs to: the one that corrects it, else the one
+    that lists its body, else the city's first channel. "" when the city has none."""
+    channels = [s for s in sources if s.kind == "youtube"]
+    for source in channels:
+        if any(one.video_id == video for one in source.meeting_corrections):
+            return source.channel_id
+    for source in channels:
+        if body in source.bodies:
+            return source.channel_id
+    return channels[0].channel_id if channels else ""
+
+
+def _with_earlier_videos(
+    list_videos: Callable[[str], Sequence[Any]], earlier: Mapping[str, Sequence[Any]]
+) -> Callable[[str], Sequence[Any]]:
+    """A channel lister that adds the ``earlier`` videos the feed no longer holds."""
+
+    def videos(channel_id: str) -> Sequence[Any]:
+        feed = list(list_videos(channel_id))
+        held = {str(video.video_id) for video in feed}
+        return feed + [v for v in earlier.get(channel_id, ()) if v.video_id not in held]
+
+    return videos
+
+
+def find_again(
+    sources: Sequence[Source],
+    owed: Mapping[str, Mapping[str, Any]],
+    last: date,
+    listers: Listers,
+    entries: Mapping[str, Mapping[str, Any]] | None = None,
+) -> tuple[list[Found], list[str]]:
+    """The meetings earlier runs left unfinished, listed again, and the sources' problems.
+
+    ``owed`` is meeting key -> its ``weekly-state.json`` entry (title, body, day). The sources are
+    read back to the oldest one's day, and only the owed keys and the other videos of their
+    meetings come back, so an old meeting no run ever took up is never started. A channel's public
+    feed holds its 15 newest videos, so a video it dropped is listed from what the state holds:
+    ``entries``, the whole state, also names the videos put behind an owed one.
+    """
+    days = {key: day for key, entry in owed.items() if (day := _day(entry.get("day")))}
+    if not days:
+        return [], []
+    owed_days = {(owed[key].get("body"), day) for key, day in days.items()}
+    behind = {
+        key: entry
+        for key, entry in (entries or {}).items()
+        if str(entry.get("error") or "").startswith(ANOTHER_VIDEO)
+        and (entry.get("body"), _day(entry.get("day"))) in owed_days
+    }
+    saved = {**behind, **owed}
+    days = {key: day for key, entry in saved.items() if (day := _day(entry.get("day")))}
+    earlier: dict[str, list[Any]] = {}
+    for key, day in days.items():
+        video = key.removeprefix("youtube:")
+        if video == key:
+            continue
+        channel = _channel_of(sources, video, str(saved[key].get("body") or ""))
+        title = str(saved[key].get("title") or "")
+        row = SimpleNamespace(video_id=video, title=title, published=day)
+        earlier.setdefault(channel, []).append(row)
+    if listers.youtube is not None:
+        listers = replace(listers, youtube=_with_earlier_videos(listers.youtube, earlier))
+    found, problems = find_meetings(sources, min(days.values()), last, listers)
+    # A title with no day got its day from another source's listing on the earlier run.
+    found = [
+        replace(meeting, day=days[meeting.key], reason="")
+        if meeting.reason == NO_MEETING_DAY and meeting.body and meeting.key in days
+        else meeting
+        for meeting in found
+    ]
+    owed_videos = {
+        same_meeting(meeting, listers.city)
+        for meeting in found
+        if meeting.key in owed and meeting.video
+    }
+
+    def is_other_video(meeting: Found) -> bool:
+        runs = not meeting.reason or meeting.reason.startswith(ANOTHER_VIDEO)
+        return bool(meeting.video) and runs and same_meeting(meeting, listers.city) in owed_videos
+
+    return [m for m in found if m.key in owed or is_other_video(m)], problems

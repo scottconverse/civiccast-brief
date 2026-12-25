@@ -6,9 +6,12 @@ Deterministic rules (these decide pass or fail):
 - every capitalised name in a line appears in a cited claim (or is a host name or show name),
   matched across case, a possessive and a plural; a cited topic can also supply a place,
   project or program label that is not a person;
-- a chapter title is a heading and needs no claim: its words and numbers are not checked;
+- a vote count, in a line or a chapter title, is in the order a cited claim gives it. Only a
+  clear vote count is judged;
+- a chapter title is a heading and needs no claim id of its own: its names and numbers must be
+  in the claims its chapter cites, and its ordinary words are not checked;
 - spoken text holds no digits;
-- uncited lines are allowed only when they are reactions or questions;
+- uncited lines are allowed only when they are reactions, or questions that state no fact;
 - the intro names the show and city; the outro is Alex's last line and points to the city's
   video place (YouTube channel by default). The intro and outro may also use the recap header
   (city, body, date) and need no claim id.
@@ -34,12 +37,18 @@ from civiccast_brief.article.names import (
     spans,
 )
 from civiccast_brief.meeting.roster import Roster
-from civiccast_brief.script.numbers import NUMBER_WORDS, number_atoms
+from civiccast_brief.script.numbers import (
+    NUMBER_WORDS,
+    codes_as_printed,
+    number_atoms,
+    spoken_to_digits,
+)
 from civiccast_brief.script.recap import (
     DEFAULT_VIDEO_PLACE,
     DISTRICT_VIDEO_PLACE,
     DISTRICT_YOUTUBE_PLACE,
     MIXED_VIDEO_PLACE,
+    Claim,
     Recap,
     named_place,
     video_destination,
@@ -52,7 +61,10 @@ from civiccast_brief.script.writer import (
 )
 
 MAX_LINE_WORDS = 45
-_NAME_RE = re.compile(r"\b[A-Z][A-Za-z]+(?:'[A-Za-z]+)?\b")
+#: The longest chapter title the script writer is asked for.
+MAX_TITLE_CHARS = 45
+#: "O'Brien" and "D'Angelo" are one name each.
+_NAME_RE = re.compile(r"\b[A-Z](?:'[A-Z])?[A-Za-z]+(?:'[A-Za-z]+)?\b")
 _WORD_RE = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
 _DIGIT_RE = re.compile(r"\d")
 _SPOKEN_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?")
@@ -273,6 +285,9 @@ _COMMON_OPENERS = frozenset(
         "were",
         "what",
         "what's",
+        "who's",
+        "where's",
+        "how's",
         "when",
         "where",
         "which",
@@ -362,6 +377,27 @@ _FACT_WORDS = frozenset(
         "visitors",
     }
 )
+
+
+#: Fact words an open question may use and still state nothing: "And what did the next speaker
+#: ask for?", "How did staff respond?".
+_OPEN_QUESTION_WORDS = frozenset(
+    {
+        *("speaker", "speakers", "staff", "applicant", "resident", "residents", "public"),
+        *("comment", "hearing", "city", "council", "board", "member", "members", "meeting"),
+        *("motion", "vote", "voted", "votes", "study", "record", "video", "said", "says"),
+        *("ordinance", "resolution", "plan", "appeal", "variance", "annexation"),
+    }
+)
+#: The same for a question that puts forward what it asks: "Did that motion pass?".
+_LEADING_QUESTION_WORDS = frozenset({"motion", "vote", "votes"})
+#: How such a question opens. "Why did the council quit?" states that the council quit.
+_LEADING_QUESTION_RE = re.compile(
+    r"^(?:(?:and|but|so|then|okay|right|pat|alex),?\s+)*(?:why|when|did|do|does|is|are|was|were"
+    r"|has|have|had|will|would|can|could|should|isn't|wasn't|weren't|didn't|doesn't|hasn't)\b",
+    re.IGNORECASE,
+)
+MAX_QUESTION_WORDS = 12
 
 
 @dataclass(frozen=True)
@@ -471,7 +507,7 @@ def _spoken_one(text: str) -> set[str]:
 
 
 def _normalise(text: str) -> str:
-    return text.replace("St.", "Saint")
+    return text.replace("St.", "Saint").replace("\u2019", "'")
 
 
 _ROLE_WORDS_LOWER = frozenset(word.lower() for word in ROLE_WORDS)
@@ -566,10 +602,29 @@ def _claim_words(texts: list[str]) -> set[str]:
     return words
 
 
+def _question_states_fact(text: str) -> bool:
+    """Whether a question carries a fact that needs a claim: "Did the mayor really steal the
+    $2 million?". A name (not a host's) or a number always does. A fact word does, except the
+    plain ones in a short question that only asks for the next point."""
+    if number_atoms(text) - _spoken_one(text):
+        return True
+    if any(name.lower() not in SHOW_NAMES for name in _proper_nouns(text)):
+        return True
+    words = _WORD_RE.findall(text.lower())
+    facts = {word for word in words if word in _FACT_WORDS}
+    if not facts:
+        return False
+    leading = _LEADING_QUESTION_RE.match(text)
+    plain = _LEADING_QUESTION_WORDS if leading else _OPEN_QUESTION_WORDS
+    return len(words) > MAX_QUESTION_WORDS or not facts <= plain
+
+
 def _is_reaction(text: str) -> bool:
     """A short line with no number, name or fact word: "Right.", "That's a big number."."""
-    if text.strip().endswith("?"):
-        return True
+    text = text.strip()
+    if text.endswith("?"):
+        *before, question = _SENTENCE_SPLIT_RE.split(text)
+        return not _question_states_fact(question) and all(map(_is_reaction, before))
     words = _WORD_RE.findall(text.lower())
     if len(words) > 8 or not words:
         return False
@@ -638,20 +693,25 @@ _BODY_WORDS = frozenset(
         "village",
     }
 )
-#: A vote tally in a claim: "a vote of 5 to three", "approved six to one".
-_TALLY_RE = re.compile(r"\b(?P<first>\d{1,3}|[A-Za-z]+)\s+to\s+(?P<second>\d{1,3}|[A-Za-z]+)\b")
+#: A pair of numbers that can be a vote count once spoken numbers are digits: "5 to 3", "6-1",
+#: "5-2-1" with abstentions. A range, a clock time, money or a rate is not one.
+_TALLY_RE = re.compile(
+    r"(?<!from )(?<!between )(?<![\d.,:$-])(?P<first>\d{1,3})(?:\s+to\s+|-)(?P<second>\d{1,3})"
+    r"(?:-\d{1,2})?(?![\d:-]|[.,]\d|\s*(?:%|percent\b|mph\b|dollars?\b|[ap]\.?m\b))",
+    re.IGNORECASE,
+)
 _YES_SIDE_RE = re.compile(r"\b(?:yes|aye)\b|\bin favor\b|\bsupport(?:ed|ing)?\b", re.IGNORECASE)
 _NO_SIDE_RE = re.compile(r"\b(?:no|nay)\b|\bagainst\b|\bopposed\b", re.IGNORECASE)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 
-def _number_value(word: str) -> int | None:
-    atoms = number_atoms(word)
-    if len(atoms) == 1:
-        only = next(iter(atoms))
-        if only.isdigit():
-            return int(only)
-    return None
+def _tally(match: re.Match[str]) -> tuple[int, int]:
+    return int(match.group("first")), int(match.group("second"))
+
+
+def _tallies_in(text: str) -> list[tuple[int, int]]:
+    """Every pair in a text that can be a vote count, in its own order."""
+    return [_tally(match) for match in _TALLY_RE.finditer(spoken_to_digits(text))]
 
 
 #: A claim is read for a tally only when it also states a vote: a rate that rose "from 3 to 5
@@ -669,13 +729,7 @@ def _vote_tallies(texts: list[str]) -> list[tuple[int, int]]:
     for text in texts:
         if not _VOTE_CLAIM_RE.search(text):
             continue
-        for match in _TALLY_RE.finditer(text):
-            first, second = (
-                _number_value(match.group("first")),
-                _number_value(match.group("second")),
-            )
-            if first is None or second is None:
-                continue
+        for first, second in _tallies_in(text):
             if re.search(
                 r"\b(?:failed|fails|rejected|rejects|lost|loses|denied)\b", text, re.IGNORECASE
             ):
@@ -685,6 +739,70 @@ def _vote_tallies(texts: list[str]) -> list[tuple[int, int]]:
             if tally not in tallies:
                 tallies.append(tally)
     return tallies
+
+
+#: A vote lost. Its count may be said from either side: "failed 2 to 5", "rejected five to two".
+_LOST_RE = re.compile(
+    r"\b(?:fail\w*|reject\w*|lost|loses|den(?:y|ied|ies|ying)|against|defeat\w*)\b", re.IGNORECASE
+)
+_VOTE_SENTENCE_RE = re.compile(
+    r"\b(?:vot(?:e[sd]?|ing)|motion|pass(?:ed|es)|carrie[sd]|approved|adopted|rejected|denied"
+    r"|failed)\b",
+    re.IGNORECASE,
+)
+
+
+#: What stands right before a count that is surely a vote: "passed 5 to 2", "by a vote of 5-2".
+_COUNT_BEFORE_RE = re.compile(
+    r"\b(?:vot(?:e[sd]?|ing)|pass(?:ed|es)|carrie[sd]|approved|adopted|failed|rejected|denied)\b,?"
+    r"\s+(?:(?:by|on|with|in|an?|the|vote|count|tally|of|was|is|unanimously),?\s+)*$",
+    re.IGNORECASE,
+)
+#: What stands right after one. A noun there ("approved 10 to 12 spaces") makes it a range.
+_COUNT_AFTER_RE = re.compile(
+    r"\s*(?:$|[.,;:!?)]|(?:vote|to|on|in favor|against|with|and|but)\b)", re.IGNORECASE
+)
+
+
+def _wrong_tallies(text: str, cited_texts: list[str]) -> list[str]:
+    """Why a line's vote count is not the claims' own, or []. The number check sees a set, so
+    "two to five" passes it for a claim's "5 to 2"; the order says who won.
+
+    Only a clear case is an error: the claims' own vote count the other way round, or a sure vote
+    count the claims do not give. Both of its numbers printed elsewhere in the claims ("5 voted
+    yes and 2 voted no") may be the same count in other words, so that passes."""
+    votes: dict[tuple[int, int], bool] = {}  # count -> whether a claim gives it for a lost vote
+    elsewhere: set[str] = set()
+    for claim in cited_texts:
+        for sentence in _SENTENCE_SPLIT_RE.split(claim):
+            digits = spoken_to_digits(sentence)
+            if _VOTE_SENTENCE_RE.search(sentence):
+                for pair in _tallies_in(sentence):
+                    votes[pair] = votes.get(pair, False) or bool(_LOST_RE.search(sentence))
+                digits = _TALLY_RE.sub(" ", digits)
+            elsewhere |= number_atoms(digits)
+    out: list[str] = []
+    for sentence in _SENTENCE_SPLIT_RE.split(text):
+        if not votes or not _VOTE_SENTENCE_RE.search(sentence):
+            continue
+        digits = spoken_to_digits(sentence)
+        for match in _TALLY_RE.finditer(digits):
+            pair = _tally(match)
+            if pair in votes or {str(number) for number in pair} <= elsewhere:
+                continue
+            reverse = pair[::-1]
+            if reverse in votes:
+                wrong = not (votes[reverse] or _LOST_RE.search(sentence))
+            else:
+                wrong = bool(
+                    _COUNT_BEFORE_RE.search(digits[: match.start()])
+                    and _COUNT_AFTER_RE.match(digits[match.end() :])
+                )
+            if wrong:
+                out.append(
+                    f"the count {pair[0]} to {pair[1]} is not the count in the cited claim(s)"
+                )
+    return out
 
 
 def _named_voters(texts: list[str]) -> dict[str, set[str]]:
@@ -979,9 +1097,7 @@ def _check_line(
             Issue(number, "error", "digits", "digits in spoken text; spell the number in words")
         )
     if line.is_chapter:
-        # A chapter title is a heading, not a spoken claim: it needs no claim citation, and its
-        # words and numbers are not checked against the cited claims ("Review of 3B", "Public
-        # comment", "Marshall Fire Memorial Project").
+        # A heading, not a spoken claim: check_script checks it against its whole chapter.
         return
     known = {c.id: c for c in recap.claims}
     unknown = [cid for cid in line.claim_ids if cid not in known]
@@ -994,7 +1110,7 @@ def _check_line(
         return
     cited_texts = [c.text for c in cited] + ([header_text(recap)] if frame else [])
     topics = [c.topic for c in cited]
-    number_text = line.text
+    number_text = codes_as_printed(line.text, [*cited_texts, *topics])
     allowed_numbers = set()
     for text in cited_texts:
         allowed_numbers |= number_atoms(text)
@@ -1024,6 +1140,52 @@ def _check_line(
             )
     for message in _partial_vote(line.text, cited_texts):
         issues.append(Issue(number, "error", "partial_vote", message))
+    for message in _wrong_tallies(line.text, cited_texts):
+        issues.append(Issue(number, "error", "tally", message))
+
+
+def _chapter_claims(recap: Recap, lines: list[ScriptLine], index: int) -> list[Claim]:
+    """The claims a chapter rests on: its title's own ids and those of its lines."""
+    ids = list(lines[index].claim_ids)
+    for line in lines[index + 1 :]:
+        if line.is_chapter:
+            break
+        ids += line.claim_ids
+    known = {claim.id: claim for claim in recap.claims}
+    return [known[cid] for cid in dict.fromkeys(ids) if cid in known]
+
+
+def _check_title(
+    number: int,
+    title: str,
+    claims: list[Claim],
+    recap: Recap,
+    issues: list[Issue],
+    roster: Roster | None,
+) -> None:
+    """Check a chapter title's names and numbers. It is printed on the public episode page.
+
+    A title may be in Title Case, so a capital does not make a word a name: an ordinary English
+    word is skipped, and only the rest ("Marshall", "Quorbex") must be in the chapter's claims."""
+    texts = [part for claim in claims for part in (claim.text, claim.topic)] + [header_text(recap)]
+    lowered = [_normalise(text).lower() for text in texts]
+    allowed = set().union(*(number_atoms(text) | _clock_atoms(text) for text in texts))
+    for missing in sorted(number_atoms(title) - _spoken_one(title) - allowed):
+        issues.append(
+            Issue(number, "error", "number", f"number {missing} is not in the chapter's claim(s)")
+        )
+    ordinary, _proper = _english_words()
+    known = SHOW_NAMES | _COMMON_OPENERS | NUMBER_WORDS | _roster_name_words(roster, texts)
+    for match in _NAME_RE.finditer(_normalise(title)):
+        word = match.group(0)
+        base = _POSSESSIVE_RE.sub("", word.lower())
+        if base in known or base in ordinary or _loose_phrase_in(base, lowered):
+            continue
+        issues.append(
+            Issue(number, "error", "name", f"name {word!r} is not in the chapter's claim(s)")
+        )
+    for message in _wrong_tallies(title, [claim.text for claim in claims]):
+        issues.append(Issue(number, "error", "tally", message))
 
 
 def _check_structure(
@@ -1069,7 +1231,7 @@ def _check_structure(
             issues.append(Issue(number, "warning", "long_line", f"over {MAX_LINE_WORDS} words"))
 
 
-_DROPPABLE = frozenset({"uncited", "number", "name", "digits", "unknown_claim"})
+_DROPPABLE = frozenset({"uncited", "number", "name", "digits", "unknown_claim", "tally"})
 
 
 def drop_empty_chapters(lines: list[ScriptLine]) -> tuple[list[ScriptLine], list[ScriptLine]]:
@@ -1089,10 +1251,43 @@ def drop_empty_chapters(lines: list[ScriptLine]) -> tuple[list[ScriptLine], list
     return kept, dropped
 
 
+def _claim_title(
+    recap: Recap, lines: list[ScriptLine], index: int, roster: Roster | None
+) -> ScriptLine | None:
+    """The chapter's mark titled with the topic of a claim its lines cite, or None when no topic
+    fits and passes the check.
+
+    Dropping the mark would put its lines under the title of the chapter before it."""
+    mark = lines[index]
+    spoken = [*lines[:index], ScriptLine(mark.speaker, mark.text), *lines[index + 1 :]]
+    claims = _chapter_claims(recap, spoken, index)
+    for claim in claims:
+        topic = claim.topic.strip()
+        if not topic or len(topic) > MAX_TITLE_CHARS:
+            continue
+        title = topic[0].upper() + topic[1:]
+        issues: list[Issue] = []
+        _check_title(index + 1, title, claims, recap, issues, roster)
+        if not issues:
+            return ScriptLine(mark.speaker, title, (claim.id,))
+    return None
+
+
+def _bad_lines(recap: Recap, lines: list[ScriptLine], roster: Roster | None) -> set[int]:
+    """The places (from 0) of the lines a repair may drop. The intro and outro are not."""
+    report = check_script(recap, lines, roster=roster)
+    return {
+        issue.line - 1
+        for issue in report.errors
+        if issue.code in _DROPPABLE and 1 < issue.line < len(lines)
+    }
+
+
 def drop_unsupported(
     recap: Recap, lines: list[ScriptLine], roster: Roster | None = None
 ) -> tuple[list[ScriptLine], list[ScriptLine]]:
-    """Remove lines that add a fact the recap lacks, then chapters left with no speech.
+    """Remove lines that add a fact the recap lacks, then chapters left with no speech. A
+    chapter title that fails is replaced by the topic of a claim in its chapter.
 
     A dropped line can only take facts out, never add them, so this is safe to run
     without a model. Before dropping, a line that names only some voters on a side is reduced
@@ -1101,21 +1296,19 @@ def drop_unsupported(
     script still fails and goes back to the writer or a human. Returns (kept lines, dropped
     lines).
     """
-    repaired = repair_partial_votes(recap, lines, roster)
-    kept = list(repaired)
-    dropped: list[ScriptLine] = []
-    while True:
-        report = check_script(recap, kept, roster=roster)
-        protected = {1, len(kept)}
-        bad = {
-            issue.line
-            for issue in report.errors
-            if issue.code in _DROPPABLE and issue.line not in protected
-        }
-        if not bad:
-            break
-        dropped.extend(line for n, line in enumerate(kept, 1) if n in bad)
-        kept = [line for n, line in enumerate(kept, 1) if n not in bad]
+    kept = repair_partial_votes(recap, lines, roster)
+    # Spoken lines first: a title is judged by, and replaced from, the lines that stay. Each
+    # title is then settled once, so the repair always ends.
+    bad = {index for index in _bad_lines(recap, kept, roster) if not kept[index].is_chapter}
+    dropped = [line for index, line in enumerate(kept) if index in bad]
+    kept = [line for index, line in enumerate(kept) if index not in bad]
+    titles = {
+        index: _claim_title(recap, kept, index, roster)
+        for index in _bad_lines(recap, kept, roster)
+        if kept[index].is_chapter
+    }
+    dropped += [kept[index] for index in sorted(titles)]
+    kept = [line for index, old in enumerate(kept) if (line := titles.get(index, old)) is not None]
     while (orphan := _orphan(kept)) is not None:
         dropped.append(kept.pop(orphan))
     return kept, dropped
@@ -1167,6 +1360,9 @@ def check_script(
     for number, line in enumerate(lines, 1):
         frame = number in (1, len(lines)) and not line.is_chapter
         _check_line(number, line, recap, report.issues, frame=frame, roster=roster, people=people)
+        if line.is_chapter:
+            claims = _chapter_claims(recap, lines, number - 1)
+            _check_title(number, line.text, claims, recap, report.issues, roster)
     return report
 
 

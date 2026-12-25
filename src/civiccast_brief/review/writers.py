@@ -42,9 +42,25 @@ def _item_key(recap: Recap) -> str:
     return recap.video_id
 
 
+def _state_folders(work: Path) -> list[Path]:
+    """The run folders the weekly run's state names. A redone meeting has two; this is the one in
+    use. The saved path can be relative to where the run started, so only its end is used."""
+    try:
+        meetings = json.loads((work / "weekly-state.json").read_text(encoding="utf-8"))["meetings"]
+        saved = [Path(entry["folder"]) for entry in meetings.values() if entry.get("folder")]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    return [
+        work / "redo" / folder.name if folder.parent.name == "redo" else work / folder.name
+        for folder in saved
+    ]
+
+
 def find_folder(work: Path, item: DeskItem) -> tuple[Path, Recap]:
     """The run folder whose recap the item was written from."""
-    for path in sorted(Path(work).glob("*/recap.json")):
+    work = Path(work)
+    named = [folder / "recap.json" for folder in _state_folders(work)]
+    for path in [*named, *sorted(work.glob("*/recap.json"))]:
         try:
             recap = load_recap(path)
         except (OSError, ValueError, KeyError, TypeError):

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from civiccast_brief.review import cli, desk
 from civiccast_brief.review.store import ReviewError, ReviewStore
-from civiccast_brief.review.writers import desk_writer
+from civiccast_brief.review.writers import desk_writer, find_folder
 from civiccast_brief.script.recap import Claim, Recap, save_recap
 
 RECAP = Recap(
@@ -224,3 +227,22 @@ def test_an_editors_own_save_drops_the_old_drafts_check_report(tmp_path) -> None
 
     after = ReviewStore(db).get_item(item.id)
     assert after.checks_passed is None and after.checks_note == ""
+
+
+def test_a_redraft_uses_the_run_folder_the_weekly_state_names(tmp_path) -> None:
+    # After a redo the earlier run folder is still there, with the earlier recap.
+    work = tmp_path / "work"
+    for name, topic in (("2026-10-20-council", "Old"), ("redo/2026-10-20-council-1", "New")):
+        (work / name).mkdir(parents=True)
+        claims = (replace(RECAP.claims[0], topic=topic),)
+        save_recap(replace(RECAP, claims=claims), work / name / "recap.json")
+    item = SimpleNamespace(meeting_id=RECAP.video_id)
+    assert find_folder(work, item)[1].claims[0].topic == "Old"
+
+    # A path relative to where the weekly run was started.
+    entry = {"status": "done", "folder": str(Path("runs/weekly/redo/2026-10-20-council-1"))}
+    state = {"format": 1, "meetings": {"youtube:x": entry}, "roundups": {}}
+    (work / "weekly-state.json").write_text(json.dumps(state), encoding="utf-8")
+    folder, recap = find_folder(work, item)
+    assert folder == work / "redo" / "2026-10-20-council-1"
+    assert recap.claims[0].topic == "New"
