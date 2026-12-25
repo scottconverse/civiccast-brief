@@ -84,6 +84,9 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Weekly run
 
+- The city search and the weekly run's document reader no longer follow a link or a redirect to an
+  address that is not on the public internet, such as this computer or a device on its network. A
+  web proxy set on the computer still works.
 - A script that fails or cannot be checked no longer holds the meeting's story, and a roundup's story
   that fails no longer holds its episode. The story is published without audio; the meeting stays
   unfinished, with the reason, and only the script is tried again. A roundup's story has no page of
