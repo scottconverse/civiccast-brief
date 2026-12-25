@@ -67,6 +67,12 @@ def _body_label(
     return " and ".join(named)
 
 
+def meeting_order(recaps: list[Recap]) -> list[int]:
+    """The places of ``recaps`` in the order a roundup numbers them ("m1-", "m2-"): the oldest
+    meeting first, and equal dates as they came."""
+    return sorted(range(len(recaps)), key=lambda place: _date_key(recaps[place]))
+
+
 def combine(
     recaps: list[Recap],
     *,
@@ -94,7 +100,7 @@ def combine(
             raise RoundupError(f"a roundup covers one city, got {sorted(cities)}")
     elif len(cities) != 1:
         raise RoundupError(f"a roundup covers one city, got {sorted(cities)}")
-    recaps = sorted(recaps, key=_date_key)  # oldest meeting first; stable for equal dates
+    recaps = [recaps[place] for place in meeting_order(recaps)]
     bodies = sorted({r.body for r in recaps})
     claims = []
     for number, recap in enumerate(recaps, start=1):

@@ -309,3 +309,71 @@ def test_in_build_answers_for_exact_text(desk):
     state = State(desk.work / STATE_NAME)
     assert W.in_build(state, site, "episode", EPISODE) is None
     assert W.in_build(state, site, "article", EPISODE) is None
+
+
+# ----- a story the site cannot use --------------------------------------------------------------
+
+
+def _leave_out(desk, monkeypatch, **said) -> None:
+    """The site build leaves out these files, by name, with why."""
+    build = desk._build
+
+    def left_out(argv) -> int:
+        target = Path(argv[argv.index("--left-out") + 1])
+        target.write_text(json.dumps(said), encoding="utf-8")
+        return build(argv)
+
+    monkeypatch.setattr(desk, "_build", left_out)
+
+
+def test_a_corrected_story_left_out_says_the_old_one_is_still_online(desk, monkeypatch):
+    desk.meeting(EPISODE)
+    desk.publish(("episode", EPISODE, "h1"), ("article", EPISODE, "a1"))
+    desk.run()
+    desk.publish(("episode", EPISODE, "h1"), ("article", EPISODE, "a2"))
+    _leave_out(desk, monkeypatch, **{"stories/owzpzjzjwne.json": "dek is too long"})
+    report = desk.run()
+    [problem] = report.problems
+    assert problem == (
+        f"{EPISODE}: the episode's page still shows the old version of its story, because the "
+        "site could not use the new one: dek is too long"
+    )
+    state = State(desk.work / STATE_NAME)
+    assert W.in_build(state, desk.settings.site, "article", EPISODE) == "a1"
+
+
+@pytest.mark.parametrize(("meeting", "group"), [(EPISODE, "meetings"), (ROUNDUP, "roundups")])
+def test_a_story_left_out_of_its_episode_is_off_the_site_until_it_can_be_used(
+    desk, monkeypatch, meeting, group
+):
+    desk.meeting(meeting, group)
+    desk.publish(("episode", meeting, "h1"), ("article", meeting, "a1"))
+    page = f"ep-{W.slug(meeting)}.json"
+    said = {page: "article: dek is too long", f"stories/{W.slug(meeting)}.json": "dek is too long"}
+    with monkeypatch.context() as patch:
+        _leave_out(desk, patch, **said)
+        report = desk.run()
+    [problem] = report.problems
+    assert problem.startswith(f"{meeting}: its story is not on the site: ")
+    state = State(desk.work / STATE_NAME)
+    assert W.in_build(state, desk.settings.site, "article", meeting) is None
+    assert W.in_build(state, desk.settings.site, "episode", meeting) == "h1"
+    assert "article" not in desk.episode_file(meeting)
+
+    assert desk.run().failed == 0
+    state = State(desk.work / STATE_NAME)
+    assert W.in_build(state, desk.settings.site, "article", meeting) == "a1"
+
+
+def test_an_edited_roundup_story_that_cannot_be_added_says_the_old_one_is_still_online(desk):
+    desk.meeting(ROUNDUP, "roundups")
+    desk.publish(("episode", ROUNDUP, "h1"), ("article", ROUNDUP, "a1"))
+    desk.run()
+    desk.publish(("episode", ROUNDUP, "h1"), ("article", ROUNDUP, "a2"))
+    desk.fail = {"assemble"}
+    report = desk.run()
+    [problem] = report.problems
+    assert problem == (
+        f"{ROUNDUP}: the episode's page still shows the old version of its story, because the "
+        "step that adds the new one failed"
+    )

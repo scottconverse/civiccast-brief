@@ -10,7 +10,7 @@ import pytest
 from desk_signin import signed_in
 from test_weekly_run import COUNCIL, LAST, Fake, _settings
 
-from civiccast_brief.article.__main__ import _roster_paths
+from civiccast_brief.article.meeting_files import _roster_paths
 from civiccast_brief.meeting.roster import MEETING_ROSTER_FILE, load_roster
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.review.web import make_desk_app

@@ -7,6 +7,7 @@ writes the civiccastbrief.org home page that lists the live cities.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -46,6 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="take each meeting video's still image once (kept in <episodes>/stills) "
         "and serve it from the site: a YouTube thumbnail, or an ffmpeg frame from the "
         "meeting's own media",
+    )
+    build.add_argument(
+        "--left-out",
+        type=Path,
+        help="also write what is not on the site, and why, to this JSON file",
     )
     home = commands.add_parser("home", help="write the civiccastbrief.org home page")
     home.add_argument(
@@ -124,6 +130,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     for episode_id, reason in report.excluded:
         print(f"left out {episode_id}: {reason}")
+    if args.left_out:
+        args.left_out.write_text(json.dumps(dict(report.excluded), indent=2), encoding="utf-8")
     print(
         f"pages: {len(report.pages)}, feed items: {report.feed_items}, files: {report.files_written}"
     )

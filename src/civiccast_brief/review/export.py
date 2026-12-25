@@ -22,7 +22,7 @@ import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from civiccast_brief.review.store import ReviewError, ReviewItem, ReviewStore
 
@@ -74,6 +74,7 @@ def export_published(db: str | Path, out_dir: str | Path) -> ExportResult:
 
     with ReviewStore(db_path) as store:
         items = store.list_items()
+        evidence = {item.id: store.evidence_for(item.content_hash) for item in items}
 
     skipped: list[SkippedItem] = []
     ready: dict[str, ReviewItem] = {}
@@ -91,7 +92,9 @@ def export_published(db: str | Path, out_dir: str | Path) -> ExportResult:
     for stale in _previous_folders(out):
         if stale not in ready:
             _remove_folder(out, stale)
-    exported = tuple(_write_item(out, name, item) for name, item in ready.items())
+    exported = tuple(
+        _write_item(out, name, item, evidence[item.id]) for name, item in ready.items()
+    )
     _write_manifest(out, ready)
     return ExportResult(exported=exported, skipped=tuple(skipped))
 
@@ -117,7 +120,9 @@ def _remove_folder(out: Path, name: str) -> None:
         shutil.rmtree(path)
 
 
-def _write_item(out: Path, name: str, item: ReviewItem) -> Path:
+def _write_item(
+    out: Path, name: str, item: ReviewItem, evidence: dict[str, Any] | None = None
+) -> Path:
     folder = out / name
     folder.mkdir(exist_ok=True)
     meta: dict[str, object] = {
@@ -131,6 +136,12 @@ def _write_item(out: Path, name: str, item: ReviewItem) -> Path:
     if item.kind == "article":
         _write_json(folder / "article.json", item.article)
         meta["checks_passed"] = item.checks_passed
+        # The folder can hold the files of an earlier text.
+        for part, file_name in (("recap", "story-recap.json"), ("check", "story-check.json")):
+            if evidence is None:
+                (folder / file_name).unlink(missing_ok=True)
+            else:
+                _write_json(folder / file_name, evidence[part])
     else:
         (folder / "recap.txt").write_text(item.recap, encoding="utf-8", newline="\n")
         (folder / "script.txt").write_text(item.script, encoding="utf-8", newline="\n")

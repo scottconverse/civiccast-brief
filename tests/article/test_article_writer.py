@@ -917,3 +917,15 @@ def test_a_speaker_said_and_a_recap_of_an_earlier_vote_are_not_the_lead() -> Non
     for index, (expected, topic, text, quote) in enumerate(kept):
         claim = Claim(f"k{index}", topic, text, "0:21:00", quote)
         assert news_value(claim) == expected, (topic, text)
+
+
+def test_a_headline_or_dek_longer_than_the_site_takes_fails_the_storys_check() -> None:
+    lead = Paragraph("The Longmont City Council approved the annexation 6-1.", ("c01",))
+    long = "The council approved the annexation. " * 12
+    story = replace(article(lead), dek=long)
+    issues = check_article(RECAP, story).issues
+    assert [(i.where, i.code) for i in issues] == [("dek", "too_long")]
+    kept, _ = drop_unsupported(RECAP, story)
+    assert kept.dek == ""
+    issues = check_article(RECAP, article(lead, headline=long)).issues
+    assert ("headline", "too_long") in [(i.where, i.code) for i in issues]

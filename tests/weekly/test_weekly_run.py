@@ -2817,3 +2817,93 @@ def test_a_rebuild_while_the_story_is_held_still_adds_it_once_published(tmp_path
     published, _ = _next_run(settings, exported, refuse=False)
     (assemble,) = _assembles(published)
     assert "--article" in assemble
+
+
+class LeavesOut(Fake):
+    """A site build that cannot use the story."""
+
+    def site(self, argv):
+        said = {"stories/owzpzjzjwne.json": "claim text is longer than 1000"}
+        Path(_opt(argv, "--left-out")).write_text(json.dumps(said), encoding="utf-8")
+        return super().site(argv)
+
+
+def test_a_published_story_the_site_cannot_use_is_named_and_off_the_site(tmp_path):
+    from civiccast_brief.weekly.run import State, in_build, publish_site
+
+    site = _site(tmp_path)
+    settings = _settings(tmp_path, site=site)
+    run_week(settings, [COUNCIL_MEETING], LAST, Fake().steps())
+    fake = LeavesOut()
+    fake.exported = {
+        "0001-article": {"kind": "article", "status": "published", "meeting_id": "oWZpzjzjwnE"}
+    }
+    report = publish_site(settings, fake.steps(), published="2026-11-13T15:00:00-07:00")
+
+    assert report.site_built
+    assert report.problems == [
+        "oWZpzjzjwnE: its story is not on the site: claim text is longer than 1000"
+    ]
+    state = State(settings.work / STATE_NAME, publishing=True)
+    assert in_build(state, site, "article", "oWZpzjzjwnE") is None
+    # A run that can use it puts it back.
+    fixed = Fake()
+    fixed.exported = fake.exported
+    assert publish_site(settings, fixed.steps()).failed == 0
+    assert (site.episodes / "stories" / "owzpzjzjwne.json").is_file()
+
+
+def test_a_script_that_fails_does_not_hold_the_story_and_is_tried_again(tmp_path):
+    settings = _settings(tmp_path)
+    fake = Fake(fail={"write": 2, "repair": 1})
+    report = run_week(settings, [COUNCIL_MEETING], LAST, fake.steps())
+    assert report.failed == 1
+    assert report.lines[0].endswith("failed: script repair failed")
+    assert ("article", "stage") in fake.names()
+    assert ("episode", "stage") not in fake.names()
+
+    rerun = Fake()
+    assert run_week(settings, [COUNCIL_MEETING], LAST, rerun.steps()).failed == 0
+    assert rerun.names() == [("script", "write"), ("episode", "stage")]
+
+
+def test_a_script_and_a_story_that_both_fail_are_both_named(tmp_path):
+    fake = Fake(fail={"write": 2, "repair": 1, "article": 1})
+    report = run_week(_settings(tmp_path), [COUNCIL_MEETING], LAST, fake.steps())
+    assert "script repair failed; article skill failed" in report.lines[0]
+
+
+def test_a_redo_whose_script_fails_replaces_nothing_on_the_desk(tmp_path):
+    settings = _settings(tmp_path)
+    run_week(settings, [COUNCIL_MEETING], LAST, Fake().steps())
+    fake = Fake(fail={"write": 2, "repair": 1})
+    redo = replace(settings, redo=(COUNCIL_MEETING.video,))
+    assert run_week(redo, [COUNCIL_MEETING], LAST, fake.steps()).failed == 1
+    assert not any(step == "article" for step, _ in fake.calls)
+
+
+def test_a_roundup_whose_script_fails_still_has_its_story_and_says_where_it_is(tmp_path):
+    site = _site(tmp_path)
+    settings = _settings(tmp_path, site=site, rosters=(COUNCIL, PZ))
+
+    class NoRoundupScript(Fake):
+        def script(self, argv):
+            code = super().script(argv)
+            return (
+                1
+                if argv[0] != "roundup" and "2026-11-10-roundup" in _opt(argv, "--recap")
+                else code
+            )
+
+    fake = NoRoundupScript()
+    roundup_id = "roundup November 3, 2026 and November 5, 2026"
+    fake.exported = {
+        "0001-article": {"kind": "article", "status": "published", "meeting_id": roundup_id}
+    }
+    report = run_week(settings, [PZ_MEETING, COUNCIL_MEETING], LAST, fake.steps())
+    assert "roundup: failed: script repair failed" in report.lines
+    assert any(s == "article" and a[0] == "from-stories" for s, a in fake.calls)
+    assert any(
+        line.startswith(f"{roundup_id}: ") and "waits for its episode" in line
+        for line in report.lines
+    )

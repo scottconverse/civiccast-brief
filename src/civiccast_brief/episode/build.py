@@ -6,9 +6,11 @@ import json
 import re
 from dataclasses import replace
 from datetime import datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
+from civiccast_brief.article.ground import DESK_NOTES, rest_on
 from civiccast_brief.article.names import (
     People,
     city_name_of,
@@ -17,11 +19,15 @@ from civiccast_brief.article.names import (
     ordinary_words,
     seat_name_fixes,
 )
+from civiccast_brief.article.terms import split_sentences
 from civiccast_brief.article.title import check_title, load_title
 from civiccast_brief.article.writer import (
+    Article,
     ArticleFormatError,
+    Paragraph,
     caption_windows,
     check_article,
+    cited_recap,
     claim_speakers,
     load_article,
     load_documents,
@@ -34,8 +40,9 @@ from civiccast_brief.meeting.roster import load_roster
 from civiccast_brief.record.video.vimeo import watch_url_from_meeting_id
 from civiccast_brief.review.desk import stage_item
 from civiccast_brief.review.store import ReviewStore, compute_content_hash, published_by_person
-from civiccast_brief.script.checker import check_script
+from civiccast_brief.script.checker import check_script, states_a_fact
 from civiccast_brief.script.recap import (
+    Claim,
     Recap,
     channel_place,
     load_recap,
@@ -43,10 +50,12 @@ from civiccast_brief.script.recap import (
     named_place,
 )
 from civiccast_brief.script.writer import ROUNDUP_ID, load_script, parse_txt, render_txt
-from civiccast_brief.site.model import SLUG_MAX_LENGTH
+from civiccast_brief.site.model import CLAIM_QUOTE_MAX, CLAIM_TEXT_MAX, SLUG_MAX_LENGTH
 from civiccast_brief.site.titles import roundup_title
 
 UNKNOWN = "unknown"
+#: How alike two paragraphs are, of 1, when one is an edit of the other.
+SAME_PARAGRAPH = 0.6
 
 
 class EpisodeError(ValueError):
@@ -133,10 +142,8 @@ def stage(
         roster = load_roster(roster_path)
     report = check_script(recap, script, roster=roster)
     passed, note = report.passed, report.render()
-    # Boulder, Nov 15 2026: a recap with no facts gave a 24-second intro and sign-off, and it
-    # published by itself. An episode that tells nothing about the meeting waits for the editor.
-    facts = sum(1 for line in script if not line.is_chapter and line.claim_ids)
-    if not facts:
+    # An episode that tells nothing about the meeting waits for the editor.
+    if not states_a_fact(script):
         passed = False
         note = (
             f"HELD: the script states no fact from the meeting "
@@ -237,6 +244,111 @@ def _headline(recap: Recap, meeting_dir: Path, roundup: bool) -> str:
     return f"{body}, {recap.meeting_date}"
 
 
+def _whole_parts(parts: list[str], joint: str, limit: int) -> str:
+    """As many of the first parts as fit in ``limit``. A first part too long is cut at a word."""
+    if len(parts[0]) > limit:
+        return f"{parts[0][: limit - 4].rsplit(' ', 1)[0]} ..."
+    out = parts[0]
+    for part in parts[1:]:
+        if len(out) + len(joint) + len(part) > limit:
+            break
+        out += joint + part
+    return out
+
+
+def site_claims(evidence: Recap) -> list[dict[str, str]]:
+    """The claims as a site file lists them. A person may publish a story whose lines were never
+    read against the record; a note the desk wrote in place of a quote is not printed as one.
+
+    A claim holds every proven line that cites it, and a long paragraph can go past what the site
+    takes: the text ends with a whole sentence there, the quote with a whole proof."""
+    return [
+        {
+            "id": c.id,
+            "topic": c.topic,
+            "text": _whole_parts(split_sentences(c.text) or [""], " ", CLAIM_TEXT_MAX),
+            "timestamp": c.timestamp,
+            "quote": ""
+            if c.quote in DESK_NOTES
+            else _whole_parts(c.quote.split(" ... "), " ... ", CLAIM_QUOTE_MAX),
+        }
+        for c in evidence.claims
+    ]
+
+
+def _evidence_of(
+    article_dir: Path, meeting_dir: Path, recap: Recap, article: Article, by_person: bool
+) -> tuple[Recap, bool]:
+    """The claims that belong to this text, and whether a skill story's are among them: those
+    saved with it, else the ones it cites from the run's own story and from the meeting's recap.
+
+    The run's own text gets the run's claims as they are: one that is on the site already must
+    build again with all its facts. That is a text no person published, or an edit of the run's
+    story in which every claim still means what it means in the run."""
+    try:
+        return cited_recap(load_recap(article_dir / "story-recap.json"), article), False
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # not a redraft, or one from before its claims were saved with it
+    own = _claims_of_run(meeting_dir, recap, article)
+    taken = {claim.id for claim in own}
+    rest = [claim for claim in cited_recap(recap, article).claims if claim.id not in taken]
+    claims = (*own, *rest)
+    run, _ = found = _story_recap(meeting_dir, recap)
+    if not by_person or (own and all(c in claims for c in cited_recap(run, article).claims)):
+        return found
+    return replace(recap, claims=claims), bool(own)
+
+
+def _with_known_sources(article: Article, evidence: Recap, pages: dict[str, Any]) -> Article:
+    """``article`` citing only claims and pages there are, so a person's Publish always builds. A
+    vote or a quote is printed with its moment, so one without its claim is left out."""
+    article = rest_on(article, evidence.claims)
+    known = {claim.id for claim in evidence.claims}
+
+    def cut(paragraph: Paragraph) -> Paragraph:
+        return replace(paragraph, page_ids=tuple(i for i in paragraph.page_ids if i in pages))
+
+    return replace(
+        article,
+        sections=tuple(
+            replace(section, paragraphs=tuple(map(cut, section.paragraphs)))
+            for section in article.sections
+        ),
+        votes=tuple(vote for vote in article.votes if vote.claim_id in known),
+        quotes=tuple(quote for quote in article.quotes if quote.claim_id in known),
+    )
+
+
+def _claims_of_run(meeting_dir: Path, recap: Recap, article: Article) -> tuple[Claim, ...]:
+    """The claims of the run's own story that ``article``, that story or an edit of it, cites.
+
+    The run may have been made again since, with other claims under the same ids. So a claim counts
+    only in a paragraph close to one of the run's that shares a claim with it, or for the same vote
+    or quote. Such a paragraph's other claims are the run's too, added in an edit."""
+    evidence, found = _story_recap(meeting_dir, recap)
+    if not found:
+        return ()
+    try:
+        ran = load_article(meeting_dir / "article.json")
+    except (OSError, ValueError, ArticleFormatError):
+        return ()
+    kept = {vote.claim_id for vote in article.votes if vote in ran.votes}
+    kept |= {quote.claim_id for quote in article.quotes if quote in ran.quotes}
+    for ours in article.paragraphs:
+        for theirs in ran.paragraphs:
+            shared = set(ours.claim_ids) & set(theirs.claim_ids)
+            if not shared or kept.issuperset(ours.claim_ids):
+                continue
+            if _likeness(ours.text, theirs.text) >= SAME_PARAGRAPH:
+                kept.update(ours.claim_ids)
+    return tuple(claim for claim in evidence.claims if claim.id in kept)
+
+
+def _likeness(one: str, other: str) -> float:
+    # Without autojunk=False, common letters do not count in a text of 200 characters or more.
+    return SequenceMatcher(None, one, other, autojunk=False).ratio()
+
+
 def _story_recap(meeting_dir: Path, recap: Recap) -> tuple[Recap, bool]:
     """The recap the story's own CLAIMS AND SOURCES adds, when a skill run wrote one."""
     path = meeting_dir / "story-recap.json"
@@ -253,10 +365,9 @@ def _article(
     recap: Recap,
     data: dict[str, Any],
     segments: list[Any],
-    documents: Path | None = None,
-    evidence: Recap | None = None,
-) -> dict[str, Any]:
-    """Render the exact story approved on the desk.
+    documents: Path,
+) -> tuple[dict[str, Any], Recap]:
+    """Render the exact story approved on the desk, with the claims it rests on.
 
     ``documents`` is the meeting's ``documents.json``, for a story that cites document pages.
     """
@@ -274,20 +385,22 @@ def _article(
         content_hash = meta.get("content_hash")
         if content_hash:
             _verify_export_hash(meta, article=json.loads(article_path.read_text(encoding="utf-8")))
-        pages = load_documents(documents) if documents and documents.exists() else None
-        people = _people_of(documents.parent if documents else None, documents)
-        if evidence is None:
-            evidence = recap
+        pages = load_documents(documents) if documents.exists() else None
+        people = _people_of(documents.parent, documents)
         checked = meta.get("checks_passed")
         if checked is None:
             # Earlier desk exports recorded this approval in the publisher field.
             checked = meta.get("published_by") == "auto-publish (checks passed)"
         # A person who read the story and pressed Publish has the last word on this exact text.
-        decided = checked or published_by_person(meta.get("published_by"))
+        by_person = published_by_person(meta.get("published_by"))
+        evidence, skill_story = _evidence_of(
+            article_dir, documents.parent, recap, article, by_person
+        )
+        decided = checked or by_person
         if not (content_hash and decided):
             # A story with no person or no hash on record still needs a factual check.
             article, _ = merge_announcements(article)
-            found_roster = _roster_of(documents.parent if documents else None)
+            found_roster = _roster_of(documents.parent)
             roster = found_roster[0] if found_roster else None
             speakers = claim_speakers(recap, segments, roster) if segments and roster else None
             windows = caption_windows(recap, segments) if segments else None
@@ -298,13 +411,19 @@ def _article(
                 pages,
                 speakers,
                 people,
-                skill_evidence=evidence is not recap,
+                skill_evidence=skill_story,
                 document_brief=bool(article.brief),
                 agenda_only=article.brief == "From the agenda",
             )
             if not report.passed:
                 raise EpisodeError(f"{article_dir} fails the check:\n{report.render()}")
-        return site_article(evidence, article, pages, people)
+        if not (content_hash and by_person):
+            return site_article(evidence, article, pages, people), evidence
+        # That text can hold a paragraph the record does not back. It is printed without a source,
+        # and the file says why. A claim found unbacked after the press is no source either.
+        article = _with_known_sources(article, evidence, pages or {})
+        made = site_article(evidence, article, pages, people)
+        return {**made, "published_by_person": True}, evidence
     except ArticleFormatError as exc:
         raise EpisodeError(f"{article_dir}: {exc}") from exc
 
@@ -567,9 +686,8 @@ def assemble_story(
     recap, data = _meeting(meeting_dir)
     if recap.video_id == ROUNDUP_ID:
         raise EpisodeError("a roundup has no stand-alone story")
-    evidence, _ = _story_recap(meeting_dir, recap)
     segments = transcript_mod.from_json(data)
-    article = _article(article_dir, recap, data, segments, meeting_dir / "documents.json", evidence)
+    article, evidence = _article(article_dir, recap, data, segments, meeting_dir / "documents.json")
     meta = json.loads((article_dir / "item.json").read_text(encoding="utf-8"))
     published_at = str(meta.get("published_at") or "")
     return {
@@ -581,18 +699,7 @@ def assemble_story(
         "meeting_title": str(data.get("title") or recap.body),
         "meeting_date": _iso_date(recap.meeting_date),
         "published": _aware(published_at) or published,
-        "recap": {
-            "claims": [
-                {
-                    "id": c.id,
-                    "topic": c.topic,
-                    "text": c.text,
-                    "timestamp": c.timestamp,
-                    "quote": c.quote,
-                }
-                for c in evidence.claims
-            ]
-        },
+        "recap": {"claims": site_claims(evidence)},
         "video_url": _video_url(data),
         "media_url": _media_url(data),
         "article": article,
@@ -677,18 +784,7 @@ def assemble(
         "meeting_date": day,
         "published": published,
         "headline": _headline(recap, meeting_dir, roundup),
-        "recap": {
-            "claims": [
-                {
-                    "id": c.id,
-                    "topic": c.topic,
-                    "text": c.text,
-                    "timestamp": c.timestamp,
-                    "quote": c.quote,
-                }
-                for c in evidence.claims
-            ]
-        },
+        "recap": {"claims": site_claims(evidence)},
         "script": render_txt([line for line in script if not line.is_chapter]),
         "audio": {
             "url": f"{base}/{slug}.mp3",
@@ -721,9 +817,10 @@ def assemble(
         ],
     }
     if article_dir is not None:
-        episode["article"] = _article(
-            article_dir, recap, data, segments, meeting_dir / "documents.json", evidence
+        episode["article"], evidence = _article(
+            article_dir, recap, data, segments, meeting_dir / "documents.json"
         )
+        episode["recap"] = {"claims": site_claims(evidence)}
     return episode
 
 

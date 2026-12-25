@@ -206,26 +206,23 @@ def _council(episodes_dir: Path) -> tuple[Path, dict]:
         (lambda a: a.pop("headline"), "headline"),
     ],
 )
-def test_bad_articles_are_refused_with_the_field_named(
+def test_a_bad_article_is_left_out_with_the_field_named(
     episodes_dir: Path, change: object, message: str
 ) -> None:
     path, data = _council(episodes_dir)
     change(data["article"])  # type: ignore[operator]
     _write(episodes_dir, path.name, data)
-    with pytest.raises(InputError) as caught:
-        load_site_input(episodes_dir)
-    assert any("article" in p and message in p for p in caught.value.problems), (
-        caught.value.problems
-    )
+    site = load_site_input(episodes_dir)
+    why = dict(site.excluded)[path.name]
+    assert "article" in why and message in why
+    assert [e.article for e in site.episodes if e.id == data["id"]] == [None]
 
 
 def test_article_must_be_an_object(episodes_dir: Path) -> None:
     path, data = _council(episodes_dir)
     data["article"] = "a story"
     _write(episodes_dir, path.name, data)
-    with pytest.raises(InputError) as caught:
-        load_site_input(episodes_dir)
-    assert any("article must be an object" in p for p in caught.value.problems)
+    assert dict(load_site_input(episodes_dir).excluded)[path.name] == "article must be an object"
 
 
 def test_board_defaults_to_city_council(episodes_dir: Path) -> None:

@@ -452,7 +452,7 @@ The flag groups, all read from `--help`:
   `--city`, `--roster`, `--meeting-date`, `--ytdlp-python`, `--window-minutes`, `--model`,
   `--reuse-draft`, `--diarize`.
 - **script**: `write --recap --out [--feedback --model --city --roster]`; `check --recap
-  --script [--model-check --model --report --roster]`; `repair --recap --script --out
+  --script [--model-check --model --report --roster --ask-again]`; `repair --recap --script --out
   [--roster]`; `roundup --recap` (repeatable) `--out [--city]`.
 - **article**: `--recap`, `--out`, `--city`, `--model`, `--transcript`, `--documents`, `--roster`;
   `skill` takes `--work`, `--today`, `--model` (a claude CLI model or alias, default `opus`),
@@ -551,6 +551,28 @@ the box City Council uses `claude:claude-opus-5-5` and every other body uses
 
 A meeting's story is written by the report-local-news skill, which runs the `claude` CLI in its
 own folder; `article skill --model` picks the CLI model or alias (default `opus`).
+A second model (DeepSeek, through Ollama) then reads every printed line against the captions,
+document pages and recorded votes, together with the text its section prints before it, and copies
+the words that prove it. Code checks that those words are in the record the model was shown; that
+they prove the line is the model's judgment. The findings are in `story-check.json` beside the story.
+A story that fails is written once more with the exact faults named. If that fails too, the sentences
+the record does not back are cut, and what is left is read again until nothing more fails. A fault in
+the headline, the line under it or the first paragraph holds the story. If the model cannot be
+reached, or cannot answer about a line, the story is held as "could not be checked" and no second
+draft is asked for. The weekly run tries it again in every run while the meeting's date is in its
+window. After that it is tried only until 21 days from the first run that left it unfinished, and
+only if it has had fewer than 3 attempts, the ones in the window included.
+
+The audio script gets the same check after its own: every spoken line and chapter title is read
+against the same record, and the findings are in `script-check.json`. `script write`, `script check`
+and `script repair` exit 4 when a line could not be checked; run `script check` again later. Proven
+lines are kept; `--ask-again` also reads the refused ones again. A short reaction or link made of a
+few plain words, and an intro or sign-off with only the meeting's name, date, hosts and where to
+watch, may state no fact. Every other line must be proven or it is cut; an intro or sign-off that
+fails is replaced by a plain one. **Redraft** on the desk runs these same checks on its new story or
+script. The story does not wait for
+the script: when the script fails, the story goes out without audio and the next run tries the
+script again.
 
 ### Voices
 

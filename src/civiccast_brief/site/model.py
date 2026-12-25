@@ -29,6 +29,9 @@ ROSTER_FILE = "roster.json"
 STORIES_DIR = "stories"
 #: The longest id the site accepts: an episode and a story id is a public address and a media key.
 SLUG_MAX_LENGTH = 80
+#: The most characters of a claim's text and of its quote.
+CLAIM_TEXT_MAX, CLAIM_QUOTE_MAX = 1000, 2000
+HEADLINE_MAX, DEK_MAX = 200, 400
 SLUG_RE = re.compile(rf"^[a-z0-9][a-z0-9-]{{0,{SLUG_MAX_LENGTH - 1}}}$")
 SCRIPT_LINE_RE = re.compile(r"^\[([A-Za-z0-9_ -]{1,24})\]\s*(\S.*)$")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -394,7 +397,8 @@ def load_site_input(directory: Path) -> SiteInput:
     """Read ``city.json`` and every other ``*.json`` file in ``directory``.
 
     Raises InputError listing every problem. Episodes that are valid but not approved are returned
-    in ``excluded`` and are not in ``episodes``.
+    in ``excluded`` and are not in ``episodes``. A story that cannot be used costs only that story:
+    ``excluded`` has it as "stories/<file>", or as "<file>" when it is in an episode's, with why.
     """
     if not directory.is_dir():
         raise InputError([f"{directory}: not a directory"])
@@ -407,10 +411,12 @@ def load_site_input(directory: Path) -> SiteInput:
     approved: list[Episode] = []
     excluded: list[tuple[str, str]] = []
     seen_ids: dict[str, str] = {}
+    #: Why the story in an episode's file cannot be used, by episode id.
+    bad_stories: dict[str, str] = {}
     for path in sorted(directory.glob("*.json")):
         if path.name in (CITY_FILE, ROSTER_FILE):
             continue
-        episode = _load_episode(path, problems)
+        episode = _load_episode(path, problems, bad_stories)
         if episode is None:
             continue
         if episode.id in seen_ids:
@@ -431,11 +437,12 @@ def load_site_input(directory: Path) -> SiteInput:
 
     if problems:
         raise InputError(problems)
-    stories = _load_stories(directory / STORIES_DIR, city, problems)
-    if problems:
-        raise InputError(problems)
+    stories = _load_stories(directory / STORIES_DIR, city, excluded)
     approved.sort(key=lambda item: (item.published, item.meeting_date, item.id), reverse=True)
     approved, alone, merged = _merge_stories(approved, stories)
+    # The story's own file, when it has a good one, takes the place of the copy in the episode.
+    lost = [e.id for e in approved if e.id in bad_stories and e.id not in merged]
+    excluded += [(seen_ids[episode_id], bad_stories[episode_id]) for episode_id in lost]
     return SiteInput(
         city=city,
         episodes=tuple(approved),
@@ -451,7 +458,8 @@ def _merge_stories(
     """Give an episode the story of its meeting; keep the rest as stories.
 
     The story file is the desk's published article now. An episode keeps the copy it was built
-    with, so an edit published on the desk later reaches the site only through the story.
+    with, so an edit published on the desk later reaches the site only through the story. The story
+    cites its own claims by their place, so they come with it.
     """
     episodes = list(episodes)
     position = {episode.id: index for index, episode in enumerate(episodes)}
@@ -463,31 +471,30 @@ def _merge_stories(
             alone.append(story)
             continue
         merged.append(story.id)
-        episodes[index] = replace(episodes[index], article=story.article)
+        episodes[index] = replace(episodes[index], article=story.article, claims=story.claims)
     alone.sort(key=lambda item: (item.published, item.meeting_date, item.id), reverse=True)
     return episodes, tuple(alone), tuple(sorted(merged))
 
 
-def _load_stories(directory: Path, city: City, problems: list[str]) -> list[Story]:
+def _load_stories(directory: Path, city: City, excluded: list[tuple[str, str]]) -> list[Story]:
     stories: list[Story] = []
     if not directory.is_dir():
         return stories
     seen: set[str] = set()
     for path in sorted(directory.glob("*.json")):
+        name = f"{STORIES_DIR}/{path.name}"
+        problems: list[str] = []
         story = _load_story(path, problems)
         if story is None:
-            continue
-        if story.id in seen:
-            problems.append(f"{STORIES_DIR}/{path.name}: id {story.id!r} is used twice")
-            continue
-        seen.add(story.id)
-        if story.city != city.slug:
-            problems.append(
-                f"{STORIES_DIR}/{path.name}: city {story.city!r} does not match "
-                f"city.json ({city.slug!r})"
-            )
-            continue
-        stories.append(story)
+            excluded.append((name, "; ".join(p.removeprefix(f"{name}: ") for p in problems)))
+        elif story.id in seen:
+            excluded.append((name, f"id {story.id!r} is used twice"))
+        elif story.city != city.slug:
+            why = f"city {story.city!r} does not match city.json ({city.slug!r})"
+            excluded.append((name, why))
+        else:
+            seen.add(story.id)
+            stories.append(story)
     return stories
 
 
@@ -658,7 +665,7 @@ def _local_image(check: _Checker, data: dict[str, Any], key: str, directory: Pat
     return path
 
 
-def _load_episode(path: Path, problems: list[str]) -> Episode | None:
+def _load_episode(path: Path, problems: list[str], bad_stories: dict[str, str]) -> Episode | None:
     data = _read_object(path, problems)
     if data is None:
         return None
@@ -690,7 +697,11 @@ def _load_episode(path: Path, problems: list[str]) -> Episode | None:
     video_url = check.url(data, "video_url", required=False)
     media_url = check.url(data, "media_url", required=False)
     transcript = _transcript(check, data)
-    article = _article(check, data, len(claims))
+    story = _Checker(path.name, [])
+    article = _article(story, data, len(claims))
+    if story.problems:
+        said = (problem.removeprefix(f"{path.name}").lstrip(": ") for problem in story.problems)
+        bad_stories[episode_id] = "; ".join(said)
     name_fixes = _name_fixes(check, data)
 
     if len(problems) > before:
@@ -776,9 +787,9 @@ def _claims(check: _Checker, data: dict[str, Any]) -> tuple[Claim, ...]:
         claim = Claim(
             id=claim_id,
             topic=check.text(item, "topic", required=False, limit=120),
-            text=check.text(item, "text", limit=1000),
+            text=check.text(item, "text", limit=CLAIM_TEXT_MAX),
             seconds=seconds if seconds is not None else 0.0,
-            quote=check.text(item, "quote", required=False, limit=2000),
+            quote=check.text(item, "quote", required=False, limit=CLAIM_QUOTE_MAX),
         )
         if seconds is not None:
             claims.append(claim)
@@ -902,9 +913,11 @@ def _list(check: _Checker, data: dict[str, Any], key: str) -> list[Any]:
 
 
 def _cites(
-    check: _Checker, paragraph: dict[str, Any], label: str, claim_count: int
+    check: _Checker, paragraph: dict[str, Any], label: str, claim_count: int, by_person: bool
 ) -> tuple[ArticleCite, ...]:
     raw = paragraph.get("cites")
+    if by_person and raw == []:
+        return ()
     if not isinstance(raw, list) or not raw:
         check.fail(f"{label}.cites", "must list at least one claim")
         return ()
@@ -958,6 +971,7 @@ def _sections(check: _Checker, raw: dict[str, Any], claim_count: int) -> tuple[A
     if not isinstance(items, list) or not items:
         check.fail("sections", "must be a list with at least one section")
         return ()
+    by_person = raw.get("published_by_person") is True
     sections: list[ArticleSection] = []
     for s_index, section in enumerate(items, start=1):
         label = f"sections[{s_index}]"
@@ -979,7 +993,7 @@ def _sections(check: _Checker, raw: dict[str, Any], claim_count: int) -> tuple[A
                 check.fail(p_label, "must be an object")
                 continue
             text = check.text(paragraph, "text", limit=4000)
-            cites = _cites(check, paragraph, p_label, claim_count)
+            cites = _cites(check, paragraph, p_label, claim_count, by_person)
             pages = _pages(check, paragraph, p_label)
             paragraphs.append(ArticleParagraph(text=text, cites=cites, pages=pages))
         sections.append(
@@ -1033,7 +1047,8 @@ def _quotes(check: _Checker, raw: dict[str, Any]) -> tuple[ArticleQuote, ...]:
 
 
 def _article(check: _Checker, data: dict[str, Any], claim_count: int) -> Article | None:
-    """The optional written story. Every paragraph must cite claims that are in recap.claims."""
+    """The optional written story. Every paragraph must cite claims that are in recap.claims, except
+    in a story a person published: one the record does not back has none to cite."""
     if data.get("article") is None:
         return None
     raw = data["article"]
@@ -1042,8 +1057,8 @@ def _article(check: _Checker, data: dict[str, Any], claim_count: int) -> Article
         return None
     sub = _Checker(f"{check.where} article", check.problems)
     before = len(check.problems)
-    headline = sub.text(raw, "headline", limit=200)
-    dek = sub.text(raw, "dek", required=False, limit=400)
+    headline = sub.text(raw, "headline", limit=HEADLINE_MAX)
+    dek = sub.text(raw, "dek", required=False, limit=DEK_MAX)
     sections = _sections(sub, raw, claim_count)
     votes = _votes(sub, raw)
     quotes = _quotes(sub, raw)

@@ -76,6 +76,8 @@ from civiccast_brief.review.store import (
     first_failure,
     is_untouched_automatic_stage,
 )
+from civiccast_brief.script.cli import UNCHECKED_EXIT
+from civiccast_brief.script.spoken import MEETINGS_NAME
 from civiccast_brief.script.writer import (
     ROUNDUP_ID,
     ScriptFormatError,
@@ -563,9 +565,17 @@ def _call(main: Main, argv: list[str], what: str) -> None:
         raise StepFailed(f"{what} failed")
 
 
+#: What the last site build could not use, and why.
+LEFT_OUT_NAME = "left-out.json"
+#: In a meeting's folder while its saved script waits to be checked: what was tried by then.
+SCRIPT_WAITS = "script-unchecked.txt"
+WRITTEN, REWRITTEN = "written", "rewritten"
+
+
 def _script(steps: Steps, settings: Settings, folder: Path, body: str = "") -> tuple[Path, Path]:
     """Write the script; on a failed check, write once more with the report, then repair.
 
+    A script that could not be checked is kept, and the next run starts from it: it is paid for.
     Returns the spoken script and its JSON."""
     recap = str(folder / "recap.json")
     txt, js = folder / "script.txt", folder / "script.json"
@@ -573,26 +583,41 @@ def _script(steps: Steps, settings: Settings, folder: Path, body: str = "") -> t
     roster = _sitting_roster(settings.city, body, folder)
     # A bare first name the claims carry ("Rob") prints as the roster's full name.
     roster_arg = ["--roster", str(roster)] if roster else []
-    if steps.script(["write", "--recap", recap, "--out", str(txt), *city, *roster_arg]) == 0:
-        return txt, js
-    if not js.exists():
-        raise StepFailed("script write failed (no script was written)")
+
+    waits = folder / SCRIPT_WAITS
+    tried = waits.read_text(encoding="utf-8") if waits.is_file() and js.exists() else ""
+    waits.unlink(missing_ok=True)
+
+    def passes(argv: list[str], tried: str) -> bool:
+        code = steps.script([*argv, *city, *roster_arg])
+        if code == UNCHECKED_EXIT:
+            waits.write_text(tried, encoding="utf-8")
+            # Another script would not change that: the next run tries again.
+            raise StepFailed(
+                "the script could not be checked against the meeting record; "
+                "it is tried again next run"
+            )
+        return code == 0
+
     report = folder / "script-report.txt"
-    steps.script(
-        ["check", "--recap", recap, "--script", str(js), "--report", str(report), *roster_arg]
-    )
-    feedback = ["--feedback", str(report)] if report.exists() else []
-    if (
-        steps.script(["write", "--recap", recap, "--out", str(txt), *feedback, *city, *roster_arg])
-        == 0
-    ):
-        return txt, js
+    check = ["check", "--recap", recap, "--script", str(js), "--report", str(report)]
+    if tried:
+        if passes([*check, "--ask-again"], tried):
+            return txt, js
+    else:
+        if passes(["write", "--recap", recap, "--out", str(txt)], WRITTEN):
+            return txt, js
+        if not js.exists():
+            raise StepFailed("script write failed (no script was written)")
+        passes(check, WRITTEN)
+    if tried != REWRITTEN:
+        feedback = ["--feedback", str(report)] if report.exists() else []
+        if passes(["write", "--recap", recap, "--out", str(txt), *feedback], REWRITTEN):
+            return txt, js
     final = folder / "script-final.txt"
-    _call(
-        steps.script,
-        ["repair", "--recap", recap, "--script", str(js), "--out", str(final), *roster_arg],
-        "script repair",
-    )
+    repair = ["repair", "--recap", recap, "--script", str(js), "--out", str(final)]
+    if not passes(repair, REWRITTEN):
+        raise StepFailed("script repair failed")
     return final, final.with_suffix(".json")
 
 
@@ -957,28 +982,41 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
         raise StepFailed(
             "the recap has no facts from the meeting; no podcast yet, recap retried next run"
         )
-    if "script" not in done:
+
+    def script() -> None:
         # The meeting's own roster lets a bare first name in the claims print in full.
         txt, js = _script(steps, settings, folder, meeting.body)
         entry.update(script_txt=str(txt), script_json=str(js))
-        done.append("script")
+
+    def episode() -> None:
+        _stage_episode(steps, settings, folder, Path(entry["script_json"]), meeting.body)
+
+    def article() -> None:
+        entry["article"] = _article(steps, settings, folder)
+
     failures: list[str] = []
-    if "episode" not in done:
-        try:
-            _stage_episode(steps, settings, folder, Path(entry["script_json"]), meeting.body)
-        except StepFailed as exc:
-            failures.append(str(exc))
-        else:
-            done.append("episode")
-    if "article" not in done:
-        try:
-            entry["article"] = _article(steps, settings, folder)
-        except StepFailed as exc:
-            failures.append(str(exc))
-        else:
-            done.append("article")
+    _try_step(done, "script", script, failures)
+    if failures and settings.redo:
+        # The desk keeps the earlier run's items, both of them, until this run has a script.
+        raise StepFailed(failures[0])
+    if "script" in done:
+        _try_step(done, "episode", episode, failures)
+    _try_step(done, "article", article, failures)
     if failures:
         raise StepFailed("; ".join(failures))
+
+
+def _try_step(done: list[str], name: str, step: Callable[[], None], failures: list[str]) -> None:
+    """Do a step not done yet. One that fails is added to ``failures`` and stops no other: a story
+    does not wait for its podcast, nor the podcast for the story."""
+    if name in done:
+        return
+    try:
+        _run_steps(step)
+    except StepFailed as exc:
+        failures.append(str(exc))
+    else:
+        done.append(name)
 
 
 def run_document_brief(
@@ -1079,73 +1117,88 @@ def _roundup_stages(
     done: list[str] = entry.setdefault("done", [])
     folder = Path(entry["folder"])
     folder.mkdir(parents=True, exist_ok=True)
-    if "recap" not in done:
+    # A roundup begun before the script check has no list of its meetings to read it against.
+    listed = "script" in done or (folder / MEETINGS_NAME).is_file()
+    if "recap" not in done or not listed:
         argv = ["roundup", "--out", str(folder / "recap.json"), "--city", str(settings.city)]
         for m in sorted(meetings, key=lambda m: m["day"]):
             argv += ["--recap", str(Path(m["folder"]) / "recap.json")]
         _call(steps.script, argv, "script roundup")
-        done.append("recap")
-    if "script" not in done:
+        if "recap" not in done:
+            done.append("recap")
+
+    def script() -> None:
         # A roundup carries several bodies, so no single roster applies to its names.
         txt, js = _script(steps, settings, folder)
         entry.update(script_txt=str(txt), script_json=str(js))
-        done.append("script")
+
+    failures: list[str] = []
+    _try_step(done, "script", script, failures)
     if "title" not in done:
         # No title that passes is not a failure: the episode keeps its dated title.
         recap = str(folder / "recap.json")
         steps.article(["title", "--recap", recap, "--city", str(settings.city)])
         done.append("title")
-    if "article" not in done:
-        recap = str(folder / "recap.json")
-        out = folder / "article"
-        prior = _on_desk(settings, folder, "article")
-        if prior is None or _failed_stage(prior, settings):
-            # A retry builds the roundup again from the saved stories, so it can be repaired.
-            # The old file stays until then: it is still staged if the build cannot run.
-            if prior is None:
-                out.with_suffix(".json").unlink(missing_ok=True)
-            stories = [str(m["article"]) for m in meetings if m.get("article")]
-            if not stories:
-                raise StepFailed("roundup article write failed (no saved meeting stories)")
-            steps.article(
-                [
-                    "from-stories",
-                    "--recap",
-                    recap,
-                    "--out",
-                    str(out),
-                    "--city",
-                    str(settings.city),
-                    *[part for story in stories for part in ("--story", story)],
-                ]
-            )
-        if prior is None or _failed_stage(prior, settings):
-            if not out.with_suffix(".json").exists():
-                raise StepFailed("roundup article write failed (no story was written)")
-            _stage_article(
-                steps,
-                settings,
-                folder,
-                [
-                    "stage",
-                    "--db",
-                    str(settings.db),
-                    "--recap",
-                    recap,
-                    "--article",
-                    str(out.with_suffix(".json")),
-                    "--city",
-                    str(settings.city),
-                    *(["--recheck", "--repair"] if prior is not None else []),
-                    *_stage_mode(settings),
-                ],
-                "roundup article stage",
-            )
-        entry["article"] = str(out.with_suffix(".json"))
-        done.append("article")
-    if "episode" not in done:
-        _stage_episode(steps, settings, folder, Path(entry["script_json"]))
-        done.append("episode")
+    article = partial(_roundup_article, steps, settings, entry, meetings)
+    _try_step(done, "article", article, failures)
+    if "script" in done:
+        episode = partial(_stage_episode, steps, settings, folder)
+        _try_step(done, "episode", lambda: episode(Path(entry["script_json"])), failures)
+    if failures:
+        raise StepFailed("; ".join(failures))
+
+
+def _roundup_article(
+    steps: Steps, settings: Settings, entry: dict[str, Any], meetings: list[dict[str, Any]]
+) -> None:
+    """Build the roundup's story from its meetings' saved stories, and stage it."""
+    folder = Path(entry["folder"])
+    recap = str(folder / "recap.json")
+    out = folder / "article"
+    prior = _on_desk(settings, folder, "article")
+    if prior is None or _failed_stage(prior, settings):
+        # A retry builds the roundup again from the saved stories, so it can be repaired.
+        # The old file stays until then: it is still staged if the build cannot run.
+        if prior is None:
+            out.with_suffix(".json").unlink(missing_ok=True)
+        stories = [str(m["article"]) for m in meetings if m.get("article")]
+        if not stories:
+            raise StepFailed("roundup article write failed (no saved meeting stories)")
+        steps.article(
+            [
+                "from-stories",
+                "--recap",
+                recap,
+                "--out",
+                str(out),
+                "--city",
+                str(settings.city),
+                *[part for story in stories for part in ("--story", story)],
+            ]
+        )
+    if prior is None or _failed_stage(prior, settings):
+        if not out.with_suffix(".json").exists():
+            raise StepFailed("roundup article write failed (no story was written)")
+        _stage_article(
+            steps,
+            settings,
+            folder,
+            [
+                "stage",
+                "--db",
+                str(settings.db),
+                "--recap",
+                recap,
+                "--article",
+                str(out.with_suffix(".json")),
+                "--city",
+                str(settings.city),
+                *(["--recheck", "--repair"] if prior is not None else []),
+                *_stage_mode(settings),
+            ],
+            "roundup article stage",
+        )
+    entry["article"] = str(out.with_suffix(".json"))
 
 
 def _attempt_roundup(
@@ -1493,6 +1546,9 @@ def _publish_stories(
         meeting_id = str(meta.get("meeting_id"))
         if meeting_id.startswith("roundup "):
             # A roundup has no meeting of its own: its story is rendered on the roundup page.
+            if meeting_id not in state.data["built"]:
+                line = "the story is not on the site: it waits for its episode, whose page it is on"
+                log.append((f"{meeting_id}: {line}", False))
             continue
         name = f"{slug(meeting_id)}.json"
         wanted.add(name)
@@ -1850,19 +1906,34 @@ def _drop_unpublished_stories(
         path = site.episodes / f"{name}.json"
         if meeting_id in published or not path.is_file():
             continue
-        episode = json.loads(path.read_text(encoding="utf-8"))
-        if not episode.pop("article", None):
+        if not _take_story_out(state, path, meeting_id):
             continue
-        text = json.dumps(episode, indent=2, ensure_ascii=False) + "\n"
-        path.write_text(text, encoding="utf-8", newline="\n")
-        state.data["story_from"].pop(meeting_id, None)
-        if meeting_id.startswith("roundup ") and meeting_id not in state.data["story_missing"]:
-            # A roundup's story has no file of its own, so publishing it again must add it here.
-            state.data["story_missing"].append(meeting_id)
         log.append((f"{meeting_id}: story is no longer published; taken out of {name}", False))
     if log:
         state.save()
     return log
+
+
+def _take_story_out(state: State, path: Path, meeting_id: str) -> bool:
+    """Remove the copy of its story from an episode's file. Whether it had one."""
+    episode = json.loads(path.read_text(encoding="utf-8"))
+    if not episode.pop("article", None):
+        return False
+    text = json.dumps(episode, indent=2, ensure_ascii=False) + "\n"
+    path.write_text(text, encoding="utf-8", newline="\n")
+    state.data["story_from"].pop(meeting_id, None)
+    if meeting_id.startswith("roundup ") and meeting_id not in state.data["story_missing"]:
+        # A roundup's story has no file of its own, so publishing it again must add it here.
+        state.data["story_missing"].append(meeting_id)
+    return True
+
+
+def _carries_story(path: Path) -> bool:
+    """Whether a built episode's file has a copy of its story."""
+    try:
+        return bool(json.loads(path.read_text(encoding="utf-8")).get("article"))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _roundup_story_changed(state: State, built_file: Path, story: dict[str, Any]) -> bool:
@@ -1893,16 +1964,23 @@ def _published_time(built_file: Path, otherwise: str) -> str:
 
 def in_build(state: State, site: Site, kind: str, meeting_id: str) -> str | None:
     """The hash of the desk text the last site build used for an item, or None when the item is
-    not in the build."""
+    not in the build. A story with no file of its own can still be on its episode's page: "" when
+    that copy is there and its text is not known."""
     data = state.data
-    if kind == "article" and not meeting_id.startswith("roundup "):
-        if not (site.episodes / STORIES_DIR / f"{slug(meeting_id)}.json").is_file():
-            return None
+    if (
+        kind == "article"
+        and not meeting_id.startswith("roundup ")
+        and (site.episodes / STORIES_DIR / f"{slug(meeting_id)}.json").is_file()
+    ):
         return data.get("stories_from", {}).get(meeting_id)
     name = data.get("built", {}).get(meeting_id)
     if name is None or not (site.episodes / f"{name}.json").is_file():
         return None
-    return data.get("built_from" if kind == "episode" else "story_from", {}).get(meeting_id)
+    if kind == "episode":
+        return data.get("built_from", {}).get(meeting_id)
+    if not _carries_story(site.episodes / f"{name}.json"):
+        return None
+    return data.get("story_from", {}).get(meeting_id) or ""
 
 
 def _keep_built(
@@ -1949,6 +2027,10 @@ def publish(
     story_from: dict[str, str | None] = state.data.setdefault("story_from", {})
     missing_why = (
         "the episode is on the site without its story, because the step that adds the story failed"
+    )
+    old_story_why = (
+        "the episode's page still shows the old version of its story, because the step that adds "
+        "the new one failed"
     )
     site.episodes.mkdir(parents=True, exist_ok=True)
     site.media.mkdir(parents=True, exist_ok=True)
@@ -2005,7 +2087,8 @@ def publish(
         entry = runs.get(meeting_id)
         if entry is None:
             if unchanged:
-                log.append((f"{meeting_id}: {missing_why}", True))
+                why = old_story_why if _carries_story(built_file) else missing_why
+                log.append((f"{meeting_id}: {why}", True))
                 log += _keep_built(steps, site, built_file, None, meeting_id)
             else:
                 why = "published, but no run of it is in this work folder"
@@ -2091,7 +2174,8 @@ def publish(
             # One item's bad audio or missing file is logged; the other items and the site
             # build still run.
             if unchanged:  # only the story was being tried again
-                log.append((f"{meeting_id}: {missing_why}", True))
+                why = old_story_why if _carries_story(built_file) else missing_why
+                log.append((f"{meeting_id}: {why}", True))
                 log += _keep_built(steps, site, built_file, entry, meeting_id)
             else:
                 log.append((f"{meeting_id}: {exc}", True))
@@ -2124,13 +2208,45 @@ def publish(
             ("site: not built: no episode is published yet; approve items on the desk", False)
         )
         return log
+    left_out = settings.work / LEFT_OUT_NAME
+    left_out.unlink(missing_ok=True)
     argv = ["build", "--episodes", str(site.episodes), "--out", str(site.out), "--stills"]
-    _call(
-        steps.site,
-        [*argv, "--base-url", site.base_url, "--publisher-db", str(settings.db)],
-        "site build",
-    )
+    argv += ["--base-url", site.base_url, "--publisher-db", str(settings.db)]
+    _call(steps.site, [*argv, "--left-out", str(left_out)], "site build")
     log.append((f"site: built into {site.out}", False))
+    return log + _drop_left_out(site, state, items, left_out)
+
+
+def _drop_left_out(
+    site: Site, state: State, items: list[tuple[Path, dict[str, Any]]], left_out: Path
+) -> list[tuple[str, bool]]:
+    """Name each story the site build could not use, and remove its file, or its copy in the
+    episode's: the state then says it is not on the site, the desk says why, and the next publish
+    builds it again. When the episode's page still shows an older version, the line says that."""
+    if not left_out.is_file():
+        return []
+    said: dict[str, str] = json.loads(left_out.read_text(encoding="utf-8"))
+    log = []
+    for _, meta in items:
+        meeting_id = str(meta.get("meeting_id"))
+        name = f"{STORIES_DIR}/{slug(meeting_id)}.json"
+        page = f"{state.data['built'].get(meeting_id)}.json"
+        why = said.get(name) or said.get(page)
+        if meta.get("kind") != "article" or why is None:
+            continue
+        (site.episodes / name).unlink(missing_ok=True)
+        if page in said:
+            _take_story_out(state, site.episodes / page, meeting_id)
+        if in_build(state, site, "article", meeting_id) is None:
+            line = f"its story is not on the site: {why}"
+        else:
+            line = (
+                "the episode's page still shows the old version of its story, because the site "
+                f"could not use the new one: {why}"
+            )
+        log.append((f"{meeting_id}: {line}", True))
+    if log:
+        state.save()
     return log
 
 

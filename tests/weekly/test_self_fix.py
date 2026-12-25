@@ -30,6 +30,9 @@ from civiccast_brief.weekly import run as run_module
 from civiccast_brief.weekly.find import Found
 from civiccast_brief.weekly.run import Settings, Steps, run_week
 
+#: These tests are about repairs; tests/article/test_ground.py is about the second reader.
+pytestmark = pytest.mark.usefixtures("agreeing_reader")
+
 LAST = date(2026, 11, 10)
 COUNCIL = "City Council"
 PZ = "Planning Commission"
@@ -435,15 +438,11 @@ def _only_item(tmp_path):
     return item
 
 
-def test_a_briefs_uncited_paragraph_is_dropped_on_retry(tmp_path):
+def test_a_briefs_uncited_paragraph_is_dropped_by_the_first_stage_call(tmp_path):
     folder, argv = _brief(tmp_path, [True, False, True])
-    assert article_main(argv) == 1
-    held = _only_item(tmp_path)
-    assert held.status == "held" and "uncited_page" in held.note
-
-    assert article_main([*argv, "--recheck", "--repair"]) == 0
+    assert article_main(argv) == 0
     item = _only_item(tmp_path)
-    assert (item.id, item.status) == (held.id, "published")
+    assert item.status == "published"
     assert len(_texts(item.article)) == 2
     saved = json.loads((folder / "article.json").read_text(encoding="utf-8"))
     assert len(saved["sections"][0]["paragraphs"]) == 2
@@ -481,7 +480,7 @@ TWO_TOPICS = {
 
 def _bad_lead(data):
     paragraph = data["sections"][0]["paragraphs"][0]
-    paragraph["text"] = "It counted 400. " + paragraph["text"]
+    paragraph["text"] = paragraph["text"].rstrip(".") + " 400 times."
 
 
 def test_a_roundup_whose_lead_paragraph_is_dropped_leads_with_another_story(tmp_path):

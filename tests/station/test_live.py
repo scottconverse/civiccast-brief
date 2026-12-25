@@ -863,3 +863,36 @@ def test_the_command_line_reads_both_halves(monkeypatch, tmp_path):
     assert (site.slug, site.audio_engine, site.audio_fallback_engine) == (
         "longmont", "gemini", "lfm3",
     )  # fmt: skip
+
+
+def test_a_published_story_the_site_cannot_use_is_told_on_the_desk_with_why(city):
+    real_episode, real_build = city._episode, city._build
+
+    def episode(argv) -> int:
+        if argv[0] != "story":
+            return real_episode(argv)
+        Path(argv[argv.index("--out") + 1]).write_text('{"id": "council"}', encoding="utf-8")
+        return 0
+
+    def build(argv) -> int:
+        said = {"stories/council.json": "recap.claims[1]: text is too long"}
+        Path(argv[argv.index("--left-out") + 1]).write_text(json.dumps(said), encoding="utf-8")
+        return real_build(argv)
+
+    city._episode, city._build = episode, build
+    story = city.store.add_item(
+        kind="article",
+        meeting_id="council",
+        title="Council story",
+        meeting_date="2026-12-01",
+        article={
+            "headline": "Council story",
+            "sections": [{"heading": "", "paragraphs": [{"text": "It met.", "cites": []}]}],
+        },
+        checks_passed=False,
+    )
+    city.press("publish", story)
+    assert city.publish() == 1
+    wanted, state, reason = city.change(story)
+    assert (wanted, state) == ("on", "failed")
+    assert reason == "its story is not on the site: recap.claims[1]: text is too long"

@@ -4,8 +4,96 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+### Story checking
+
+- A meeting story no longer proves itself. Before, the source list the writer made was taken as the
+  evidence, so a story with an invented vote or accusation could pass. Now a second model that did
+  not write the story reads the headline, the line under it and every sentence beside the captions,
+  document pages and recorded votes, and must copy the words that prove each one.
+- What code checks: the copied words are in the record that model was shown. The desk's own labels
+  and notes never count, and the meeting header and the list of names count only for a line that
+  says no more than who and when. A line that only says a record was not available ("Official minutes
+  were not available for this story.") is answered by code, from the files the desk held. What the
+  model judges: that the copied words prove the line. Code does not check that judgment.
+- A line is judged where it stands: a sentence with everything its section prints before it (the last
+  4,000 characters, with a note of how much is left out), the headline with the line under it. When a
+  cut or a move changes that text the line is read again, so "It passed 6 to 1." cannot come to be
+  about something else. A line whose "it" or "the motion" is not clear there is refused.
+- When the documents give two versions of a number, date or name, a line that follows either one is
+  accepted. Before a line is called wrong, code looks for its exact figure or name in the whole
+  record and shows those places to the second model. The "wrong" is taken back only for words that
+  hold the disputed figure, date, name or whole vote count: "Item 6, Section 1" does not prove
+  "6 to 1". When the finding says what the record has instead ("$300,000"), only the quoted words of
+  that kind are in dispute, not everything the finding quotes. That goes for amounts, dates and vote
+  counts. A name or a plain number in the finding narrows nothing.
+- A headline over 200 characters, or a line under it over 400, fails the story's own check. The site
+  refuses them.
+- What was decided last counts. A grant amended at the meeting from $500,000 to $300,000 was approved
+  at $300,000, also when only the captions have the amendment.
+- What a person said at the meeting is a fact only as "a resident said". The flat statement is
+  refused unless the record states it another way.
+- A story that fails its check is written a second time, and the writer is told the exact words that
+  fail. If neither draft passes, every sentence that fails is cut, and what is left is read again
+  until nothing more fails. A whole paragraph goes when no sentence of it stands, and so does a
+  heading or the line under the headline. The story is held, and the desk says why, when the fault is
+  in the headline, the line under it or the first paragraph, when a story of more than two paragraphs
+  has only one left, or when the cutting takes too many calls.
+- When the checking model cannot be reached, does not answer in time or cannot answer about a line,
+  the story is held as "could not be checked", not as wrong, and the writer is not asked again. The
+  weekly run tries it again like any unfinished meeting: in every run while its date is in the run's
+  window. After that it is tried only until 21 days from the first run that left it unfinished, and
+  only if it has had fewer than 3 attempts, the ones in the window included. A later try cuts what
+  fails and publishes the story if it passes.
+- A person's Publish still wins. A held story published on the desk goes to the site whole. A
+  paragraph the record does not back is printed there without a source link.
+- The evidence printed with a story now shows the record's words, not the writer's. Every finding is
+  saved in `story-check.json` beside the story.
+- The weekly roundup uses the same check: older stories are read before they go in, and so is its
+  title.
+- A source line that calls a packet an agenda, gives the document's address, or says "document, page
+  2" now links to the right pages.
+
+### Audio scripts
+
+- Every line and chapter title of a script that passes the older checks is now read by the same second
+  model against the same record as the story. Those checks could not see "voted down" said of a motion
+  that passed, or a note about writing the script spoken on air. A line may state no fact only when
+  code agrees with the model: it cites no claim, and it is a short reaction or a link to the next
+  point made of a few plain words. The intro and the sign-off may add the meeting's name and date,
+  the hosts, the show and where to watch. A "no", "not" or "never" may go unproven only as the answer
+  to a question that states nothing itself. Any other line must be proven or it is cut.
+- A line that fails goes back to the script writer with its words and the record's. What still fails
+  is cut, and the rest is read again. An intro or sign-off that still fails gives way to a plain one
+  that code builds from the meeting's name and date, the host and where to watch.
+- A roundup's line is read against the records of the meetings it cites.
+- When a script could not be checked, `script write`, `check` and `repair` exit 4. The weekly run does
+  not ask for another script then; the meeting is unfinished, and the next run checks the saved
+  script before it asks for a new one.
+- Only proven lines are kept from an earlier run. A line that was refused or not read is read again
+  (`script check --ask-again` does the same by hand).
+- Redraft on the desk does the same check before it says a script's checks passed, and the story's
+  check before it says a story's did. A redraft that could not be checked says so. A new
+  script that no longer states a fact from the meeting is refused, and nothing is changed.
+- A redrafted story keeps the claims it was written from and its check, in the desk database, and an
+  edit of it keeps them too. Its page showed the evidence of the story it replaced, or the site
+  refused it. An older text with none saved keeps the facts of its run when it is that run's story.
+  Else, if a person published it, it shows only claims it cites itself, never another story's, and a
+  paragraph with none is printed without a source. A vote or quote with none is left out.
+- `script check` and `script repair` take `--city`, for the rosters. Findings are saved in
+  `script-check.json` beside the script.
+
 ### Weekly run
 
+- A script that fails or cannot be checked no longer holds the meeting's story, and a roundup's story
+  that fails no longer holds its episode. The story is published without audio; the meeting stays
+  unfinished, with the reason, and only the script is tried again. A roundup's story has no page of
+  its own, so it waits for its episode, and the run log says so. A `--redo` whose script fails still
+  replaces nothing.
+- One story the site cannot use costs that story only, not the whole site build, also when it is
+  inside its episode's file. The log names it, and the desk says it is not on the site and why. When
+  the episode's page still shows an older version, the log and the desk say that. A long
+  paragraph that rests on one source no longer makes such a file: its source text is cut after a
+  whole sentence.
 - A meeting that failed, was still waiting, or was cut off by the time budget is no longer dropped
   when its date leaves the run's window. The next runs look for it again, for 21 days after the run
   that first left it unfinished and at most 3 attempts (waiting is not an attempt). Then the log
