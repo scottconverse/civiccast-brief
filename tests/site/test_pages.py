@@ -7,11 +7,10 @@ import re
 import shutil
 from pathlib import Path
 
-import pytest
 from site_support import BASE_URL, FIXTURES, NOW
 
 from civiccast_brief.site.build import build_site
-from civiccast_brief.site.model import InputError, load_site_input
+from civiccast_brief.site.model import load_site_input
 
 COUNCIL = "episodes/2026-10-20-example-council/index.html"
 SAMPLE = "episodes/2026-10-06-example-sample/index.html"
@@ -328,10 +327,12 @@ def test_a_paragraph_that_cites_document_pages_links_each_page(tmp_path: Path) -
         {"kind": "minutes", "url": "javascript:alert(1)", "page": 0}
     ]
     path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(InputError) as caught:
-        load_site_input(episodes)
-    problems = " ".join(caught.value.problems)
-    assert "pages[1].url must be the https address of the document" in problems
+    # The story with the unsafe address is left out; the episode and the rest of the site stay.
+    site = load_site_input(episodes)
+    assert (
+        "pages[1].url must be the https address of the document" in dict(site.excluded)[path.name]
+    )
+    assert next(e for e in site.episodes if e.id == data["id"]).article is None
 
 
 def test_a_run_of_document_pages_is_one_link_and_a_repeated_moment_one_timestamp(
