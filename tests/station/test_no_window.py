@@ -36,6 +36,11 @@ class FakePopen:
     def stdout(self):
         return iter(["step done\n"])
 
+    returncode = 0
+
+    def communicate(self, timeout=None):
+        return "", None
+
     def wait(self) -> int:
         return 0
 
@@ -77,7 +82,7 @@ class FakeRun:
 def test_a_deploy_hides_its_console_on_windows(monkeypatch) -> None:
     _hidable(monkeypatch, "win32")
     calls: list[dict[str, object]] = []
-    monkeypatch.setattr(deploy.subprocess, "run", FakeRun(calls))
+    monkeypatch.setattr(deploy.subprocess, "Popen", FakePopen(calls))
 
     assert deploy.run_command(["npx", "wrangler", "--version"], {}) == (0, "")
 
@@ -87,7 +92,7 @@ def test_a_deploy_hides_its_console_on_windows(monkeypatch) -> None:
 def test_a_deploy_adds_no_flag_on_other_systems(monkeypatch) -> None:
     _hidable(monkeypatch, "linux")
     calls: list[dict[str, object]] = []
-    monkeypatch.setattr(deploy.subprocess, "run", FakeRun(calls))
+    monkeypatch.setattr(deploy.subprocess, "Popen", FakePopen(calls))
 
     deploy.run_command(["npx", "wrangler", "--version"], {})
 
