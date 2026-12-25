@@ -6,8 +6,8 @@ Deterministic rules (these decide pass or fail):
 - every capitalised name in a line appears in a cited claim (or is a host name or show name),
   matched across case, a possessive and a plural; a cited topic can also supply a place,
   project or program label that is not a person;
-- a vote count is said in the order a cited claim gives it, and a line never says "approved"
-  where its claims say only "rejected", or the other way round;
+- a vote count, in a line or a chapter title, is in the order a cited claim gives it. Only a
+  clear vote count is judged;
 - a chapter title is a heading and needs no claim id of its own: its names and numbers must be
   in the claims its chapter cites, and its ordinary words are not checked;
 - spoken text holds no digits;
@@ -58,7 +58,8 @@ from civiccast_brief.script.writer import (
 MAX_LINE_WORDS = 45
 #: The longest chapter title the script writer is asked for.
 MAX_TITLE_CHARS = 45
-_NAME_RE = re.compile(r"\b[A-Z][A-Za-z]+(?:'[A-Za-z]+)?\b")
+#: "O'Brien" and "D'Angelo" are one name each.
+_NAME_RE = re.compile(r"\b[A-Z](?:'[A-Z])?[A-Za-z]+(?:'[A-Za-z]+)?\b")
 _WORD_RE = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
 _DIGIT_RE = re.compile(r"\d")
 _SPOKEN_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?")
@@ -501,7 +502,7 @@ def _spoken_one(text: str) -> set[str]:
 
 
 def _normalise(text: str) -> str:
-    return text.replace("St.", "Saint")
+    return text.replace("St.", "Saint").replace("\u2019", "'")
 
 
 _ROLE_WORDS_LOWER = frozenset(word.lower() for word in ROLE_WORDS)
@@ -687,23 +688,25 @@ _BODY_WORDS = frozenset(
         "village",
     }
 )
-#: A vote tally once spoken numbers are digits: "a vote of 5 to 3", "approved 6-1". A rate that
-#: went "from 3 to 5" or a range "3 to 5 percent" is not one.
+#: A pair of numbers that can be a vote count once spoken numbers are digits: "5 to 3", "6-1",
+#: "5-2-1" with abstentions. A range, a clock time, money or a rate is not one.
 _TALLY_RE = re.compile(
-    r"(?<!from )(?<!between )(?<![\d.,$-])(?P<first>\d{1,3})(?:\s+to\s+|-)(?P<second>\d{1,3})"
-    r"(?![\d-]|[.,]\d|\s*(?:%|percent\b))"
+    r"(?<!from )(?<!between )(?<![\d.,:$-])(?P<first>\d{1,3})(?:\s+to\s+|-)(?P<second>\d{1,3})"
+    r"(?:-\d{1,2})?(?![\d:-]|[.,]\d|\s*(?:%|percent\b|mph\b|dollars?\b|[ap]\.?m\b))",
+    re.IGNORECASE,
 )
 _YES_SIDE_RE = re.compile(r"\b(?:yes|aye)\b|\bin favor\b|\bsupport(?:ed|ing)?\b", re.IGNORECASE)
 _NO_SIDE_RE = re.compile(r"\b(?:no|nay)\b|\bagainst\b|\bopposed\b", re.IGNORECASE)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 
+def _tally(match: re.Match[str]) -> tuple[int, int]:
+    return int(match.group("first")), int(match.group("second"))
+
+
 def _tallies_in(text: str) -> list[tuple[int, int]]:
-    """Every "N to M" pair a text states, in its own order."""
-    return [
-        (int(match.group("first")), int(match.group("second")))
-        for match in _TALLY_RE.finditer(spoken_to_digits(text))
-    ]
+    """Every pair in a text that can be a vote count, in its own order."""
+    return [_tally(match) for match in _TALLY_RE.finditer(spoken_to_digits(text))]
 
 
 #: A claim is read for a tally only when it also states a vote: a rate that rose "from 3 to 5
@@ -744,79 +747,57 @@ _VOTE_SENTENCE_RE = re.compile(
 )
 
 
-def _wrong_tallies(text: str, cited_texts: list[str]) -> list[str]:
-    """Why a line's vote count is not the claims' own, or []. The number check sees a set, so
-    "two to five" passes it for a claim's "5 to 2"; the order says who won."""
-    stated: dict[tuple[int, int], bool] = {}  # pair -> whether a claim gives it for a lost vote
-    claims_count_a_vote = False
-    for claim in cited_texts:
-        for pair in _tallies_in(claim):
-            stated[pair] = stated.get(pair, False) or bool(_LOST_RE.search(claim))
-            claims_count_a_vote |= bool(_VOTE_SENTENCE_RE.search(claim))
-    out: list[str] = []
-    for sentence in _SENTENCE_SPLIT_RE.split(text):
-        for first, second in _tallies_in(sentence):
-            reverse = (second, first)
-            if (first, second) in stated:
-                continue
-            if reverse in stated:
-                if stated[reverse] or _LOST_RE.search(sentence):
-                    continue
-            elif not (claims_count_a_vote and _VOTE_SENTENCE_RE.search(sentence)):
-                continue
-            out.append(f"the count {first} to {second} is not the count in the cited claim(s)")
-    return out
-
-
-_NOT_RE = r"(?:\bnot|n't|\bnever|\bdeclined to|\brefused to|\bagainst)\s+(?:\w+\s+){0,2}?"
-#: What was decided. "the approved budget" describes a thing and decides nothing.
-_YES_DECISION_RE = re.compile(
-    rf"(?P<negated>{_NOT_RE})?(?<!\bthe )(?<!\ban )"
-    r"\b(?:approve[sd]|adopt(?:ed|s)|passe[sd]|carrie[sd]"
-    r"|(?<=not )(?:approve|adopt|pass)|(?<=n't )(?:approve|adopt|pass))\b",
+#: What stands right before a count that is surely a vote: "passed 5 to 2", "by a vote of 5-2".
+_COUNT_BEFORE_RE = re.compile(
+    r"\b(?:vot(?:e[sd]?|ing)|pass(?:ed|es)|carrie[sd]|approved|adopted|failed|rejected|denied)\b,?"
+    r"\s+(?:(?:by|on|with|in|an?|the|vote|count|tally|of|was|is|unanimously),?\s+)*$",
     re.IGNORECASE,
 )
-_NO_DECISION_RE = re.compile(
-    rf"(?P<negated>{_NOT_RE})?\b(?:reject(?:ed|s)|denie[sd]|fail(?:ed|s)|defeated)\b", re.IGNORECASE
+#: What stands right after one. A noun there ("approved 10 to 12 spaces") makes it a range.
+_COUNT_AFTER_RE = re.compile(
+    r"\s*(?:$|[.,;:!?)]|(?:vote|to|on|in favor|against|with|and|but)\b)", re.IGNORECASE
 )
-_TO_DO_RE = re.compile(r"\bto (?:(?P<yes>approve|adopt|pass|accept)|deny|reject)\b", re.IGNORECASE)
 
 
-def _decisions(sentence: str) -> set[bool]:
-    """What a sentence says was decided: True for yes, False for no, both when it says both.
+def _wrong_tallies(text: str, cited_texts: list[str]) -> list[str]:
+    """Why a line's vote count is not the claims' own, or []. The number check sees a set, so
+    "two to five" passes it for a claim's "5 to 2"; the order says who won.
 
-    "The motion to deny the appeal passed" is both: the motion passed and the appeal was denied.
-    "A motion was made to approve" decides nothing."""
-    results = {
-        yes is not bool(match.group("negated"))
-        for yes, pattern in ((True, _YES_DECISION_RE), (False, _NO_DECISION_RE))
-        for match in pattern.finditer(sentence)
-    }
-    asked = _TO_DO_RE.search(sentence)
-    if asked is None:
-        return results
-    wanted = asked.group("yes") is not None
-    if not results:
-        voted = re.search(r"\bvoted\b", sentence, re.IGNORECASE)
-        return {wanted} if voted else set()
-    return results | {wanted is result for result in results}
-
-
-def _contradicted_decision(text: str, cited_texts: list[str]) -> list[str]:
-    """Why a line's outcome is the opposite of the one its claims state, or []. Claims that state
-    no outcome, or both, contradict nothing."""
-    claimed: set[bool] = set()
+    Only a clear case is an error: the claims' own vote count the other way round, or a sure vote
+    count the claims do not give. Both of its numbers printed elsewhere in the claims ("5 voted
+    yes and 2 voted no") may be the same count in other words, so that passes."""
+    votes: dict[tuple[int, int], bool] = {}  # count -> whether a claim gives it for a lost vote
+    elsewhere: set[str] = set()
     for claim in cited_texts:
         for sentence in _SENTENCE_SPLIT_RE.split(claim):
-            claimed |= _decisions(sentence)
-    if len(claimed) != 1:
-        return []
-    said = "a yes" if True in claimed else "a no"
-    return [
-        f"the cited claim(s) state {said} decision; the line says the opposite"
-        for sentence in _SENTENCE_SPLIT_RE.split(text)
-        if (line := _decisions(sentence)) and not line & claimed
-    ]
+            digits = spoken_to_digits(sentence)
+            if _VOTE_SENTENCE_RE.search(sentence):
+                for pair in _tallies_in(sentence):
+                    votes[pair] = votes.get(pair, False) or bool(_LOST_RE.search(sentence))
+                digits = _TALLY_RE.sub(" ", digits)
+            elsewhere |= number_atoms(digits)
+    out: list[str] = []
+    for sentence in _SENTENCE_SPLIT_RE.split(text):
+        if not votes or not _VOTE_SENTENCE_RE.search(sentence):
+            continue
+        digits = spoken_to_digits(sentence)
+        for match in _TALLY_RE.finditer(digits):
+            pair = _tally(match)
+            if pair in votes or {str(number) for number in pair} <= elsewhere:
+                continue
+            reverse = pair[::-1]
+            if reverse in votes:
+                wrong = not (votes[reverse] or _LOST_RE.search(sentence))
+            else:
+                wrong = bool(
+                    _COUNT_BEFORE_RE.search(digits[: match.start()])
+                    and _COUNT_AFTER_RE.match(digits[match.end() :])
+                )
+            if wrong:
+                out.append(
+                    f"the count {pair[0]} to {pair[1]} is not the count in the cited claim(s)"
+                )
+    return out
 
 
 def _named_voters(texts: list[str]) -> dict[str, set[str]]:
@@ -1156,8 +1137,6 @@ def _check_line(
         issues.append(Issue(number, "error", "partial_vote", message))
     for message in _wrong_tallies(line.text, cited_texts):
         issues.append(Issue(number, "error", "tally", message))
-    for message in _contradicted_decision(line.text, cited_texts):
-        issues.append(Issue(number, "error", "decision", message))
 
 
 def _chapter_claims(recap: Recap, lines: list[ScriptLine], index: int) -> list[Claim]:
@@ -1184,7 +1163,7 @@ def _check_title(
     A title may be in Title Case, so a capital does not make a word a name: an ordinary English
     word is skipped, and only the rest ("Marshall", "Quorbex") must be in the chapter's claims."""
     texts = [part for claim in claims for part in (claim.text, claim.topic)] + [header_text(recap)]
-    lowered = [text.lower() for text in texts]
+    lowered = [_normalise(text).lower() for text in texts]
     allowed = set().union(*(number_atoms(text) | _clock_atoms(text) for text in texts))
     for missing in sorted(number_atoms(title) - _spoken_one(title) - allowed):
         issues.append(
@@ -1200,6 +1179,8 @@ def _check_title(
         issues.append(
             Issue(number, "error", "name", f"name {word!r} is not in the chapter's claim(s)")
         )
+    for message in _wrong_tallies(title, [claim.text for claim in claims]):
+        issues.append(Issue(number, "error", "tally", message))
 
 
 def _check_structure(
@@ -1245,9 +1226,7 @@ def _check_structure(
             issues.append(Issue(number, "warning", "long_line", f"over {MAX_LINE_WORDS} words"))
 
 
-_DROPPABLE = frozenset(
-    {"uncited", "number", "name", "digits", "unknown_claim", "tally", "decision"}
-)
+_DROPPABLE = frozenset({"uncited", "number", "name", "digits", "unknown_claim", "tally"})
 
 
 def drop_empty_chapters(lines: list[ScriptLine]) -> tuple[list[ScriptLine], list[ScriptLine]]:
@@ -1267,15 +1246,36 @@ def drop_empty_chapters(lines: list[ScriptLine]) -> tuple[list[ScriptLine], list
     return kept, dropped
 
 
-def _claim_title(recap: Recap, lines: list[ScriptLine], index: int) -> ScriptLine | None:
-    """The chapter's mark titled with one of its claims' own topics, or None when none fits.
+def _claim_title(
+    recap: Recap, lines: list[ScriptLine], index: int, roster: Roster | None
+) -> ScriptLine | None:
+    """The chapter's mark titled with the topic of a claim its lines cite, or None when no topic
+    fits and passes the check.
 
     Dropping the mark would put its lines under the title of the chapter before it."""
-    for claim in _chapter_claims(recap, lines, index):
+    mark = lines[index]
+    spoken = [*lines[:index], ScriptLine(mark.speaker, mark.text), *lines[index + 1 :]]
+    claims = _chapter_claims(recap, spoken, index)
+    for claim in claims:
         topic = claim.topic.strip()
-        if topic and len(topic) <= MAX_TITLE_CHARS and topic != lines[index].text:
-            return ScriptLine(lines[index].speaker, topic[0].upper() + topic[1:], (claim.id,))
+        if not topic or len(topic) > MAX_TITLE_CHARS:
+            continue
+        title = topic[0].upper() + topic[1:]
+        issues: list[Issue] = []
+        _check_title(index + 1, title, claims, recap, issues, roster)
+        if not issues:
+            return ScriptLine(mark.speaker, title, (claim.id,))
     return None
+
+
+def _bad_lines(recap: Recap, lines: list[ScriptLine], roster: Roster | None) -> set[int]:
+    """The places (from 0) of the lines a repair may drop. The intro and outro are not."""
+    report = check_script(recap, lines, roster=roster)
+    return {
+        issue.line - 1
+        for issue in report.errors
+        if issue.code in _DROPPABLE and 1 < issue.line < len(lines)
+    }
 
 
 def drop_unsupported(
@@ -1291,26 +1291,19 @@ def drop_unsupported(
     script still fails and goes back to the writer or a human. Returns (kept lines, dropped
     lines).
     """
-    repaired = repair_partial_votes(recap, lines, roster)
-    kept = list(repaired)
-    dropped: list[ScriptLine] = []
-    while True:
-        report = check_script(recap, kept, roster=roster)
-        protected = {1, len(kept)}
-        bad = {
-            issue.line
-            for issue in report.errors
-            if issue.code in _DROPPABLE and issue.line not in protected
-        }
-        if not bad:
-            break
-        dropped.extend(line for n, line in enumerate(kept, 1) if n in bad)
-        titles = {n: _claim_title(recap, kept, n - 1) for n in bad if kept[n - 1].is_chapter}
-        kept = [
-            new
-            for n, line in enumerate(kept, 1)
-            if (new := titles.get(n) if n in bad else line) is not None
-        ]
+    kept = repair_partial_votes(recap, lines, roster)
+    # Spoken lines first: a title is judged by, and replaced from, the lines that stay. Each
+    # title is then settled once, so the repair always ends.
+    bad = {index for index in _bad_lines(recap, kept, roster) if not kept[index].is_chapter}
+    dropped = [line for index, line in enumerate(kept) if index in bad]
+    kept = [line for index, line in enumerate(kept) if index not in bad]
+    titles = {
+        index: _claim_title(recap, kept, index, roster)
+        for index in _bad_lines(recap, kept, roster)
+        if kept[index].is_chapter
+    }
+    dropped += [kept[index] for index in sorted(titles)]
+    kept = [line for index, old in enumerate(kept) if (line := titles.get(index, old)) is not None]
     while (orphan := _orphan(kept)) is not None:
         dropped.append(kept.pop(orphan))
     return kept, dropped

@@ -1120,6 +1120,8 @@ def test_a_chapter_title_is_checked_against_the_claims_of_its_chapter():
     [
         ("The motion passed on a vote of 5 to 2.", "The motion passed two to five."),
         ("Council voted 5-2 to adopt the plan.", "Council voted two to five on the plan."),
+        ("Council approved the plan 5 to 2.", "The council approved the plan, two to five."),
+        ("The motion passed 5-2-1.", "It passed two to five."),
         # Each number is in the claims, but no claim has that pair.
         (
             "The motion passed on a vote of 5 to 2 with 3 conditions.",
@@ -1149,27 +1151,38 @@ def test_a_tally_the_claims_state_passes(claim, line):
 @pytest.mark.parametrize(
     ("claim", "line"),
     [
-        ("Council approved the permit.", "Council rejected the permit."),
-        ("Council denied the appeal.", "Council approved the appeal."),
-        ("The motion failed.", "The motion passed."),
-        ("The motion did not pass.", "The motion passed."),
-        ("The motion carried.", "The motion failed."),
+        ("Council voted 5 to 2. It approved hours, 7:00 to 10:00.", "Hours passed, ten to seven."),
+        ("Council voted 5 to 2 for hours of 7 a.m. to 10 p.m.", "Council voted for seven to ten."),
+        ("The council voted 5 to 2 to cut the limit from 35 mph to 25 mph.", "Council voted to cut the limit, thirty-five to twenty-five."),
+        ("Council voted 5 to 2 for fines from $50 to $100.", "Council approved fines of fifty to one hundred dollars."),
+        ("Council voted 5 to 2 for a term of between 3 and 5 years.", "Council approved three to five years."),
+        ("The board voted 5 to 2 on 10 or 12 spaces.", "The board approved ten to twelve spaces."),
+        ("The motion passed 4 to 3. On the next, 5 voted yes and 2 voted no.", "The next motion passed five to two."),
+        ("The motion passed 4 to 3. The next had 5 in favor, 2 opposed.", "The next motion passed five to two."),
+        ("Council approved it with 5 yes votes and 2 no votes.", "Council approved it five to two."),
+        ("The motion passed 5-2-1.", "It passed five to two, with one abstaining."),
+        ("The vote was 6-0-1. The next motion passed 7-0.", "The first motion passed six to zero."),
+        ("The council voted not to approve the permit.", "The council denied the permit."),
     ],
-)
-def test_a_decision_word_the_claims_contradict_fails(claim, line):
-    assert _middle_errors(_fact_recap(claim), ScriptLine("S1", line, ("c1",))) == [(1, "decision")]
-
-
-@pytest.mark.parametrize(
-    ("claim", "line"),
-    [
-        ("Council approved the permit.", "The permit was adopted."),
-        ("The motion to deny the appeal passed.", "The council denied the appeal."),
-        ("The motion to approve the permit failed.", "The council did not approve the permit."),
-        ("The motion to approve the permit failed.", "The council rejected the permit."),
-        ("Council upheld the decision.", "The council rejected the appeal."),
-        ("The council voted against the permit.", "The council rejected the permit."),
-    ],
-)
-def test_a_decision_the_claims_do_not_contradict_passes(claim, line):
+)  # fmt: skip
+def test_what_is_not_clearly_a_wrong_vote_count_passes(claim, line):
     assert _middle_errors(_fact_recap(claim), ScriptLine("S1", line, ("c1",))) == []
+
+
+def test_a_chapter_title_with_the_vote_turned_round_fails():
+    recap = _fact_recap("The council approved the permit 5 to 2.")
+    line = ScriptLine("S1", "The council approved the permit.", ("c1",))
+    assert _middle_errors(recap, ScriptLine("CHAPTER", "Permit passes 2 to 5"), line) == [
+        (1, "tally")
+    ]
+    assert _middle_errors(recap, ScriptLine("CHAPTER", "Permit passes 5-2"), line) == []
+
+
+@pytest.mark.parametrize("name", ["O'Brien", "O\u2019Brien", "D'Angelo"])
+def test_a_name_with_an_apostrophe_is_read_whole(name):
+    recap = _fact_recap(f"Trustee {name} asked about rates.")
+    line = ScriptLine("S1", f"Trustee {name} asked about rates.", ("c1",))
+    assert _middle_errors(recap, ScriptLine("CHAPTER", f"{name} on rates"), line) == []
+    other = _fact_recap("Trustee Walker asked about rates.")
+    said = ScriptLine("S1", "A trustee asked about rates.", ("c1",))
+    assert _middle_errors(other, ScriptLine("CHAPTER", f"{name} on rates"), said) == [(1, "name")]

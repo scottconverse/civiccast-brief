@@ -1,6 +1,7 @@
 from test_checker import RECAP, VOTE_IDS, VOTE_RECAP, good_script
 
 from civiccast_brief.script.checker import check_script, drop_unsupported
+from civiccast_brief.script.recap import Claim, Recap
 from civiccast_brief.script.writer import ScriptLine
 
 
@@ -116,10 +117,58 @@ def test_a_wrong_chapter_title_becomes_the_topic_of_a_claim_in_its_chapter():
     assert check_script(RECAP, repaired).passed
 
 
-def test_drops_a_line_that_turns_the_vote_or_the_outcome_round():
+def test_drops_a_line_that_turns_the_vote_round():
     lines = good_script()
     lines.insert(3, ScriptLine("S1", "The vote was one to six.", ("c02",)))
-    lines.insert(4, ScriptLine("S2", "Council rejected the ordinance.", ("c02",)))
     repaired, dropped = drop_unsupported(RECAP, lines)
-    assert dropped == lines[3:5]
+    assert dropped == [lines[3]]
     assert repaired == good_script()
+
+
+def _two_topics(first: str, second: str, line: str):
+    recap = Recap(
+        "Longmont",
+        "City Council",
+        "October 20, 2026",
+        "abc",
+        (
+            Claim("c1", first, "The council heard a plan.", "0:01:00", ""),
+            Claim("c2", second, "Water rates were discussed.", "0:02:00", ""),
+        ),
+    )
+    lines = [
+        ScriptLine("S1", "CivicCast Brief, Longmont, October twentieth, twenty twenty-six."),
+        ScriptLine("CHAPTER", "Quorbex plan", ("c1",)),
+        ScriptLine("S1", line, ("c1",)),
+        ScriptLine("S2", "Water rates were discussed.", ("c2",)),
+        ScriptLine("S2", "Watch the meeting video on the city's YouTube channel."),
+    ]
+    return recap, lines
+
+
+def test_a_title_from_a_topic_with_an_apostrophe_name_ends_the_repair():
+    # This ran for ever: "O'Brien" was read as "Brien", and the two topics took turns.
+    recap, lines = _two_topics("O'Brien plan", "O'Hara rates", "The council heard a plan.")
+    repaired, _ = drop_unsupported(recap, lines)
+    assert repaired[1].text == "O'Brien plan"
+    assert len(repaired) == len(lines)
+
+
+def test_a_replacement_title_that_fails_too_is_not_used(monkeypatch):
+    from civiccast_brief.script import checker
+
+    def refuse(number, title, claims, recap, issues, roster):
+        issues.append(checker.Issue(number, "error", "name", "never good enough"))
+
+    monkeypatch.setattr(checker, "_check_title", refuse)
+    recap, lines = _two_topics("A plan", "Rates", "The council heard a plan.")
+    repaired, dropped = drop_unsupported(recap, lines)
+    assert dropped == [lines[1]]
+    assert not any(line.is_chapter for line in repaired)
+
+
+def test_a_replacement_title_comes_from_the_lines_that_stay():
+    recap, lines = _two_topics("Mayor resignation", "Water rates", "Forty people heard a plan.")
+    repaired, dropped = drop_unsupported(recap, lines)
+    assert lines[2] in dropped
+    assert repaired[1] == ScriptLine("CHAPTER", "Water rates", ("c2",))

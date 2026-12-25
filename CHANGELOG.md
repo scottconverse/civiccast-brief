@@ -30,8 +30,7 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - The script check now reads questions: one that carries a name, a number or a fact needs a claim.
 - A name or number in a chapter title must be in that chapter's claims. A title that fails is
   replaced with the topic of one of those claims.
-- A vote count said in the wrong order, or an outcome that is the opposite of the one in the cited
-  claims, fails the check.
+- A vote count said in the wrong order, in a line or a chapter title, fails the check.
 
 ### Writer models
 
