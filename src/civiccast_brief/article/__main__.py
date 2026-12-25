@@ -80,6 +80,7 @@ from civiccast_brief.article.writer import (
 )
 from civiccast_brief.review.desk import stage_item
 from civiccast_brief.review.store import ReviewError, ReviewStore, first_failure
+from civiccast_brief.script import llm
 from civiccast_brief.script.checker import header_text
 from civiccast_brief.script.recap import Recap, load_recap, named_bodies, save_recap
 from civiccast_brief.script.writer import ROUNDUP_ID
@@ -351,7 +352,7 @@ def _title(args: argparse.Namespace) -> int:
     complete = _complete(args, recap.body, task="roundup")
     try:
         title = write_title(recap, complete, log=lambda m: print(m, file=sys.stderr))
-    except models.ModelCallError as exc:
+    except (models.ModelCallError, llm.ModelError) as exc:
         print(f"title failed: {exc}", file=sys.stderr)
         return 1
     if title is None:

@@ -108,6 +108,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   made none. A roundup leaves out a second video of a body and day an earlier roundup covered.
 - Of several videos of one meeting, the one tried least often goes first, so a broken portal video no
   longer blocks a good upload.
+- A roundup whose title could not be written, because the model did not answer or could not be
+  reached, keeps its dated title. Before, that error failed the whole roundup.
 - A `--redo` works in a new folder under `redo/` and replaces the earlier run only when it ends well.
   One that fails or is cut off leaves the earlier run and its "done" record as they were.
 - A crash while `weekly-state.json` is being saved no longer damages it. A state file that cannot be

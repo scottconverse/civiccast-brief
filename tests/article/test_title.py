@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
+from civiccast_brief import models
+from civiccast_brief.article.__main__ import main
 from civiccast_brief.article.title import Title, check_title, write_title
-from civiccast_brief.script.recap import Claim, Recap
+from civiccast_brief.script import llm
+from civiccast_brief.script.recap import Claim, Recap, recap_to_dict
 
 RECAP = Recap(
     city="Longmont",
@@ -90,3 +95,18 @@ def test_a_title_that_copies_a_claim_is_not_a_title() -> None:
     )
     codes = {issue.code for issue in check_title(RECAP, raw)}
     assert {"claim_label", "raw_claim"} <= codes
+
+
+@pytest.mark.parametrize("failure", [llm.ModelTimeout, llm.ModelUnreachable, models.ModelCallError])
+def test_a_model_that_fails_leaves_the_dated_title_and_no_crash(
+    tmp_path, monkeypatch, capsys, failure
+) -> None:
+    def chat(prompt, **_options):
+        raise failure("the model did not answer")
+
+    monkeypatch.setattr(llm, "chat", chat)
+    recap = tmp_path / "recap.json"
+    recap.write_text(json.dumps(recap_to_dict(RECAP)), encoding="utf-8")
+    assert main(["title", "--recap", str(recap), "--model", "ollama:any-model"]) == 1
+    assert "title failed: the model did not answer" in capsys.readouterr().err
+    assert not (tmp_path / "title.json").exists()
