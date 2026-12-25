@@ -17,6 +17,7 @@ The media address is also what ``--diarize`` asks for audio, as Granicus and Cab
 
 from __future__ import annotations
 
+import http.client
 import subprocess
 import urllib.request
 import wave
@@ -92,7 +93,11 @@ def _fetch(url: str) -> str:
     try:
         with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_S) as response:
             content = response.read(CAPTION_BYTES + 1)
-    except OSError as exc:
+            if len(content) <= CAPTION_BYTES:
+                # A read with a size returns a body cut off on the way as if it were whole. A
+                # read of the rest, which is empty for a whole body, raises IncompleteRead.
+                content += response.read()
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         raise DirectError(f"could not fetch {url}: {exc}") from exc
     if len(content) > CAPTION_BYTES:
         raise DirectError(f"{url} is larger than {CAPTION_BYTES} bytes, too large for captions")

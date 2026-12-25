@@ -5,7 +5,9 @@ Every test uses fakes: no network, no GPU and no real transcription.
 
 import io
 import json
+import socket
 import subprocess
+import threading
 import wave
 from pathlib import Path
 
@@ -169,6 +171,47 @@ def test_captions_are_read_up_to_the_limit_and_not_past_it(monkeypatch):
     monkeypatch.setattr(direct, "CAPTION_BYTES", len(body) - 1)
     with pytest.raises(direct.DirectError, match="larger than"):
         direct._fetch("https://cdn.test/9.vtt")
+
+
+def answer_once(answer: bytes) -> str:
+    """The address of a server on this computer that sends ``answer`` once and hangs up."""
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def run() -> None:
+        with server, server.accept()[0] as caller:
+            caller.recv(9999)
+            caller.sendall(answer)
+
+    threading.Thread(target=run, daemon=True).start()
+    return f"http://127.0.0.1:{server.getsockname()[1]}/c.vtt"
+
+
+CUES = b"WEBVTT\n\n00:01.000 --> 00:02.000\nHello town\n"
+CHUNK = b"%x\r\n%s\r\n" % (len(CUES), CUES)
+SIZED = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s"
+CHUNKED = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        SIZED % (len(CUES) + 1000, CUES),
+        CHUNKED + CHUNK,
+        CHUNKED + CHUNK + b"400\r\nmore",
+        b"not http\r\n\r\n",
+    ],
+    ids=["length", "chunked", "inside a chunk", "no status line"],
+)
+def test_captions_cut_off_on_the_way_are_an_error_and_not_saved(tmp_path, answer):
+    with pytest.raises(direct.DirectError, match="could not fetch"):
+        direct.capture("https://cdn.test/9.mp4", answer_once(answer), tmp_path)
+    assert not (tmp_path / "captions.vtt").exists()
+
+
+@pytest.mark.parametrize("answer", [SIZED % (len(CUES), CUES), CHUNKED + CHUNK + b"0\r\n\r\n"])
+def test_captions_that_arrive_whole_are_read(tmp_path, answer):
+    found = direct.capture("https://cdn.test/9.mp4", answer_once(answer), tmp_path)
+    assert found.items[0]["text"] == "Hello town"
 
 
 def test_audio_that_reaches_the_limit_is_refused_not_cut_short(tmp_path, monkeypatch):
