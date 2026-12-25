@@ -270,12 +270,18 @@ def _cross_site(request: Request) -> bool:
 
 
 def _address(request: Request) -> str:
-    """The visitor's address: Cloudflare's header, then the proxy's, then the socket."""
-    for header in ("cf-connecting-ip", "x-forwarded-for"):
-        value = request.headers.get(header, "").split(",")[0].strip()
-        if value:
-            return value
+    """The visitor's address, which the sign-in throttle counts by.
+
+    No header is read here, because any caller can send one. Behind a web server on this computer
+    :func:`serve` has already put the address that server saw in ``request.client``.
+    """
     return request.client.host if request.client else ""
+
+
+def _declared_size(request: Request) -> int | None:
+    """The request's Content-Length, 0 when it has none, or None when it is not a size."""
+    value = request.headers.get("content-length") or "0"
+    return int(value) if re.fullmatch(r"[0-9]{1,18}", value) else None
 
 
 def article_from_form(article: Mapping[str, Any], form: Mapping[str, str]) -> dict[str, Any]:
@@ -1296,7 +1302,9 @@ def make_desk_app(
             response = PlainTextResponse(
                 "Use GET or POST.\n", status_code=405, headers={"Allow": "GET, POST"}
             )
-        elif int(request.headers.get("content-length") or 0) > MAX_FORM_BYTES:
+        elif (size := _declared_size(request)) is None:
+            response = PlainTextResponse("The Content-Length is not a size.\n", status_code=400)
+        elif size > MAX_FORM_BYTES:
             response = PlainTextResponse("The form is too large.\n", status_code=413)
         elif _cross_site(request):
             response = PlainTextResponse(
@@ -2421,7 +2429,19 @@ def city_desk(
 
 
 def serve(app: FastAPI, port: int = DEFAULT_PORT) -> None:
-    """Run the desk on 127.0.0.1 until Ctrl+C."""
+    """Run the desk on 127.0.0.1 until Ctrl+C.
+
+    Only a web server on this computer is believed about the visitor's address. uvicorn takes the
+    last address in its X-Forwarded-For, the one that server added, not what the caller wrote.
+    """
     import uvicorn
 
-    uvicorn.run(app, host=BIND_HOST, port=port, log_level="warning", log_config=None)
+    uvicorn.run(
+        app,
+        host=BIND_HOST,
+        port=port,
+        log_level="warning",
+        log_config=None,
+        proxy_headers=True,
+        forwarded_allow_ips=BIND_HOST,
+    )

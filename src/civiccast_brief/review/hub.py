@@ -69,6 +69,7 @@ from civiccast_brief.review.web import (
     TEMPLATE_DIR,
     _address,
     _cross_site,
+    _declared_size,
     _redirect,
     _route_path,
     city_desk,
@@ -948,7 +949,9 @@ def make_hub_app(
             response = PlainTextResponse(
                 "Use GET or POST.\n", status_code=405, headers={"Allow": "GET, POST"}
             )
-        elif int(request.headers.get("content-length") or 0) > MAX_FORM_BYTES:
+        elif (size := _declared_size(request)) is None:
+            response = PlainTextResponse("The Content-Length is not a size.\n", status_code=400)
+        elif size > MAX_FORM_BYTES:
             response = PlainTextResponse("The form is too large.\n", status_code=413)
         elif _cross_site(request):
             response = PlainTextResponse(

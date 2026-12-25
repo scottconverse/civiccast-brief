@@ -144,6 +144,9 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   (several with commas). `127.0.0.1` and `localhost` always work and need no setting. The status page
   now refuses other names too, so a web page cannot read it through a name of its own; a status page
   started on another address with `--host` answers to any name, as before.
+- The limit on sign-in tries from one address can no longer be avoided by sending a made-up address
+  in a header, or by sending many tries at once. A request with a broken Content-Length gets a plain
+  refusal instead of a server error.
 - Publish, Unpublish, Kill, and Save on a published item now update the public site about 30 seconds
   later, for every city with a website. Before, a live city's site kept the page until its next
   weekly run. A live city's settings are read from its own `weekly-<city>.ps1`; restart the desk

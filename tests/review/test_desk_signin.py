@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from desk_signin import EMAIL, PASSWORD, signed_in
 from fastapi.testclient import TestClient
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from civiccast_brief.review import auth
+from civiccast_brief.review.hub import make_hub_app
 from civiccast_brief.review.store import ReviewStore
-from civiccast_brief.review.web import make_desk_app
+from civiccast_brief.review.web import MAX_FORM_BYTES, make_desk_app, serve
 
 
 class Clock:
@@ -191,3 +195,83 @@ def test_the_stored_hash_is_better_auth_s_scrypt_format():
         b"correct horse", salt=salt.encode(), n=16384, r=16, p=1, dklen=64, maxmem=2**26
     )
     assert expected.hex() == key
+
+
+def wrong_tries(client: TestClient, app, count: int, headers) -> list[int]:
+    """The answers to ``count`` wrong sign-ins, each for another account."""
+    return [
+        client.post(
+            "/sign-in", data=form(app, email=f"n{n}@example.com"), headers=headers(n)
+        ).status_code
+        for n in range(count)
+    ]
+
+
+def test_a_caller_cannot_change_its_address_with_a_header(store):
+    app = make_desk_app(store)
+    signed_in(app)
+
+    def spoofed(n: int) -> dict[str, str]:
+        return {"CF-Connecting-IP": f"9.9.9.{n}", "X-Forwarded-For": f"8.8.8.{n}"}
+
+    assert wrong_tries(anon(app), app, 11, spoofed) == [401] * 10 + [429]
+
+
+def test_behind_a_web_server_each_visitor_has_its_own_address(store, monkeypatch):
+    """What nginx sends: the caller's own X-Forwarded-For, then the address nginx saw."""
+    app = make_desk_app(store)
+    signed_in(app)
+    served: dict = {}
+    monkeypatch.setattr("uvicorn.run", lambda app, **options: served.update(options))
+    serve(app)
+    assert served["proxy_headers"] is True
+    behind = ProxyHeadersMiddleware(app, trusted_hosts=served["forwarded_allow_ips"])
+    client = TestClient(behind, base_url="https://127.0.0.1", client=("127.0.0.1", 50000))
+
+    one = wrong_tries(client, app, 11, lambda n: {"X-Forwarded-For": f"8.8.8.{n}, 203.0.113.9"})
+    other = wrong_tries(client, app, 1, lambda n: {"X-Forwarded-For": "203.0.113.10"})
+
+    assert one == [401] * 10 + [429]
+    assert other == [401]
+
+
+class SlowDict(dict):
+    """A dict that lets another thread in between a read and the write that follows it."""
+
+    def get(self, key, default=None):
+        value = super().get(key, default)
+        time.sleep(0.02)
+        return value
+
+
+def at_once(count: int, call) -> list:
+    with ThreadPoolExecutor(count) as pool:
+        return list(pool.map(call, range(count)))
+
+
+def test_tries_made_at_once_are_all_counted():
+    throttle = auth.AddressThrottle(3, 300)
+    throttle._hits = SlowDict()
+    waits = at_once(8, lambda _n: throttle.take("9.9.9.9"))
+    assert waits.count(None) == 3
+
+    lockout = auth.AccountLockout(max_attempts=8)
+    lockout._store = SlowDict()
+    at_once(8, lambda _n: lockout.failure(EMAIL))
+    assert lockout.retry_after(EMAIL) is not None
+
+
+@pytest.mark.parametrize("size", ["abc", "-1", "1_0", "1.5", "9" * 5000])
+def test_a_content_length_that_is_not_a_size_is_refused(store, tmp_path, size):
+    for app in (make_desk_app(store), make_hub_app(tmp_path / "hub.db", tmp_path / "cities")):
+        reply = anon(app).get("/sign-in", headers={"Content-Length": size})
+        assert reply.status_code == 400
+        assert "Content-Length" in reply.text
+
+
+def test_a_form_over_the_limit_is_refused_and_one_at_the_limit_is_read(store):
+    client = anon(make_desk_app(store))
+    over = client.get("/sign-in", headers={"Content-Length": str(MAX_FORM_BYTES + 1)})
+    assert over.status_code == 413
+    at_limit = client.get("/sign-in", headers={"Content-Length": str(MAX_FORM_BYTES)})
+    assert at_limit.status_code == 200
