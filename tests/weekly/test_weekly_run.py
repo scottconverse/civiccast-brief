@@ -2511,7 +2511,8 @@ def test_a_run_starts_no_meeting_after_its_time_budget(tmp_path):
     state = json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
     assert state["meetings"]["youtube:oWZpzjzjwnE"]["status"] == "done"
     assert state["meetings"]["youtube:PZPZPZPZPZ1"]["status"] == "done"
-    assert "youtube:OLDEROLDER1" not in state["meetings"]
+    # Still owed: it is tried again even when its date has left the next run's window.
+    assert state["meetings"]["youtube:OLDEROLDER1"]["status"] == "waiting"
     assert any(line.startswith("roundup:") for line in report.lines)
 
 
@@ -2602,7 +2603,7 @@ def test_an_ended_task_stops_the_run_before_the_next_meeting(tmp_path):
     assert not any(step == "site" for step, _ in fake.calls)
     state = json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
     assert state["meetings"]["youtube:oWZpzjzjwnE"]["status"] == "done"
-    assert "youtube:PZPZPZPZPZ1" not in state["meetings"]
+    assert state["meetings"]["youtube:PZPZPZPZPZ1"]["status"] == "waiting"
 
 
 def test_an_ended_task_stops_the_run_before_the_publish(tmp_path):

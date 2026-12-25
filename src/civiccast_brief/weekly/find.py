@@ -32,11 +32,12 @@ so the run reports it instead of passing over it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from functools import partial
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -1069,3 +1070,68 @@ def find_meetings(
         else:
             by_key[key] = replace(held, documents=_chain(held.documents, meeting.documents))
     return sorted(by_key.values(), key=lambda m: (m.day, m.body, m.key)), problems
+
+
+def _channel_of(sources: Sequence[Source], video: str, body: str) -> str:
+    """The channel a video from an earlier run belongs to: the one that corrects it, else the one
+    that lists its body, else the city's first channel. "" when the city has none."""
+    channels = [s for s in sources if s.kind == "youtube"]
+    for source in channels:
+        if any(one.video_id == video for one in source.meeting_corrections):
+            return source.channel_id
+    for source in channels:
+        if body in source.bodies:
+            return source.channel_id
+    return channels[0].channel_id if channels else ""
+
+
+def _with_earlier_videos(
+    list_videos: Callable[[str], Sequence[Any]], earlier: Mapping[str, Sequence[Any]]
+) -> Callable[[str], Sequence[Any]]:
+    """A channel lister that adds the ``earlier`` videos the feed no longer holds."""
+
+    def videos(channel_id: str) -> Sequence[Any]:
+        feed = list(list_videos(channel_id))
+        held = {str(video.video_id) for video in feed}
+        return feed + [v for v in earlier.get(channel_id, ()) if v.video_id not in held]
+
+    return videos
+
+
+def find_again(
+    sources: Sequence[Source],
+    owed: Mapping[str, Mapping[str, Any]],
+    last: date,
+    listers: Listers,
+) -> tuple[list[Found], list[str]]:
+    """The meetings earlier runs left unfinished, listed again, and the sources' problems.
+
+    ``owed`` is meeting key -> its ``weekly-state.json`` entry (title, body, day). The sources are
+    read back to the oldest one's day, and only the owed keys come back, so an old meeting no run
+    ever took up is never started. A channel's public feed holds its 15 newest videos, so a video
+    it dropped is listed from what the state holds.
+    """
+    days = {key: day for key, entry in owed.items() if (day := _day(entry.get("day")))}
+    if not days:
+        return [], []
+    earlier: dict[str, list[Any]] = {}
+    for key, day in days.items():
+        video = key.removeprefix("youtube:")
+        if video == key:
+            continue
+        channel = _channel_of(sources, video, str(owed[key].get("body") or ""))
+        title = str(owed[key].get("title") or "")
+        row = SimpleNamespace(video_id=video, title=title, published=day)
+        earlier.setdefault(channel, []).append(row)
+    if listers.youtube is not None:
+        listers = replace(listers, youtube=_with_earlier_videos(listers.youtube, earlier))
+    found, problems = find_meetings(sources, min(days.values()), last, listers)
+    again: list[Found] = []
+    for meeting in found:
+        if meeting.key not in days:
+            continue
+        if meeting.reason == NO_MEETING_DAY and meeting.body:
+            # A title with no day got its day from another source's listing on the earlier run.
+            meeting = replace(meeting, day=days[meeting.key], reason="")
+        again.append(meeting)
+    return again, problems

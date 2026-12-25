@@ -6,6 +6,15 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Weekly run
 
+- A meeting that failed, was still waiting, or was cut off by the time budget is no longer dropped
+  when its date leaves the run's window. The next runs look for it again, for 21 days after the run
+  that first left it unfinished and at most 3 attempts (waiting is not an attempt). Then the log
+  says `GAVE UP`, with the last problem and how to run it by hand, and the run exits 1. This
+  includes failures already in `weekly-state.json`.
+- A meeting done late goes in the roundup of the week it was done, or in the next one if that week
+  made none.
+- A crash while `weekly-state.json` is being saved no longer damages it. A state file that cannot be
+  read stops the run with a message and is left as it is.
 - A Vimeo meeting's media and caption links are asked for again just before the meeting runs, so a
   long run no longer fails on a link that expired.
 - When the step that adds a story to an episode fails, the finished audio still goes on the site

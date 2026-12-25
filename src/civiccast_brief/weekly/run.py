@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import time
@@ -85,13 +86,23 @@ from civiccast_brief.weekly.docbrief import (
     write_inputs,
 )
 from civiccast_brief.weekly.documents import DOCUMENTS_NAME, write_documents
-from civiccast_brief.weekly.find import NO_VIDEO, Found
+from civiccast_brief.weekly.find import NO_MEDIA, NO_MEETING_DAY, NO_VIDEO, Found
 from civiccast_brief.weekly.worker import AUDIO, CAPTIONS, WorkerFolder, audio_key
 
 Main = Callable[[Sequence[str]], int]
 STATE_NAME = "weekly-state.json"
 ROUNDUP_RETRY_DAYS = 21
 ROUNDUP_MAX_ATTEMPTS = 3
+#: An unfinished meeting is tried for this long after the run that first left it unfinished, and
+#: this many times, even when its date has left the run's window. Then the software gives up.
+MEETING_RETRY_DAYS = 21
+MEETING_MAX_ATTEMPTS = 3
+UNFINISHED = frozenset({"failed", "waiting", "running"})
+GAVE_UP = "gave up"
+NOT_TRIED_REASON = "the run ended before its turn"
+#: A source's answer about a video that can be different on the next run. It does not settle a
+#: meeting that is still unfinished.
+PASSING_REASONS = (NO_MEDIA, NO_MEETING_DAY)
 #: A run starts no new meeting after this long; the rest wait for the next week. The station's
 #: task has a hard limit shorter than this, and a run cut off mid-meeting leaves broken output.
 DEFAULT_TIME_BUDGET_S = 6 * 3600
@@ -260,6 +271,38 @@ def roster_for(city: Path, body: str) -> Path | None:
     return None
 
 
+class StateError(Exception):
+    """``weekly-state.json`` is there and cannot be read; the message says what to do."""
+
+
+def _read_state(path: Path) -> dict[str, Any]:
+    """The saved state. A file that cannot be read is never taken for an empty one: that would
+    run and publish every meeting again."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not all(isinstance(data[part], dict) for part in ("meetings", "roundups")):
+            raise ValueError("its meetings or roundups are not a list of entries")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StateError(
+            f"{path} cannot be read, so nothing was run ({type(exc).__name__}: {exc}). "
+            "The file was left as it is. Put back a good copy of it, then run again; without it "
+            "the software would redo and republish every meeting."
+        ) from exc
+    return data
+
+
+def _replace_file(temp: Path, path: Path) -> None:
+    """Move ``temp`` over ``path``. Windows refuses while another program (the status page) has
+    the file open, so a refusal is tried again for about two seconds."""
+    for _ in range(20):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            time.sleep(0.1)
+    os.replace(temp, path)
+
+
 class State:
     """``weekly-state.json``: one entry per meeting key."""
 
@@ -267,15 +310,116 @@ class State:
         self.path = path
         self.data: dict[str, Any] = {"format": 1, "meetings": {}, "roundups": {}}
         if path.exists():
-            self.data = json.loads(path.read_text(encoding="utf-8"))
+            self.data = _read_state(path)
 
     def meeting(self, key: str) -> dict[str, Any]:
         return self.data["meetings"].setdefault(key, {})
 
     def save(self) -> None:
+        """Write a whole new file beside the state, then swap it in: a crash while writing
+        leaves the last good state."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(self.data, indent=2, ensure_ascii=False) + "\n"
-        self.path.write_text(text, encoding="utf-8", newline="\n")
+        temp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
+        with temp.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        _replace_file(temp, self.path)
+
+
+def _is_unfinished(entry: dict[str, Any]) -> bool:
+    """Whether the software still owes this meeting a run. A live event that had not started is
+    "not run", and is owed like one that waits for its captions."""
+    status = entry.get("status")
+    return status in UNFINISHED or (
+        status == "not run" and entry.get("error") == LIVE_NOT_STARTED_REASON
+    )
+
+
+def _attempts(entry: dict[str, Any]) -> int:
+    """How often the meeting was tried. A failure saved before this was counted is one."""
+    return int(entry.get("attempts", 1 if entry.get("status") == "failed" else 0))
+
+
+def _first_unfinished(entry: dict[str, Any]) -> date | None:
+    """The day of the run that first left the meeting unfinished. An entry saved before this was
+    recorded has only the day of its last run."""
+    try:
+        return date.fromisoformat(str(entry.get("since") or entry.get("week")))
+    except ValueError:
+        return None
+
+
+def owed_meetings(state: State, last: date) -> dict[str, dict[str, Any]]:
+    """Key -> entry of every unfinished meeting a run on ``last`` still tries, wherever its own
+    date is."""
+    owed: dict[str, dict[str, Any]] = {}
+    for key, entry in state.data["meetings"].items():
+        since = _first_unfinished(entry)
+        if (
+            _is_unfinished(entry)
+            and since is not None
+            and since <= last <= since + timedelta(days=MEETING_RETRY_DAYS)
+            and _attempts(entry) < MEETING_MAX_ATTEMPTS
+        ):
+            owed[key] = entry
+    return owed
+
+
+def _mark_owed(entry: dict[str, Any], meeting: Found, last: date) -> None:
+    """Record a meeting this run means to do before its turn comes, so one the time budget, an
+    ended task or a crash cuts off is still owed. An unfinished entry keeps its history."""
+    if not _is_unfinished(entry):
+        entry.pop("attempts", None)
+        entry.update(
+            status="waiting",
+            error=NOT_TRIED_REASON,
+            since=last.isoformat(),
+            week=last.isoformat(),
+        )
+    entry.setdefault("since", entry.get("week") or last.isoformat())
+    entry.update(title=meeting.title, body=meeting.body, day=meeting.day.isoformat())
+
+
+def _begin(state: State, entry: dict[str, Any], meeting: Found, last: date, late: bool) -> None:
+    """Count an attempt and save it before the work starts, so a run killed in the middle still
+    leaves the meeting owed, and still counts."""
+    _mark_owed(entry, meeting, last)
+    entry.update(attempts=_attempts(entry) + 1, week=last.isoformat(), status="running", error="")
+    if late:
+        entry["late"] = True
+    state.save()
+
+
+def _give_up_or_name(
+    report: Report, state: State, in_window: set[str], late: set[str], last: date
+) -> None:
+    """Say so when an unfinished meeting outside the window is given up on, or is not listed.
+
+    One in the window is tried again however often it failed. ``late`` holds the keys this run
+    found again before the window."""
+    owed = owed_meetings(state, last)
+    for key, entry in sorted(state.data["meetings"].items()):
+        since = _first_unfinished(entry)
+        if key in in_window or not _is_unfinished(entry) or since is None or since > last:
+            continue
+        name = f"{entry.get('day') or since} {entry.get('title') or key}"
+        if key not in owed:
+            day = entry.get("day")
+            by_hand = f" To try it by hand: weekly run --first {day} --last {day}." if day else ""
+            report.add(
+                f"GAVE UP: {name}: not done after {_attempts(entry)} attempt(s) since {since}; "
+                f"it will not be tried again. Last problem: {entry.get('error')}.{by_hand}",
+                failed=True,
+            )
+            entry["status"] = GAVE_UP
+            state.save()
+        elif key not in late:
+            report.add(
+                f"{name}: still not done ({entry.get('error')}); not listed by its source now; "
+                f"looked for again until {since + timedelta(days=MEETING_RETRY_DAYS)}"
+            )
 
 
 class Waiting(Exception):
@@ -909,9 +1053,19 @@ def _attempt_roundup(
     return f"{label}: done ({len(meetings)} meetings)", False
 
 
+def _late_and_recent(meeting: dict[str, Any], last: date) -> bool:
+    """Whether a meeting was done after its date left the window, in the last few runs."""
+    if not meeting.get("late"):
+        return False
+    done = date.fromisoformat(meeting["week"])
+    return last - timedelta(days=ROUNDUP_RETRY_DAYS) <= done <= last
+
+
 def run_roundup(steps: Steps, settings: Settings, state: State, last: date) -> str:
     """The roundup of the meetings done in the window that no earlier roundup covered. A meeting
-    posted twice (two videos of one body on one day) counts once. Returns a line for the log."""
+    posted twice (two videos of one body on one day) counts once. A meeting done late counts in
+    the week it was done, or in the next roundup when that week made none: no later run lists it
+    again, so nothing else would carry it over. Returns a line for the log."""
     key = last.isoformat()
     covered = {
         meeting
@@ -924,7 +1078,7 @@ def run_roundup(steps: Steps, settings: Settings, state: State, last: date) -> s
     for meeting_key, m in sorted(state.data["meetings"].items()):
         if (
             m.get("status") != "done"
-            or m.get("week") != key
+            or not (m.get("week") == key or _late_and_recent(m, last))
             or meeting_key in covered
             or m.get("brief")  # a document brief has no audio for the roundup
         ):
@@ -1636,6 +1790,13 @@ class Report:
         self.failed += int(failed)
 
 
+def _can_run(settings: Settings, meeting: Found) -> bool:
+    """Whether a run works on the meeting: it has a video, or it gets a document brief."""
+    return not meeting.reason or (
+        settings.document_briefs and meeting.reason == NO_VIDEO and meeting.documents is not None
+    )
+
+
 def run_week(
     settings: Settings,
     meetings: Sequence[Found],
@@ -1646,6 +1807,7 @@ def run_week(
     time_budget_s: float | None = DEFAULT_TIME_BUDGET_S,
     clock: Callable[[], float] = time.monotonic,
     parent_check: Callable[[], bool] | None = None,
+    late: Sequence[Found] = (),
 ) -> Report:
     """Run every meeting not done yet, the roundup, and the site. One meeting's failure is
     recorded and the run goes on with the next.
@@ -1656,16 +1818,21 @@ def run_week(
     meetings ended done or failed, or none are left. Meetings never tried are left out and not
     recorded in the state. The roundup is skipped, since it would cover meetings not run.
 
+    ``late`` holds the unfinished meetings of earlier runs whose date is before the window
+    (:func:`owed_meetings`); they run first. One that used up its days or attempts is given up
+    on, with a line that counts as a failure.
+
     A run starts no new meeting once ``time_budget_s`` seconds have passed (``None`` for no
-    budget): the meeting is left out of the state, and so is every meeting after it, each with
-    a line. The roundup and the site build still run. With ``parent_check``, a run whose parent
+    budget): the meeting stays "waiting" in the state, and so does every meeting after it, each
+    with a line. The roundup and the site build still run. With ``parent_check``, a run whose parent
     task has ended stops at once: the state is saved, and the roundup and the site build are
     skipped."""
     steps = steps or Steps()
     state = State(settings.work / STATE_NAME)
     report = Report()
     started = clock()
-    selected = list(meetings)
+    selected = [*late, *meetings]
+    late_keys = {meeting.key for meeting in late}
     redo = set(settings.redo)
     if redo:
         # A redo runs only the meeting(s) named, even when the state says they are done.
@@ -1684,12 +1851,17 @@ def run_week(
         ]
         runnable.sort(key=lambda meeting: meeting.day, reverse=True)
         selected = runnable
+    else:
+        for meeting in selected:
+            if _can_run(settings, meeting) and (
+                state.data["meetings"].get(meeting.key, {}).get("status") != "done"
+            ):
+                _mark_owed(state.meeting(meeting.key), meeting, last)
+        state.save()
     counted = 0
     for meeting in selected:
         if limit is not None and counted >= limit:
             break
-        # Look up without creating: a meeting the budget or the ended task leaves untried is
-        # left out of the state, like a meeting --limit never tried, so the next run picks it up.
         entry = state.data["meetings"].get(meeting.key)
         redoing = meeting.video in redo
         # A meeting run before keeps its run, even when it would not be run now: its episode
@@ -1706,12 +1878,7 @@ def run_week(
             continue
         if meeting.reason and not redoing:
             entry = state.meeting(meeting.key)
-            entry.update(title=meeting.title, week=last.isoformat())
-            if (
-                settings.document_briefs
-                and meeting.reason == NO_VIDEO
-                and meeting.documents is not None
-            ):
+            if _can_run(settings, meeting):
                 if parent_check is not None and not parent_check():
                     report.add(STOPPED_LINE, failed=True)
                     state.save()
@@ -1722,6 +1889,7 @@ def run_week(
                         f"{time_budget_s / 3600:g}-hour time budget is used; it runs next week"
                     )
                     continue
+                _begin(state, entry, meeting, last, meeting.key in late_keys)
                 try:
                     run_document_brief(steps, settings, meeting, entry)
                 except BriefSkipped as exc:
@@ -1755,7 +1923,9 @@ def run_week(
                 for line in entry.get("documents", []):
                     report.add(f"{meeting.day} {meeting.title}: {line}")
                 continue
-            entry.update(status="not run", error=meeting.reason)
+            if not (_is_unfinished(entry) and meeting.reason in PASSING_REASONS):
+                entry.update(status="not run", error=meeting.reason)
+            entry.update(title=meeting.title, week=last.isoformat())
             state.save()
             report.add(f"{meeting.day} {meeting.title}: not run: {meeting.reason}")
             continue
@@ -1775,16 +1945,17 @@ def run_week(
             state.data["meetings"][meeting.key] = entry
         else:
             entry = state.meeting(meeting.key)
-        entry.update(title=meeting.title, week=last.isoformat())
+        _begin(state, entry, meeting, last, meeting.key in late_keys)
         try:
             run_meeting(steps, settings, meeting, entry)
         except Waiting as exc:
-            entry.update(status="waiting", error=str(exc))
+            # Nothing was wrong with the meeting, so waiting does not use up an attempt.
+            entry.update(status="waiting", error=str(exc), attempts=_attempts(entry) - 1)
             state.save()
             report.add(f"{meeting.day} {meeting.title}: {exc}")
             continue
         except NotStarted as exc:
-            entry.update(status="not run", error=str(exc))
+            entry.update(status="not run", error=str(exc), attempts=_attempts(entry) - 1)
             state.save()
             report.add(f"{meeting.day} {meeting.title}: not run: {exc}")
             continue
@@ -1808,6 +1979,7 @@ def run_week(
     elif limit is not None:
         report.add("roundup: skipped (--limit)")
     else:
+        _give_up_or_name(report, state, {meeting.key for meeting in meetings}, late_keys, last)
         earliest = last - timedelta(days=ROUNDUP_RETRY_DAYS)
         for key in sorted(state.data["roundups"]):
             entry = state.data["roundups"][key]
