@@ -458,7 +458,8 @@ def _merge_stories(
     """Give an episode the story of its meeting; keep the rest as stories.
 
     The story file is the desk's published article now. An episode keeps the copy it was built
-    with, so an edit published on the desk later reaches the site only through the story.
+    with, so an edit published on the desk later reaches the site only through the story. The story
+    cites its own claims by their place, so they come with it.
     """
     episodes = list(episodes)
     position = {episode.id: index for index, episode in enumerate(episodes)}
@@ -470,7 +471,7 @@ def _merge_stories(
             alone.append(story)
             continue
         merged.append(story.id)
-        episodes[index] = replace(episodes[index], article=story.article)
+        episodes[index] = replace(episodes[index], article=story.article, claims=story.claims)
     alone.sort(key=lambda item: (item.published, item.meeting_date, item.id), reverse=True)
     return episodes, tuple(alone), tuple(sorted(merged))
 

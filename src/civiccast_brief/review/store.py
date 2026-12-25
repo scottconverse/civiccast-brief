@@ -95,6 +95,10 @@ CREATE TABLE IF NOT EXISTS site_changes (
     state TEXT NOT NULL CHECK (state IN ('waiting', 'updating', 'done', 'failed')),
     reason TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS story_evidence (
+    content_hash TEXT PRIMARY KEY,
+    evidence TEXT NOT NULL
+);
 """
 
 
@@ -618,6 +622,7 @@ class ReviewStore:
         recap: str | None = None,
         script: str | None = None,
         article: Mapping[str, Any] | None = None,
+        evidence: Mapping[str, Any] | None = None,
         action: str = "edited",
         note: str = "",
         checks_passed: bool | None = None,
@@ -635,7 +640,8 @@ class ReviewStore:
         The check result and its report are replaced too: a new text has not been through the
         old text's check. Fields left as None keep their value. ``expected_hash`` refuses the save
         if the item changed since the caller read it (a redraft takes a while), and
-        ``expected_status`` if it was published, held or killed since.
+        ``expected_status`` if it was published, held or killed since. ``evidence`` is what a
+        redrafted article rests on; an edit of one keeps it (``evidence_for``).
         """
         with self._connect(write=True) as conn:
             old = self._load(conn, item_id)
@@ -665,6 +671,17 @@ class ReviewStore:
                 kind=old.kind,
                 **new_values,
             )
+            if evidence is not None:
+                conn.execute(
+                    "INSERT OR REPLACE INTO story_evidence VALUES (?, ?)",
+                    (new_hash, _canonical(evidence)),
+                )
+            else:
+                conn.execute(
+                    "INSERT OR IGNORE INTO story_evidence"
+                    " SELECT ?, evidence FROM story_evidence WHERE content_hash = ?",
+                    (new_hash, old.content_hash),
+                )
             if new_hash == old.content_hash:
                 self._record_for_site(conn, old, site)
                 return ContentUpdate(changed=False, previous_status=old.status, status=old.status)
@@ -692,6 +709,15 @@ class ReviewStore:
                 status = "published"
             self._record_for_site(conn, old, site)
         return ContentUpdate(changed=True, previous_status=old.status, status=status)
+
+    def evidence_for(self, content_hash: str) -> dict[str, Any] | None:
+        """The claims ("recap") and findings ("check") a redrafted story rests on, saved with its
+        text. The run folder has only those of the run's own story."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT evidence FROM story_evidence WHERE content_hash = ?", (content_hash,)
+            ).fetchone()
+        return None if row is None else json.loads(row["evidence"])
 
     # ----- state changes --------------------------------------------------------------------
 

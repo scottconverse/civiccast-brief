@@ -24,7 +24,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   record and shows those places to the second model. The "wrong" is taken back only for words that
   hold the disputed figure, date, name or whole vote count: "Item 6, Section 1" does not prove
   "6 to 1". When the finding says what the record has instead ("$300,000"), only the quoted words of
-  that kind are in dispute, not everything the finding quotes.
+  that kind are in dispute, not everything the finding quotes. That goes for amounts, dates and vote
+  counts. A name or a plain number in the finding narrows nothing.
 - A headline over 200 characters, or a line under it over 400, fails the story's own check. The site
   refuses them.
 - What was decided last counts. A grant amended at the meeting from $500,000 to $300,000 was approved
@@ -73,6 +74,10 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - Redraft on the desk does the same check before it says a script's checks passed, and the story's
   check before it says a story's did. A redraft that could not be checked says so. A new
   script that no longer states a fact from the meeting is refused, and nothing is changed.
+- A redrafted story keeps the claims it was written from and its check, in the desk database, and an
+  edit of it keeps them too. Its page showed the evidence of the story it replaced, or the site
+  refused it. An older text with none saved shows only claims it cites itself, never another story's,
+  and a paragraph with none is printed without a source. A vote or quote with none is left out.
 - `script check` and `script repair` take `--city`, for the rosters. Findings are saved in
   `script-check.json` beside the script.
 

@@ -21,7 +21,8 @@ from typing import Any
 from civiccast_brief.review.store import ContentUpdate, DeskItem, ReviewError, ReviewStore
 
 #: Gets the item and the editor's note; returns the new content. For an episode, any of
-#: "recap", "script", "speakers"; for an article, "article". It may add "checks_passed".
+#: "recap", "script", "speakers"; for an article, "article" and the
+#: "evidence" it rests on. It may add "checks_passed".
 Writer = Callable[[DeskItem, str], Mapping[str, Any]]
 
 
@@ -78,7 +79,7 @@ def redraft(
         # so a redraft keeps the run's recap and only changes the script.
         result.pop("recap", None)
     allowed = (
-        {"article", "checks_passed", "checks_note"}
+        {"article", "evidence", "checks_passed", "checks_note"}
         if item.kind == "article"
         else {
             "recap",

@@ -20,13 +20,14 @@ from typing import Any
 
 from civiccast_brief import models
 from civiccast_brief.article import ground
-from civiccast_brief.article.__main__ import _Draft, _trim
+from civiccast_brief.article.__main__ import _cut_too_far, _Draft, _trim
 from civiccast_brief.article.writer import (
     Article,
     ArticleReport,
     article_to_dict,
     caption_windows,
     check_article,
+    cited_recap,
     drop_unsupported,
     load_documents,
     write_article,
@@ -34,7 +35,7 @@ from civiccast_brief.article.writer import (
 from civiccast_brief.meeting import transcript as transcript_mod
 from civiccast_brief.review.store import DeskItem, ReviewError
 from civiccast_brief.script.checker import states_a_fact
-from civiccast_brief.script.recap import Recap, load_recap
+from civiccast_brief.script.recap import Recap, load_recap, recap_to_dict
 from civiccast_brief.script.spoken import (
     CHECK_NAME,
     Records,
@@ -182,11 +183,16 @@ def _story(folder: Path, records: Records, item: DeskItem, note: str, pick: Comp
         draft, report = judged(draft)
         # A headline, dek or lead the record does not back is no small cut.
         report.issues.extend(draft.check.top_issues(whole.article))
+        report.issues.extend(_cut_too_far(whole.article, draft.article))
     article = draft.article
     if not article.paragraphs:
         raise ReviewError("every paragraph of the new draft failed the check; nothing was changed")
     return {
         "article": article_to_dict(article),
+        "evidence": {
+            "recap": recap_to_dict(cited_recap(recap, article)),
+            "check": draft.check.to_json(),
+        },
         "checks_passed": report.passed,
         "checks_note": report.render(),
     }

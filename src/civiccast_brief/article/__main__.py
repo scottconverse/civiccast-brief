@@ -797,12 +797,7 @@ class _StageCheck:
             draft, dropped = _trim(draft, self._cut, self._read)
             report = self.check(draft)
             report.issues.extend(draft.check.top_issues(before))
-        if not keeps_headline(before, draft.article):
-            report.issues.append(
-                Issue("headline", "lost_support", "the repair dropped what it is about")
-            )
-        if not _enough_left(before, draft.article):
-            report.issues.append(Issue("story", "too_short", "too little is left to print"))
+        report.issues.extend(_cut_too_far(before, draft.article))
         return draft, report, dropped
 
     def _cut(self, draft: _Draft) -> tuple[Article, Dropped]:
@@ -855,6 +850,16 @@ def _enough_left(before, after) -> bool:
     """Whether a cut story is still a story, and not one paragraph left out of many."""
     least = MIN_REPAIRED_PARAGRAPHS if after.brief or len(before.paragraphs) > 2 else 1
     return len(after.paragraphs) >= least
+
+
+def _cut_too_far(before, after) -> list[Issue]:
+    """Why the story left after a cut may not be printed as the story it was."""
+    out = []
+    if not keeps_headline(before, after):
+        out.append(Issue("headline", "lost_support", "the repair dropped what it is about"))
+    if not _enough_left(before, after):
+        out.append(Issue("story", "too_short", "too little is left to print"))
+    return out
 
 
 def _repaired_roundup(judge: _StageCheck, stories, draft: _Draft, report):

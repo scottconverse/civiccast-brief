@@ -254,6 +254,17 @@ def test_one_bad_story_file_costs_that_story_and_never_the_site(tmp_path: Path, 
     assert "left out stories/bad.json: " in capsys.readouterr().out
 
 
+def test_a_story_with_its_own_claims_brings_them_to_its_episode(tmp_path: Path) -> None:
+    episodes = _episodes(tmp_path, story_id="2026-10-20-example-council")
+    path = episodes / "stories" / "2026-10-20-example-council.json"
+    data = json.loads(path.read_text("utf-8"))
+    for claim in data["recap"]["claims"]:
+        claim["text"] = f"Redrafted: {claim['text']}"
+    path.write_text(json.dumps(data), "utf-8")
+    [episode] = [e for e in load_site_input(episodes).episodes if e.id == data["id"]]
+    assert all(claim.text.startswith("Redrafted: ") for claim in episode.claims)
+
+
 def test_one_bad_story_inside_an_episode_costs_that_story_only(tmp_path: Path) -> None:
     episodes = tmp_path / "episodes"
     shutil.copytree(FIXTURES, episodes)

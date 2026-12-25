@@ -751,26 +751,39 @@ def _states(text: str, term: str) -> bool:
 _PLACE = re.compile(r"\b\d+:\d\d(?::\d\d)?\b|\b(?:page|item) \d+", re.IGNORECASE)
 
 
-def _kind(term: str) -> str:
-    if not term[0].isdigit():
-        return "date" if _MONTH_DAY.match(term) else "name"
-    return "tally" if _TALLY.fullmatch(term) else "number"
+def _kind(term: str, text: str) -> str:
+    """What sort of fact ``term`` is in ``text``, or "" for a name or a bare number: those can be
+    about anything."""
+    if _MONTH_DAY.match(term):
+        return "date"
+    if _TALLY.fullmatch(term):
+        return "tally"
+    return "money" if re.search(rf"\${re.escape(term)}(?![,.]?\d)", text) else ""
+
+
+def _replaced(quoted: str, instead: str) -> list[str]:
+    """The quoted terms the finding gives another date, tally or amount for. None when it brings
+    in anything else, such as a name: what it is about is then not certain."""
+    new = [term for term in _EXACT.findall(instead) if not _states(quoted, term)]
+    kinds = {_kind(term, instead) for term in new}
+    if "" in kinds:
+        return []
+    said = spoken_to_digits(quoted)
+    terms = [term for term in exact_terms(quoted) if _kind(term, said) in kinds]
+    return [term for term in terms if not _states(instead, term)]
 
 
 def _disputed(wrong: Line, record: MeetingRecord) -> list[str]:
     """What a wrong finding is about: the numbers, tallies, dates and names it quotes from the
-    line. When it says what the record has instead ("$300,000"), only the quoted ones of that kind:
-    a finding can quote the whole line. When it quotes none of the line's words, every number and
-    date of the line that its own proof and the header lack."""
+    line. When it gives another date, tally or amount instead ("$300,000"), only the quoted ones of
+    that kind: a finding can quote the whole line. When it quotes none of the line's words, every
+    number and date of the line that its own proof and the header lack."""
     line = _Said(wrong.text)
     quoted = [words for words in _QUOTED.findall(wrong.problem) if line.holds(words)]
     if quoted:
-        terms = exact_terms(" . ".join(quoted))
+        words = " . ".join(quoted)
         rest = _QUOTED.sub(lambda q: " . " if line.holds(q[1]) else f" {q[1]} ", wrong.problem)
-        instead = _PLACE.sub(" . ", rest)
-        kinds = {_kind(term) for term in exact_terms(instead)}
-        about = [t for t in terms if _kind(t) in kinds and not _states(instead, t)]
-        return about or terms
+        return _replaced(words, _PLACE.sub(" . ", rest)) or exact_terms(words)
     known = f"{record.header}\n{wrong.proof}"
     numbers = [term for term in exact_terms(wrong.text) if term[-1].isdigit()]
     return [term for term in numbers if not _states(known, term)]

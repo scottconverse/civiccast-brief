@@ -1155,6 +1155,12 @@ def test_a_second_look_undoes_a_wrong_only_with_the_disputed_words(
         # What the finding says instead names no kind of term, so all it quotes is disputed.
         ("it failed", "library grant at $500,000", "wrong"),
         ("page 3 at 1:20:00 says it failed", "library grant at $500,000", "wrong"),
+        # A number word or a count is no other amount, and a name may be anyone's.
+        ("the record says one other person got it", "library grant at $500,000", "wrong"),
+        ("30 people said it was $300,000", "library grant at $500,000", "wrong"),
+        ("2 speakers said it failed", "library grant at $500,000", "wrong"),
+        ("the Planning Commission denied it", "library grant at $500,000", "wrong"),
+        ("the record says 300,000", "library grant at $500,000", "wrong"),
     ],
 )
 def test_a_proof_need_hold_only_what_the_finding_is_about(problem, proof, verdict) -> None:
