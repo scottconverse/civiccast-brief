@@ -377,6 +377,18 @@ def test_a_failed_deepseek_fallback_keeps_the_usage_limit_reason(tmp_path):
     assert "ollama is not running" in str(caught.value)
 
 
+def test_a_cut_off_deepseek_fallback_is_still_a_cut_off(tmp_path):
+    def chat(prompt, *, model):
+        raise llm.ModelCutOff("model answer hit the output cap")
+
+    complete = M.claude_complete("claude-opus-5-5", runner=FakeRunner(limit_json(), 1), chat=chat)
+    with pytest.raises(llm.ModelCutOff) as caught:
+        complete("p")
+    # Callers that catch a failed model call still catch it, and it still says why.
+    assert isinstance(caught.value, M.ModelCallError)
+    assert "reason=usage_limit" in str(caught.value)
+
+
 def test_after_a_usage_limit_later_calls_skip_claude_until_reset(tmp_path):
     M.note_usage_limit(LIVE_LIMIT)
     assert M.claude_skipped()

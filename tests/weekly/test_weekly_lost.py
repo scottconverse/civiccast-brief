@@ -22,6 +22,7 @@ from test_weekly_run import (
     _settings,
 )
 
+from civiccast_brief.meeting.capture import LIVE_NOT_STARTED_REASON
 from civiccast_brief.sources import Source
 from civiccast_brief.weekly import __main__ as cli
 from civiccast_brief.weekly import run as weekly
@@ -210,6 +211,21 @@ def test_a_meeting_is_tried_for_21_days_after_it_was_first_unfinished(
     if not runs:
         assert "script write failed (no script was written)" in out
         assert "--first 2026-12-18 --last 2026-12-18" in out
+
+
+def test_a_live_event_that_never_aired_is_dropped_once_and_is_not_a_failure(
+    tmp_path, monkeypatch, capsys
+):
+    entry = _old_failure(status="not run", error=LIVE_NOT_STARTED_REASON, done=["roster"])
+    _write_state(tmp_path / "work", {PARKS_KEY: entry})
+    outcomes = []
+    for last in ("2027-01-16", "2027-01-23"):
+        code, ran, _ = _run_cli(tmp_path, monkeypatch, [PARKS_VIDEO], last)
+        out = capsys.readouterr().out
+        assert "GAVE UP" not in out
+        outcomes.append((code, ran, [line for line in out.splitlines() if "Parks" in line]))
+    line = f"2026-12-18 {PARKS_TITLE}: dropped: the live event never aired"
+    assert outcomes == [(0, [], [line]), (0, [], [])]
 
 
 def test_a_run_over_earlier_dates_neither_retries_nor_gives_up_on_a_later_failure(

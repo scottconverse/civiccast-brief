@@ -99,6 +99,7 @@ MEETING_RETRY_DAYS = 21
 MEETING_MAX_ATTEMPTS = 3
 UNFINISHED = frozenset({"failed", "waiting", "running"})
 GAVE_UP = "gave up"
+NEVER_AIRED_REASON = "the live event never aired"
 NOT_TRIED_REASON = "the run ended before its turn"
 #: A source's answer about a video that can be different on the next run. It does not settle a
 #: meeting that is still unfinished.
@@ -395,7 +396,8 @@ def _begin(state: State, entry: dict[str, Any], meeting: Found, last: date, late
 def _give_up_or_name(
     report: Report, state: State, in_window: set[str], late: set[str], last: date
 ) -> None:
-    """Say so when an unfinished meeting outside the window is given up on, or is not listed.
+    """Say so when an unfinished meeting outside the window is given up on, or is not listed. A
+    live event that never aired is dropped with a plain line: nothing failed.
 
     One in the window is tried again however often it failed. ``late`` holds the keys this run
     found again before the window."""
@@ -405,7 +407,11 @@ def _give_up_or_name(
         if key in in_window or not _is_unfinished(entry) or since is None or since > last:
             continue
         name = f"{entry.get('day') or since} {entry.get('title') or key}"
-        if key not in owed:
+        if key not in owed and entry.get("error") == LIVE_NOT_STARTED_REASON:
+            report.add(f"{name}: dropped: {NEVER_AIRED_REASON}")
+            entry["error"] = NEVER_AIRED_REASON
+            state.save()
+        elif key not in owed:
             day = entry.get("day")
             by_hand = f" To try it by hand: weekly run --first {day} --last {day}." if day else ""
             report.add(

@@ -295,6 +295,30 @@ def test_the_second_ask_keeps_every_vote_and_amount_even_past_its_size():
     assert main_claims(recap) == recap
 
 
+def test_the_smaller_second_ask_runs_when_the_backup_for_claude_is_cut_off(tmp_path, monkeypatch):
+    from civiccast_brief import models
+    from civiccast_brief.script import cli
+
+    recap, _said = _long_recap(278)
+    path = tmp_path / "recap.json"
+    save_recap(recap, path)
+    asked = []
+
+    def chat(prompt, *, model):
+        asked.append(len(json.loads(prompt[prompt.rindex("may use):") + len("may use):") :])))
+        if len(asked) == 1:
+            raise llm.ModelCutOff("model answer hit the output cap")
+        return _short_answer(), None
+
+    def signed_out(command, prompt, env):
+        return 1, json.dumps({"is_error": True, "result": "Not logged in"}), ""
+
+    complete = models.claude_complete("claude-opus-5-5", runner=signed_out, chat=chat)
+    monkeypatch.setattr(cli, "_writer", lambda args, recap: lambda prompt: complete(prompt)[0])
+    main(["write", "--recap", str(path), "--out", str(tmp_path / "script.txt")])
+    assert asked == [278, 60]
+
+
 def test_cli_write_still_fails_after_a_second_cutoff(tmp_path, monkeypatch, capsys):
     from civiccast_brief.script import cli
 

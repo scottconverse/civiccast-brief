@@ -10,7 +10,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   when its date leaves the run's window. The next runs look for it again, for 21 days after the run
   that first left it unfinished and at most 3 attempts (waiting is not an attempt). Then the log
   says `GAVE UP`, with the last problem and how to run it by hand, and the run exits 1. This
-  includes failures already in `weekly-state.json`.
+  includes failures already in `weekly-state.json`. A scheduled live event that never aired is
+  dropped with one plain line instead, and is not a failure.
 - A meeting done late goes in the roundup of the week it was done, or in the next one if that week
   made none.
 - A crash while `weekly-state.json` is being saved no longer damages it. A state file that cannot be
@@ -24,7 +25,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 - When the script answer runs past the model's output limit, the second try gives the model at most
   60 of the recap's claims (more only when votes and dollar amounts alone are more) and asks for a
-  shorter script. Before, it sent every claim again and could fail the same way.
+  shorter script. Before, it sent every claim again and could fail the same way. This also works
+  when DeepSeek is standing in for Claude.
 - The script check now reads questions: one that carries a name, a number or a fact needs a claim.
 - A name or number in a chapter title must be in that chapter's claims. A title that fails is
   replaced with the topic of one of those claims.

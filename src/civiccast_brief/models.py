@@ -119,6 +119,11 @@ class ModelCallError(RuntimeError):
     """The model ran but gave no usable answer."""
 
 
+class BackupCutOff(ModelCallError, llm.ModelCutOff):
+    """The backup for Claude hit its output cap. It is a cut-off too, so a caller that asks again
+    for less does so whichever model answered."""
+
+
 @dataclass(frozen=True)
 class ModelReceipt:
     provider: str
@@ -415,7 +420,8 @@ def _deepseek_fallback(
         text, receipt = ollama_complete(llm.DEFAULT_MODEL, chat=chat, task=task, body=body)(prompt)
     except Exception as exc:
         cause = f" (Claude said: {original.strip()[-300:]})" if original.strip() else ""
-        raise ModelCallError(
+        error = BackupCutOff if isinstance(exc, llm.ModelCutOff) else ModelCallError
+        raise error(
             f"the DeepSeek fallback from Claude (reason={reason}) also failed{cause}: {exc}"
         ) from exc
     detail = f"fallback_from=claude:{model} reason={reason}"
