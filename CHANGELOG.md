@@ -12,26 +12,49 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   document pages and recorded votes, and must copy the words that prove each one.
 - What code checks: the copied words are in the record that model was shown. The desk's own labels
   and notes never count, and the meeting header and the list of names count only for a line that
-  says no more than who and when. What the model judges: that those words prove the line. Code does
-  not check that judgment.
-- A line is judged where it stands: a sentence with its paragraph and the one before it, the headline
-  with the line under it. When a cut or a move gives a line new neighbours it is read again, so "It
-  passed 6 to 1." cannot come to be about something else.
+  says no more than who and when. A line that only says a record was not available ("Official minutes
+  were not available for this story.") is answered by code, from the files the desk held. What the
+  model judges: that the copied words prove the line. Code does not check that judgment.
+- A line is judged where it stands: a sentence with everything its section prints before it (the last
+  4,000 characters, with a note of how much is left out), the headline with the line under it. When a
+  cut or a move changes that text the line is read again, so "It passed 6 to 1." cannot come to be
+  about something else. A line whose "it" or "the motion" is not clear there is refused.
 - What a person said at the meeting is a fact only as "a resident said". The flat statement is
   refused unless the record states it another way.
-- A sentence the record does not back goes back to the writer once, with the exact words that fail.
-  If it is still there, only that sentence is cut, and the rest is read again without it. If it is in
-  the headline, the line under it or the first paragraph, the story is held and the desk says why. So
-  is a story of more than two paragraphs with only one left.
-- When the checking model cannot be reached, or cannot answer about a line, the story is held as
-  "could not be checked", not as wrong. The weekly run tries it again like any unfinished meeting: for
-  21 days and at most 3 attempts. It then cuts what fails and publishes the story if it passes.
+- A story that fails its check is written a second time, and the writer is told the exact words that
+  fail. If neither draft passes, every sentence that fails is cut, and what is left is read again
+  until nothing more fails. A whole paragraph goes when no sentence of it stands, and so does a
+  heading or the line under the headline. The story is held, and the desk says why, when the fault is
+  in the headline, the line under it or the first paragraph, when a story of more than two paragraphs
+  has only one left, or when the cutting takes too many calls.
+- When the checking model cannot be reached, does not answer in time or cannot answer about a line,
+  the story is held as "could not be checked", not as wrong, and the writer is not asked again. The
+  weekly run tries it again like any unfinished meeting: in every run while its date is in the run's
+  window. After that it is tried only until 21 days from the first run that left it unfinished, and
+  only if it has had fewer than 3 attempts, the ones in the window included. A later try cuts what
+  fails and publishes the story if it passes.
+- A person's Publish still wins. A held story published on the desk goes to the site whole. A
+  paragraph the record does not back is printed there without a source link.
 - The evidence printed with a story now shows the record's words, not the writer's. Every finding is
   saved in `story-check.json` beside the story.
 - The weekly roundup uses the same check: older stories are read before they go in, and so is its
   title.
 - A source line that calls a packet an agenda, gives the document's address, or says "document, page
   2" now links to the right pages.
+
+### Audio scripts
+
+- Every line and chapter title of a script that passes the older checks is now read by the same second
+  model against the same record as the story. Those checks could not see "voted down" said of a motion
+  that passed, or a note about writing the script spoken on air. A greeting, a sign-off, a short
+  reaction or a plain question may state no fact, but only when the line cites no claim.
+- A line that fails goes back to the script writer with its words and the record's. What still fails
+  is cut, and the rest is read again. A script whose intro or sign-off fails is not used.
+- A roundup's line is read against the records of the meetings it cites.
+- When a script could not be checked, `script write`, `check` and `repair` exit 4. The weekly run does
+  not ask for another script then; the meeting is unfinished and tried again.
+- `script check` and `script repair` take `--city`, for the rosters. Findings are saved in
+  `script-check.json` beside the script.
 
 ### Weekly run
 

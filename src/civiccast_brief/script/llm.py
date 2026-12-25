@@ -33,6 +33,10 @@ class ModelCutOff(ModelError):
     """The answer hit the output cap and is incomplete."""
 
 
+class ModelTimeout(ModelError):
+    """The server took the call and did not answer in time."""
+
+
 class ModelUnreachable(ModelError):
     """No model server answered: Ollama is not running or the address is wrong.
 
@@ -47,6 +51,11 @@ def _is_unreachable(exc: BaseException) -> bool:
         return True
     text = str(reason).lower()
     return "refused" in text or "unreachable" in text or "no connection could be made" in text
+
+
+def _failed(exc: BaseException) -> ModelError:
+    slow = isinstance(getattr(exc, "reason", exc), TimeoutError)
+    return (ModelTimeout if slow else ModelError)(f"model call failed: {exc}")
 
 
 @dataclass(frozen=True)
@@ -71,7 +80,7 @@ def read_stream(
     final: dict = {}
     for raw in lines:
         if time.monotonic() - started > total_timeout:
-            raise ModelError(f"model call ran over {total_timeout:.0f}s")
+            raise ModelTimeout(f"model call ran over {total_timeout:.0f}s")
         line = raw.strip()
         if not line:
             continue
@@ -123,10 +132,10 @@ def chat(
             raise ModelUnreachable(
                 f"model server unreachable at {url} (ollama, model {model}): {exc.reason}"
             ) from exc
-        raise ModelError(f"model call failed: {exc}") from exc
+        raise _failed(exc) from exc
     except (OSError, ValueError) as exc:
         if _is_unreachable(exc):
             raise ModelUnreachable(
                 f"model server unreachable at {url} (ollama, model {model}): {exc}"
             ) from exc
-        raise ModelError(f"model call failed: {exc}") from exc
+        raise _failed(exc) from exc

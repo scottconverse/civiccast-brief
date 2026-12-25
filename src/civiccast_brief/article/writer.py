@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1170,20 +1170,63 @@ def _check_who(
             )
 
 
-def paragraph_context(before: str, text: str) -> str:
-    """The printed text a paragraph's lines are read in: the paragraph before it, then itself."""
-    return f"{before}\n\n{text}" if before else text
+#: How much of a section's earlier text a line is read with.
+CONTEXT_CHARS = 4_000
 
 
-def heading_context(section: Section) -> str:
-    """A section heading is read with the paragraph under it."""
-    first = section.paragraphs[0].text if section.paragraphs else ""
-    return paragraph_context(section.heading or "", first)
+def reading_context(before: Sequence[str], text: str) -> str:
+    """The text a part is read in: what is printed before it, then itself.
+
+    Text past ``CONTEXT_CHARS`` is left out and counted. The count changes with every cut above, so
+    a part never keeps a finding made while other words stood before it."""
+    earlier = "\n\n".join(before)
+    if len(earlier) > CONTEXT_CHARS:
+        shown = earlier[-CONTEXT_CHARS:].split(" ", 1)[-1]
+        left_out = len(earlier) - len(shown)
+        note = f"[{left_out} characters of this section's earlier text are not shown]"
+        earlier = f"{note} {shown}"
+    return f"{earlier}\n\n{text}" if earlier else text
 
 
-def top_context(article: Article) -> str:
-    """The headline and the dek are read together."""
-    return paragraph_context(article.headline, article.dek) if article.dek else article.headline
+@dataclass(frozen=True)
+class Part:
+    """One printed part of a story, with the text it is read in."""
+
+    #: "paragraph", "heading", "headline" or "dek".
+    kind: str
+    where: str
+    text: str
+    context: str
+    #: The section it is in, and the paragraph it is. None for the headline and the dek.
+    section: Section | None = None
+    paragraph: Paragraph | None = None
+
+
+def printed_parts(article: Article) -> Iterator[Part]:
+    """Every part of the story in the order the check reports them.
+
+    A paragraph is read with all of its section printed before it, the heading too. A section
+    without a heading reads on from the one before. A heading is read with the paragraph under
+    it, and the headline with the dek."""
+    number = 0
+    before: list[str] = []
+    for s_no, section in enumerate(article.sections, 1):
+        if section.heading:
+            before = [section.heading]
+        for paragraph in section.paragraphs:
+            number += 1
+            context = reading_context(before, paragraph.text)
+            where = f"paragraph {number}"
+            yield Part("paragraph", where, paragraph.text, context, section, paragraph)
+            before.append(paragraph.text)
+        if section.heading:
+            first = section.paragraphs[0].text if section.paragraphs else ""
+            context = reading_context([section.heading], first)
+            yield Part("heading", f"section {s_no} heading", section.heading, context, section)
+    top = reading_context([article.headline], article.dek) if article.dek else article.headline
+    yield Part("headline", "headline", article.headline, top)
+    if article.dek:
+        yield Part("dek", "dek", article.dek, top)
 
 
 def _check_text(
@@ -1465,6 +1508,19 @@ def _page_citation_issues(article: Article) -> list[Issue]:
     return issues
 
 
+def _cited_by(article: Article, part: Part) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The claims and pages a part rests on: its own, its section's, or the whole story's."""
+    if part.paragraph is not None:
+        return part.paragraph.claim_ids, part.paragraph.page_ids
+    if part.section is None:
+        return article.cited, article.cited_pages
+    paragraphs = part.section.paragraphs
+    return (
+        tuple(dict.fromkeys(i for p in paragraphs for i in p.claim_ids)),
+        tuple(dict.fromkeys(i for p in paragraphs for i in p.page_ids)),
+    )
+
+
 def check_article(
     recap: Recap,
     article: Article,
@@ -1483,71 +1539,16 @@ def check_article(
     be one it found in the record."""
     report = ArticleReport(article=article)
     issues = report.issues
-    number = 0
-    before = ""
-    for s_no, section in enumerate(article.sections, 1):
-        section_ids: dict[str, None] = {}
-        section_pages: dict[str, None] = {}
-        for paragraph in section.paragraphs:
-            number += 1
-            _check_text(
-                f"paragraph {number}",
-                paragraph.text,
-                paragraph.claim_ids,
-                recap,
-                issues,
-                windows,
-                paragraph.page_ids,
-                pages,
-                speakers,
-                people,
-                record,
-                skill_evidence=skill_evidence,
-                grounding=grounding,
-                context=paragraph_context(before, paragraph.text),
-            )
-            before = paragraph.text
-            section_ids.update(dict.fromkeys(paragraph.claim_ids))
-            section_pages.update(dict.fromkeys(paragraph.page_ids))
-        if section.heading and not skill_evidence:
-            _check_text(
-                f"section {s_no} heading",
-                section.heading,
-                tuple(section_ids),
-                recap,
-                issues,
-                windows,
-                tuple(section_pages),
-                pages,
-                speakers,
-                people,
-                record,
-                skill_evidence=skill_evidence,
-            )
-        elif section.heading and grounding is not None:
-            where, context = f"section {s_no} heading", heading_context(section)
-            issues.extend(grounding.issues(where, section.heading, context))
-    cited, cited_pages = article.cited, article.cited_pages
-    _check_text(
-        "headline",
-        article.headline,
-        cited,
-        recap,
-        issues,
-        windows,
-        cited_pages,
-        pages,
-        speakers,
-        people,
-        record,
-        skill_evidence=skill_evidence,
-        grounding=grounding,
-        context=top_context(article),
-    )
-    if article.dek:
+    for part in printed_parts(article):
+        if part.kind == "heading" and skill_evidence:
+            # The skill's heading cites nothing: only the second reader judges it.
+            if grounding is not None:
+                issues.extend(grounding.issues(part.where, part.text, part.context))
+            continue
+        cited, cited_pages = _cited_by(article, part)
         _check_text(
-            "dek",
-            article.dek,
+            part.where,
+            part.text,
             cited,
             recap,
             issues,
@@ -1559,7 +1560,7 @@ def check_article(
             record,
             skill_evidence=skill_evidence,
             grounding=grounding,
-            context=top_context(article),
+            context=part.context,
         )
     for v_no, vote in enumerate(article.votes, 1):
         _check_vote(f"vote {v_no}", vote, recap, issues, windows, speakers, people, record)
@@ -1731,13 +1732,13 @@ def drop_unsupported(
         )
         return bool(issues)
 
+    parts = iter(printed_parts(article))
     sections = []
-    before = ""
     for section in article.sections:
         kept = []
         for paragraph in section.paragraphs:
             cited, cited_pages = paragraph.claim_ids, paragraph.page_ids
-            context, before = paragraph_context(before, paragraph.text), paragraph.text
+            context = next(parts).context
             if document_brief and not paragraph.page_ids:
                 dropped.paragraphs.append(paragraph)
                 continue
@@ -1762,18 +1763,19 @@ def drop_unsupported(
                 kept.append(replace(paragraph, text=whole))
             else:
                 dropped.paragraphs.append(paragraph)
+        heading = section.heading
+        context = next(parts).context if heading else ""
         if not kept:
             continue
-        heading = section.heading
         ids = tuple(dict.fromkeys(i for p in kept for i in p.claim_ids))
         page_ids = tuple(dict.fromkeys(i for p in kept for i in p.page_ids))
-        context = heading_context(section)
         if headings and heading and fails("heading", heading, ids, page_ids, context):
             dropped.texts.append(heading)
             heading = None
         sections.append(Section(heading=heading, paragraphs=tuple(kept)))
     out = replace(article, sections=tuple(sections))
-    if out.dek and fails("dek", out.dek, out.cited, out.cited_pages, top_context(out)):
+    top = next(parts).context
+    if out.dek and fails("dek", out.dek, out.cited, out.cited_pages, top):
         dropped.texts.append(out.dek)
         out = replace(out, dek="")
     votes, quotes = [], []

@@ -902,9 +902,11 @@ def _list(check: _Checker, data: dict[str, Any], key: str) -> list[Any]:
 
 
 def _cites(
-    check: _Checker, paragraph: dict[str, Any], label: str, claim_count: int
+    check: _Checker, paragraph: dict[str, Any], label: str, claim_count: int, by_person: bool
 ) -> tuple[ArticleCite, ...]:
     raw = paragraph.get("cites")
+    if by_person and raw == []:
+        return ()
     if not isinstance(raw, list) or not raw:
         check.fail(f"{label}.cites", "must list at least one claim")
         return ()
@@ -958,6 +960,7 @@ def _sections(check: _Checker, raw: dict[str, Any], claim_count: int) -> tuple[A
     if not isinstance(items, list) or not items:
         check.fail("sections", "must be a list with at least one section")
         return ()
+    by_person = raw.get("published_by_person") is True
     sections: list[ArticleSection] = []
     for s_index, section in enumerate(items, start=1):
         label = f"sections[{s_index}]"
@@ -979,7 +982,7 @@ def _sections(check: _Checker, raw: dict[str, Any], claim_count: int) -> tuple[A
                 check.fail(p_label, "must be an object")
                 continue
             text = check.text(paragraph, "text", limit=4000)
-            cites = _cites(check, paragraph, p_label, claim_count)
+            cites = _cites(check, paragraph, p_label, claim_count, by_person)
             pages = _pages(check, paragraph, p_label)
             paragraphs.append(ArticleParagraph(text=text, cites=cites, pages=pages))
         sections.append(
@@ -1033,7 +1036,8 @@ def _quotes(check: _Checker, raw: dict[str, Any]) -> tuple[ArticleQuote, ...]:
 
 
 def _article(check: _Checker, data: dict[str, Any], claim_count: int) -> Article | None:
-    """The optional written story. Every paragraph must cite claims that are in recap.claims."""
+    """The optional written story. Every paragraph must cite claims that are in recap.claims, except
+    in a story a person published: one the record does not back has none to cite."""
     if data.get("article") is None:
         return None
     raw = data["article"]

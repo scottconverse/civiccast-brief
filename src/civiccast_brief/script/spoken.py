@@ -8,7 +8,7 @@ Every spoken line and chapter title is read. A line may be found to state no fac
 pattern check lets it stand without a claim: a short reaction or question that cites none, and the
 intro and the outro. A line that cites a claim says it states a fact, so it must be proven.
 
-A line is read with the two lines before it in its chapter, a title with the line under it, and the
+A line is read with every line before it in its chapter, a title with the line under it, and the
 intro and the outro alone. The
 findings are saved beside the script, so a later step asks only about lines in a new place.
 """
@@ -22,6 +22,8 @@ from pathlib import Path
 
 from civiccast_brief.article import ground
 from civiccast_brief.article.meeting_files import meeting_record
+from civiccast_brief.article.writer import reading_context
+from civiccast_brief.meeting.roster import Roster
 from civiccast_brief.script.checker import (
     Issue,
     chapter_claims,
@@ -35,10 +37,9 @@ CHECK_NAME = "script-check.json"
 #: Beside a roundup's recap: its meetings' recap files, in the order of the claims' "m1-", "m2-".
 MEETINGS_NAME = "roundup-meetings.json"
 UNCHECKED = "unchecked"
-#: Spoken lines before a line that its context holds.
-LINES_BEFORE = 2
-#: How often a cut script is read again. Past this, a line in a new place is cut unread.
-CUT_ROUNDS = 3
+#: A cut script is read again until nothing more fails. One that takes more than this many times its
+#: own lines fails as it is.
+CUT_READS = 6
 #: Several meetings' captions in one record: each meeting's times start this much later.
 MEETING_SECONDS = 10 * 3600
 
@@ -137,7 +138,7 @@ def _parts(recap: Recap, lines: list[ScriptLine]) -> list[tuple[ground.Block, tu
             context = f"{line.text}\n\n{under}"
         else:
             cited = [known[i] for i in line.claim_ids if i in known]
-            context = "\n\n".join([*([] if frame else before[-LINES_BEFORE:]), line.text])
+            context = reading_context([] if frame else before, line.text)
             before.append(line.text)
         ids = tuple(claim.id for claim in cited)
         meetings = _meeting_numbers(ids) if recap.video_id == ROUNDUP_ID else ()
@@ -173,7 +174,7 @@ class SpokenCheck:
         for meetings, blocks in unread.items():
             try:
                 record = self.records.of(meetings)
-            except (OSError, ValueError, IndexError) as exc:
+            except (OSError, ValueError, TypeError, IndexError) as exc:
                 self.problem = f"the meeting's own record could not be read: {exc}"
                 return
             found = ground.check_claims(blocks, record, reader, log=_log, guide=GUIDE)
@@ -226,24 +227,24 @@ def cut_unbacked(
     lines: list[ScriptLine],
     check: SpokenCheck,
     passes: Callable[[list[ScriptLine]], bool],
-    roster=None,
+    roster: Roster | None = None,
 ) -> tuple[list[ScriptLine], list[ScriptLine]]:
-    """Cut the lines the record does not back, reading what is left in its new place each time.
-    Stops as it is when a line stays unread, when the pattern check fails, and when only the intro
-    or the outro is left to blame: they are never cut, so the script fails. Returns (kept lines,
-    dropped lines)."""
+    """Cut the lines the record does not back until none is left, reading the rest in its new
+    place each time. A title is given another name in the first round only, and is cut in a later
+    one, so this ends.
+
+    Stops as it is when a line stays unread, when the pattern check fails, past ``CUT_READS``, and
+    when only the intro or the outro is left to blame: they are never cut, so the script fails.
+    Returns (kept lines, dropped lines)."""
     dropped: list[ScriptLine] = []
-    rounds = 0
+    most = len(check.found.lines) + (CUT_READS + 1) * len(lines)
+    retitle = True
     while passes(lines):
-        reading = rounds < CUT_ROUNDS
-        if reading:
-            check.read(lines)
-            if check.unread(lines):
-                break
+        check.read(lines)
         bad = {place for place in check.unbacked(lines) if 0 < place < len(lines) - 1}
-        if not bad:
+        if not bad or check.unread(lines) or len(check.found.lines) > most:
             break
-        lines, gone = cut_lines(recap, lines, bad, roster, retitle=reading)
+        lines, gone = cut_lines(recap, lines, bad, roster, retitle=retitle)
         dropped += gone
-        rounds += 1
+        retitle = False
     return lines, dropped

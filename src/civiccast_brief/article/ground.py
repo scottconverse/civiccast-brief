@@ -11,9 +11,9 @@ paragraph so one copy of the record serves all of a paragraph's lines. That cove
 reader sees; the writer's private claims only say where to look.
 
 A finding belongs to a line in its context: "It passed 6 to 1." means the thing named before it.
-A paragraph's line is read with its own paragraph and the one before it, and the headline with the
-dek. When a cut or a move gives a line new neighbours, its old finding no longer counts and it is
-read again.
+A paragraph's line is read with all of its section printed before it (``writer.printed_parts``), and
+the headline with the dek. When a cut or a move changes that text, the line's old finding no longer
+counts and it is read again.
 
 A line found wrong or missing is read once more beside a wider record. When the model cannot
 answer, the line is UNCHECKED: never supported, and never called false.
@@ -31,7 +31,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
-from threading import Event
+from threading import Lock
 from typing import Any
 
 from civiccast_brief import models
@@ -44,9 +44,7 @@ from civiccast_brief.article.writer import (
     Issue,
     Paragraph,
     has_video_moment,
-    heading_context,
-    paragraph_context,
-    top_context,
+    printed_parts,
 )
 from civiccast_brief.meeting.judge import parse_rows
 from civiccast_brief.script import llm
@@ -61,6 +59,7 @@ UNPROVEN = "unproven"
 NO_FACT = "no fact"
 #: No usable answer from the model. Not a finding about the line.
 UNCHECKED = "unchecked"
+_VERDICTS = frozenset({SUPPORTED, WRONG, MISSING, UNPROVEN, NO_FACT, UNCHECKED})
 
 #: Calls in flight at once, and what one call may hold.
 PARALLEL = 4
@@ -72,6 +71,10 @@ VOTE_PASSAGES = 8
 SHARED_CHARS = 8_000
 #: Stands in the evidence for the proof of a claim no one could check yet.
 NOT_CHECKED_QUOTE = "Not checked against the meeting record yet."
+#: Stands there for a line about which records the desk held: those are not words of the meeting.
+RECORDS_HELD_QUOTE = "Known from the records held for this story."
+#: What the desk writes in place of a quote. A reader never sees one (``episode/build.py``).
+DESK_NOTES = frozenset({NOT_CHECKED_QUOTE, RECORDS_HELD_QUOTE})
 #: The headline and the dek, always read together.
 TOP_PART = "headline and dek"
 #: Headings the code prints itself; they state no fact.
@@ -99,6 +102,24 @@ _WHO_AND_WHEN = frozenset(
         "meeting meetings met meet meets held session regular special member members serves",
     )
 )
+_RECORD_NAME = (
+    r"(?:the |official |written |draft )*(?P<record>minutes|agenda|packet|captions|transcript)"
+    r"(?: (?:of|from|for) (?:the|this) meeting)?"
+)
+#: What a missing record would have been for. No other words: "to show that the council fired
+#: Lee" says more than which records were held.
+_RECORD_USE = (
+    r"(?:(?:a|the|this|each|every|any|all|of|on|for|to|at|by|how|who|was|were|when|time|story|report"
+    r"|written|publication|meeting|confirm|check|verify|show|list|give|record|members?|council"
+    r"|board|votes?|voted|count|tally|names?|roll|call|s)\b\W*)+"
+)
+#: A whole sentence that says a record was not available, and nothing else.
+_NOT_HELD = re.compile(
+    rf"(?:{_RECORD_NAME}(?:,? which would {_RECORD_USE})? (?:was|were|is|are) not(?: yet)? available"
+    rf"|no {_RECORD_NAME.replace('?P<record>', '?P<none>')} (?:was|were|is|are) available)"
+    rf"(?: {_RECORD_USE})?\W*",
+    re.IGNORECASE,
+)
 _DIGITS = {word: str(number) for word, number in UNIT_WORDS.items()}
 
 PROMPT = """You check a local news story against the public record before it is published. You did not write it. Each row is one part of the story: its numbered LINES, and the RECORD for it: meeting captions (automatic, so names and words can be misspelled), document pages, and other passages. The SHARED RECORD applies to every row.
@@ -108,7 +129,7 @@ Decide, for each line, whether the record supports it.
 "wrong": the record says something different on any fact, or gives the fact about something else. A changed number, a reversed vote or a different person is wrong even when the rest is right.
 "missing": the record does not state some fact in the line. Never fill a gap from your own knowledge.
 
-Read each line where it stands. "context" is the story's own text around the lines: it only shows what words like "it" or "the vote" refer to, and is never evidence. "It passed 6 to 1" means the thing the context names just before it; when the record gives that vote to another item, the line is wrong.
+Read each line where it stands. "context" is the story's own text around the lines: it only shows what words like "it" or "the vote" refer to, and is never evidence. "It passed 6 to 1" means the thing the context names just before it; when the record gives that vote to another item, the line is wrong. When "it", "that", "the motion", "the vote", "they" or the like does not clearly name one thing in the context shown, the line is missing; when it names a different thing than the passage your proof comes from is about, the line is wrong. Do not guess what the writer meant from the record.
 What a person said at the meeting proves only that they said it. When a resident says someone stole money, "A resident said ..." is supported, and the flat statement that they stole it is wrong, unless a document, a vote or an official finding states it too.
 Be strict about numbers, votes, which way a tally went, money, dates, named people, accusations and outcomes: each must be in the record exactly.
 These are not faults:
@@ -278,6 +299,17 @@ class MeetingRecord:
             return True
         held = any(_Said(part).holds(proof) for part in self._who_and_when.split("\n"))
         return held and self._only_who_and_when(text)
+
+    def holds_what_it_lacks(self, text: str) -> str | None:
+        """For a line that only says a record was not available: the record it names when that one
+        was held after all, else "". None for any other line."""
+        found = _NOT_HELD.fullmatch(text.strip())
+        if found is None:
+            return None
+        name = (found["record"] or found["none"]).lower()
+        if name in ("captions", "transcript"):
+            return name if self.captions else ""
+        return name if any(name in page.kind.lower() for page in self.pages.values()) else ""
 
     def _only_who_and_when(self, text: str) -> bool:
         known = set(_norm(self._who_and_when).split())
@@ -466,7 +498,7 @@ class _Row:
 
     @property
     def size(self) -> int:
-        return sum(len(text) for _, text in self.evidence)
+        return len(self.block.context) + sum(len(text) for _, text in self.evidence)
 
 
 def _calls(rows: Iterable[_Row]) -> list[list[_Row]]:
@@ -498,6 +530,11 @@ def _prompt(shared: str, call: list[_Row], guide: str) -> str:
 def _judged(row: _Row, text: str, answer: dict[str, Any], record: MeetingRecord) -> Line:
     """The answer for one line. Its proof counts only when it is in the record shown."""
     line = Line(row.block.where, text, MISSING, context=row.block.context)
+    if (held := record.holds_what_it_lacks(text)) is not None:
+        # The files answer this, not the model: nothing said at the meeting could.
+        if held:
+            return replace(line, verdict=WRONG, problem=f"the desk held the {held}")
+        return replace(line, verdict=SUPPORTED, proof=RECORDS_HELD_QUOTE)
     verdict = str(answer.get("verdict", "")).strip().lower()
     proof = " ".join(str(answer.get("proof") or "").split())
     problem = " ".join(str(answer.get("problem") or "").split())[:300]
@@ -547,11 +584,36 @@ def _smaller(call: list[_Row]) -> list[list[_Row]]:
     return [[replace(row, block=replace(row.block, lines=half))] for half in halves if middle]
 
 
+class _Outage:
+    """Whether the model is gone, so the calls still waiting are not sent.
+
+    It is when it cannot be reached, or when two calls in a row time out on different blocks. The
+    same block timing out again may only be a hard one."""
+
+    def __init__(self) -> None:
+        self.down = False
+        self._slow: set[tuple[str, str]] = set()
+        self._lock = Lock()
+
+    def unreachable(self) -> None:
+        self.down = True
+
+    def timed_out(self, call: list[_Row]) -> None:
+        blocks = {(row.block.where, row.block.context) for row in call}
+        with self._lock:
+            self.down = self.down or (bool(self._slow) and self._slow.isdisjoint(blocks))
+            self._slow = blocks
+
+    def answered(self) -> None:
+        with self._lock:
+            self._slow = set()
+
+
 def _ask(
     call: list[_Row],
     record: MeetingRecord,
     complete: models.Complete,
-    down: Event,
+    outage: _Outage,
     log: Callable,
     guide: str,
     *,
@@ -563,17 +625,20 @@ def _ask(
     answers: dict[int, dict[str, Any]] = {}
     error = "the model server could not be reached"
     for attempt in range(tries):
-        if down.is_set():
+        if outage.down:
             break
         try:
             answer, _receipt = complete(_prompt(record.shared, call, guide))
+            outage.answered()
             answers = _answered(answer) | answers
             error = "the model gave no single answer for this line"
         except llm.ModelUnreachable as exc:
             error = f"the model server could not be reached: {exc}"
             if attempt == tries - 1:
-                # An outage: the calls still waiting are not sent.
-                down.set()
+                outage.unreachable()
+        except llm.ModelTimeout as exc:
+            error = f"the model did not answer in time: {exc}"
+            outage.timed_out(call)
         except Exception as exc:  # noqa: BLE001 - a failed call is reported, never raised
             error = f"the model's answer could not be used: {type(exc).__name__}: {exc}"
         if all(n in answers for n in range(len(printed))):
@@ -586,11 +651,11 @@ def _ask(
         else:
             unread = Line(row.block.where, text, UNCHECKED, "", error, row.block.context)
             out.append(unread)
-    if tries > 1 and not down.is_set() and any(line.verdict == UNCHECKED for line in out):
+    if tries > 1 and not outage.down and any(line.verdict == UNCHECKED for line in out):
         again = [
             line
             for part in _smaller(call)
-            for line in _ask(part, record, complete, down, log, guide, tries=1)
+            for line in _ask(part, record, complete, outage, log, guide, tries=1)
         ]
         # The parts hold the same lines in the same order; a line already read keeps its finding.
         out = [
@@ -604,12 +669,12 @@ def _read(
     rows: list[_Row],
     record: MeetingRecord,
     complete: models.Complete,
+    outage: _Outage,
     log: Callable[[str], None],
     guide: str,
 ) -> list[Line]:
-    down = Event()
     with ThreadPoolExecutor(PARALLEL) as pool:
-        done = pool.map(lambda call: _ask(call, record, complete, down, log, guide), _calls(rows))
+        done = pool.map(lambda call: _ask(call, record, complete, outage, log, guide), _calls(rows))
         return [line for lines in done for line in lines]
 
 
@@ -640,7 +705,9 @@ def check_claims(
     second finding stands. A second look that could not run leaves the line UNCHECKED.
     ``guide`` adds rules for lines that are not a news story's.
     """
-    first = _read([_Row(b, evidence_for(b, record)) for b in blocks], record, complete, log, guide)
+    outage = _Outage()
+    rows = [_Row(block, evidence_for(block, record)) for block in blocks]
+    first = _read(rows, record, complete, outage, log, guide)
     again: list[_Row] = []
     places: list[int] = []
     position = 0
@@ -658,7 +725,8 @@ def check_claims(
         position += len(block.lines)
     if again:
         log(f"record check: a second look at {len(places)} lines")
-        for place, line in zip(places, _read(again, record, complete, log, guide), strict=True):
+        second = _read(again, record, complete, outage, log, guide)
+        for place, line in zip(places, second, strict=True):
             first[place] = line
     return first
 
@@ -674,17 +742,8 @@ def _sentences(text: str) -> list[str]:
 
 def _printed(article: Article) -> Iterator[tuple[str, str]]:
     """Every line the story prints, with the context it is read in."""
-    top = top_context(article)
-    for text in (article.headline, article.dek):
-        yield from ((sentence, top) for sentence in _sentences(text))
-    before = ""
-    for section in article.sections:
-        context = heading_context(section)
-        yield from ((sentence, context) for sentence in _sentences(section.heading or ""))
-        for paragraph in section.paragraphs:
-            context = paragraph_context(before, paragraph.text)
-            yield from ((sentence, context) for sentence in _sentences(paragraph.text))
-            before = paragraph.text
+    for part in printed_parts(article):
+        yield from ((sentence, part.context) for sentence in _sentences(part.text))
 
 
 @dataclass(frozen=True)
@@ -718,6 +777,11 @@ class StoryCheck:
             if not self.settled(sentence, context):
                 return self._why_unread(self.find(sentence, context))
         return ""
+
+    @staticmethod
+    def count(article: Article) -> int:
+        """How many lines ``article`` prints."""
+        return sum(1 for _ in _printed(article))
 
     def proven_lines(self, article: Article) -> list[str]:
         """The lines ``article`` prints that the record backs, in order."""
@@ -755,16 +819,16 @@ class StoryCheck:
         rest = [issue for issue in report.issues if issue.code != "could_not_check"]
         report.issues = [Issue("story", "could_not_check", message), *rest]
 
+    def issues_in(self, article: Article, *kinds: str) -> list[Issue]:
+        """The issues of the parts of one kind (``writer.Part.kind``)."""
+        parts = [part for part in printed_parts(article) if part.kind in kinds]
+        return [i for part in parts for i in self.issues(part.where, part.text, part.context)]
+
     def top_issues(self, article: Article) -> list[Issue]:
         """Problems in the headline, dek or lead. They cannot be cut away: the story is held."""
-        lead = article.paragraphs[0].text if article.paragraphs else ""
-        top = top_context(article)
-        parts = (
-            ("headline", article.headline, top),
-            ("dek", article.dek, top),
-            ("lead", lead, paragraph_context("", lead)),
-        )
-        return [issue for part in parts for issue in self.issues(*part)]
+        lead = next((p for p in printed_parts(article) if p.paragraph is not None), None)
+        found = self.issues("lead", lead.text, lead.context) if lead else []
+        return [*self.issues_in(article, "headline", "dek"), *found]
 
     def proven_claims(self, article: Article, claims: Iterable[Claim]) -> list[Claim]:
         """The story's claims as evidence: the proven lines of the paragraphs that cite them, with
@@ -776,11 +840,11 @@ class StoryCheck:
         written = {claim_id: _tokens(text) for claim_id, text, _ in self.claims}
         proven: dict[str, dict[str, Line]] = {claim_id: {} for claim_id in written}
         waiting: set[str] = set()
-        before = ""
-        for paragraph in article.paragraphs:
-            context, before = paragraph_context(before, paragraph.text), paragraph.text
-            cited = [i for i in paragraph.claim_ids if i in written]
-            found = [self.find(s, context) for s in _sentences(paragraph.text)]
+        for part in printed_parts(article):
+            if part.paragraph is None:
+                continue
+            cited = [i for i in part.paragraph.claim_ids if i in written]
+            found = [self.find(s, part.context) for s in _sentences(part.text)]
             if any(line is None or line.verdict == UNCHECKED for line in found):
                 waiting.update(cited)
             good = [line for line in found if line is not None and line.verdict == SUPPORTED]
@@ -793,7 +857,9 @@ class StoryCheck:
             elif claim.id in waiting:
                 out.append(replace(claim, quote=NOT_CHECKED_QUOTE))
             elif lines := proven[claim.id]:
-                quote = " ... ".join(dict.fromkeys(line.proof for line in lines.values()))
+                proofs = dict.fromkeys(line.proof for line in lines.values())
+                said = [proof for proof in proofs if proof not in DESK_NOTES]
+                quote = " ... ".join(said) or RECORDS_HELD_QUOTE
                 out.append(replace(claim, text=" ".join(lines), quote=quote))
         return out
 
@@ -835,12 +901,15 @@ def load_check(path: Path) -> StoryCheck:
     """The saved check; an empty one (nothing has been read) when there is none to trust."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        return StoryCheck(
-            tuple(Line(**line) for line in data["lines"]),
-            tuple((c["id"], c["text"], tuple(c["sources"])) for c in data["claims"]),
-        )
+        lines = tuple(Line(**line) for line in data["lines"])
+        claims = tuple((c["id"], c["text"], tuple(c["sources"])) for c in data["claims"])
     except (OSError, ValueError, KeyError, TypeError):
         return StoryCheck()
+    words = [value for line in lines for value in vars(line).values()]
+    words += [value for claim_id, text, sources in claims for value in (claim_id, text, *sources)]
+    known = all(line.verdict in _VERDICTS for line in lines)
+    sound = known and all(isinstance(value, str) for value in words)
+    return StoryCheck(lines, claims) if sound else StoryCheck()
 
 
 def saved_claims(claims: Iterable[Claim]) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
@@ -874,20 +943,19 @@ def unread_blocks(article: Article, claims: Mapping[str, Claim], check: StoryChe
             pages = tuple(dict.fromkeys(i for p in cited for i in p.page_ids))
             blocks.append(Block(where, lines, sources, pages, context, ids))
 
-    before, number = "", 0
-    for section in article.sections:
-        for paragraph in section.paragraphs:
-            number += 1
-            context, before = paragraph_context(before, paragraph.text), paragraph.text
-            add(f"paragraph {number}", [paragraph.text], context, [paragraph])
-    # A headline cites nothing itself: it is read beside what the paragraphs nearest to it cite.
-    top = [article.headline, article.dek]
-    near = [p for text in top if text for p in _nearest(text, article.paragraphs)]
-    add(TOP_PART, top, top_context(article), near)
-    for number, section in enumerate(article.sections, 1):
-        heading = section.heading or ""
-        near = _nearest(heading, section.paragraphs)
-        add(f"section {number} heading", [heading], heading_context(section), near)
+    top = []
+    for part in printed_parts(article):
+        if part.paragraph is not None:
+            add(part.where, [part.text], part.context, [part.paragraph])
+        elif part.section is not None:
+            # A heading cites nothing itself: it is read beside what the paragraphs nearest to it
+            # cite. So are the headline and the dek.
+            near = _nearest(part.text, part.section.paragraphs)
+            add(part.where, [part.text], part.context, near)
+        else:
+            top.append(part)
+    near = [p for part in top if part.text for p in _nearest(part.text, article.paragraphs)]
+    add(TOP_PART, [part.text for part in top], top[0].context, near)
     return blocks
 
 

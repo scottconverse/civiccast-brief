@@ -14,11 +14,22 @@ from civiccast_brief.article import ground, skill
 from civiccast_brief.article.__main__ import main
 from civiccast_brief.article.ground import Block, MeetingRecord, check_claims, evidence_for
 from civiccast_brief.article.ground import second_reader as real_second_reader
-from civiccast_brief.article.writer import DocPage, load_article, news_value
+from civiccast_brief.article.writer import (
+    Article,
+    DocPage,
+    Paragraph,
+    Section,
+    load_article,
+    news_value,
+    printed_parts,
+)
+from civiccast_brief.episode.build import assemble_story, site_claims
+from civiccast_brief.review.export import export_published
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.script import llm
-from civiccast_brief.script.llm import ModelCutOff, ModelUnreachable
+from civiccast_brief.script.llm import ModelCutOff, ModelTimeout, ModelUnreachable
 from civiccast_brief.script.recap import Claim, Recap, load_recap, save_recap
+from civiccast_brief.site.model import _load_story
 from civiccast_brief.weekly.find import Found
 
 CAPTIONS = [
@@ -494,7 +505,7 @@ def test_a_true_line_is_read_again_after_a_cut_and_dropped_when_it_changes_meani
     assert desk.write(reader, draft) == 0
     assert desk.texts() == [REZONE, TREES]
     last = json.loads(reader.prompts[-1].split("\nROWS\n", 1)[1])
-    assert [row["context"] for row in last] == [f"{TREES}\n\n{PASSED}"]
+    assert [row["context"] for row in last] == [f"{REZONE}\n\n{TREES}\n\n{PASSED}"]
 
 
 def test_a_repair_before_staging_reads_the_new_neighbours_too(desk) -> None:
@@ -505,7 +516,7 @@ def test_a_repair_before_staging_reads_the_new_neighbours_too(desk) -> None:
     assert desk.texts() == [REZONE, TREES]
 
 
-def test_cuts_that_never_settle_end_with_the_dependent_paragraphs_dropped(desk) -> None:
+def test_a_chain_of_paragraphs_that_lean_on_a_cut_one_goes_to_its_end(desk) -> None:
     chain = [f"Then item {n} came up." for n in range(8)]
     calls = []
 
@@ -529,7 +540,6 @@ def test_cuts_that_never_settle_end_with_the_dependent_paragraphs_dropped(desk) 
 
     assert desk.write(reader, _story(*GOOD_TOP, REZONE, TREES, *chain)) == 0
     assert desk.texts() == [REZONE, TREES]
-    assert len(calls) < 25
 
 
 def test_the_dek_never_borrows_a_finding_from_the_body(desk) -> None:
@@ -772,3 +782,244 @@ def test_the_note_that_no_vote_could_be_read_is_not_proof(desk) -> None:
     reader = Reader({**FACTS, THEFT: ("supported", proof, "")})
     desk.write(reader, _story(*GOOD_TOP, REZONE, TREES, THEFT))
     assert desk.texts() == [REZONE, TREES]
+
+
+# ---------------------------------------------------------------- the whole section before a line
+
+
+class Placed(Reader):
+    """A reader whose answer comes from ``rule(line, text before it)``."""
+
+    def __init__(self, rule):
+        super().__init__()
+        self.rule = rule
+
+    def __call__(self, prompt: str):
+        self.prompts.append(prompt)
+        rows = []
+        for row in json.loads(prompt.split("\nROWS\n", 1)[1]):
+            for line in row["lines"]:
+                before = row["context"].rsplit(line["line"], 1)[0]
+                verdict, proof, problem = self.rule(line["line"], before)
+                found = {"verdict": verdict, "proof": proof, "problem": problem}
+                rows.append({"index": line["index"], **found})
+        return json.dumps({"rows": rows}), None
+
+
+HEARD = ("supported", CAPTIONS[0][1], "")
+UNBACKED = ("missing", "", "not in the record")
+
+
+def test_a_cut_two_paragraphs_up_makes_a_vote_line_unread_again(desk) -> None:
+    firing = "The council discussed firing the city manager."
+    bad = "A plan to rezone the Frontier Avenue property for $9 came next."
+
+    def rule(line, before):
+        if line == bad:
+            return UNBACKED
+        if line == PASSED and before.rfind("Frontier") < before.rfind("firing"):
+            return "wrong", "property carries six to one", "that was the rezoning"
+        return FACTS.get(line, HEARD)
+
+    draft = _story(*GOOD_TOP, REZONE, firing, bad, "Two residents spoke.", PASSED)
+    assert desk.write(Placed(rule), draft) == 0
+    assert desk.texts() == [REZONE, firing, "Two residents spoke."]
+
+
+def test_a_line_is_read_with_its_section_only_and_a_long_one_says_what_is_left_out() -> None:
+    long = [f"Paragraph {n} of the section. " + "word " * 100 for n in range(20)]
+    first = Section("First", tuple(Paragraph(text, ()) for text in long))
+    second = Section("Second", (Paragraph("It passed.", ()),))
+
+    def contexts(section):
+        article = Article("H", (section, second))
+        return [part.context for part in printed_parts(article) if part.paragraph]
+
+    whole = contexts(first)
+    assert whole[1] == f"First\n\n{long[0]}\n\n{long[1]}"
+    assert whole[-1] == "Second\n\nIt passed."
+    assert "characters of this section's earlier text are not shown" in whole[19]
+    assert len(whole[19]) < 6_000
+    shorter = contexts(replace(first, paragraphs=(first.paragraphs[0], *first.paragraphs[2:])))
+    assert shorter[18] != whole[19], "a cut above the part shown still makes the line unread"
+
+
+def _chain(count: int):
+    """Lines each backed only while the one before it is there, and a rule that says so."""
+    chain = [f"Then item {n} came up." for n in range(count)]
+
+    def rule(line, before):
+        if line in chain:
+            n = chain.index(line)
+            return HEARD if n and chain[n - 1] in before else UNBACKED
+        return FACTS.get(line, HEARD)
+
+    return chain, rule
+
+
+def test_a_long_run_of_cuts_keeps_every_good_paragraph(desk) -> None:
+    chain, rule = _chain(5)
+    good = [f"Good item number {n} was heard." for n in range(10)]
+    assert desk.write(Placed(rule), _story(*GOOD_TOP, REZONE, TREES, *chain, *good)) == 0
+    assert desk.texts() == [REZONE, TREES, *good]
+
+
+def test_a_story_that_takes_too_many_calls_to_cut_is_held_whole(desk, monkeypatch) -> None:
+    monkeypatch.setattr("civiccast_brief.article.__main__.TRIM_READS", 1)
+    chain, rule = _chain(5)
+    good = [f"Good item number {n} was heard." for n in range(10)]
+    assert desk.write(Placed(rule), _story(*GOOD_TOP, REZONE, TREES, *chain, *good)) == 1
+    assert desk.stage().status == "held"
+    assert desk.texts() == [REZONE, TREES, *chain, *good]
+
+
+# ---------------------------------------------------------------- a model that hangs
+
+
+def _hangs(_prompt):
+    raise ModelTimeout("model call failed: timed out")
+
+
+def test_two_timeouts_in_a_row_on_different_blocks_stop_the_calls_that_wait() -> None:
+    calls = []
+
+    def reader(prompt):
+        calls.append(prompt)
+        return _hangs(prompt)
+
+    found = check_claims(_blocks_of(*[REZONE, TREES] * 40), RECORD, reader)
+    assert {line.verdict for line in found} == {ground.UNCHECKED}
+    assert len(calls) <= 2 * ground.PARALLEL
+
+
+def test_one_block_that_times_out_does_not_stop_the_others() -> None:
+    slow = "This line takes the model forever."
+
+    def reader(prompt):
+        return _hangs(prompt) if slow in [s for _, s in _asked(prompt)] else Reader()(prompt)
+
+    lines = [*[REZONE, TREES] * 4, slow, *[REZONE, TREES] * 4]
+    verdicts = [line.verdict for line in check_claims(_blocks_of(*lines), RECORD, reader)]
+    assert verdicts.count(ground.SUPPORTED) == 16
+
+
+# ---------------------------------------------------------------- a damaged check
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda d: d["lines"][0].update(text=None),
+        lambda d: d["lines"][0].update(verdict="fine"),
+        lambda d: d["claims"][0].update(sources=[7]),
+        lambda d: d.update(lines="x"),
+    ],
+)
+def test_a_damaged_check_is_no_check_and_the_story_is_read_again(desk, damage) -> None:
+    desk.write(Reader(), _story(*GOOD_TOP, REZONE, TREES))
+    data = desk.check()
+    damage(data)
+    (desk.folder / "story-check.json").write_text(json.dumps(data), "utf-8")
+    reader = Reader()
+    desk.read_by(reader)
+    assert _roundup(desk) == 0
+    assert reader.prompts
+    (desk.folder / "story-check.json").write_text(json.dumps(data), "utf-8")
+    assert desk.stage().status == "published"
+
+
+# ---------------------------------------------------------------- a person's Publish
+
+
+def _on_the_site(desk: Desk, folder: Path) -> dict:
+    """The story a person publishes from the desk, built and loaded as the site loads it."""
+    with ReviewStore(desk.db) as store:
+        [item] = store.list_items()
+        assert item.status == "held"
+        store.publish(item.id)
+    export_published(desk.db, folder / "export")
+    [meta] = (folder / "export").rglob("item.json")
+    story = assemble_story(
+        article_dir=meta.parent,
+        meeting_dir=desk.folder,
+        city_slug="boulder",
+        published="2026-12-25T00:00:00+00:00",
+    )
+    path = folder / "story.json"
+    path.write_text(json.dumps(story), "utf-8")
+    problems: list[str] = []
+    assert _load_story(path, problems) is not None, problems
+    return story
+
+
+UNSOURCED = "Residents asked about the library roof."
+
+
+@pytest.mark.parametrize("roundup_first", [False, True])
+@pytest.mark.parametrize(
+    ("reader", "headline", "paragraphs"),
+    [
+        (Reader(), GOOD_TOP[0], (UNSOURCED, REZONE, TREES)),
+        (Reader(), "Council fires manager", (REZONE, TREES)),
+        (_down, GOOD_TOP[0], (REZONE, UNSOURCED, TREES)),
+    ],
+    ids=["held for its lead", "held for its headline", "held after an outage"],
+)
+def test_a_held_story_a_person_publishes_reaches_the_site_whole(
+    desk, tmp_path, reader, headline, paragraphs, roundup_first
+) -> None:
+    desk.write(reader, _story(headline, GOOD_TOP[1], *paragraphs))
+    desk.stage()
+    if roundup_first:
+        # The week's roundup reads the story again and saves what it finds beside it.
+        desk.read_by(Reader())
+        _roundup(desk)
+    story = _on_the_site(desk, tmp_path)
+    printed = [p["text"] for s in story["article"]["sections"] for p in s["paragraphs"]]
+    assert (story["article"]["headline"], printed) == (headline, list(paragraphs))
+    assert ground.NOT_CHECKED_QUOTE not in json.dumps(story)
+
+
+def test_a_held_roundup_a_person_publishes_prints_no_note_to_the_desk(desk) -> None:
+    desk.write(_down, _story(*GOOD_TOP, REZONE, TREES))
+    _roundup(desk)
+    evidence = load_recap(desk.folder / "roundup" / "story-recap.json")
+    assert evidence.claims
+    assert ground.NOT_CHECKED_QUOTE not in json.dumps(site_claims(evidence))
+
+
+# ---------------------------------------------------------------- a line about our own records
+
+NO_MINUTES = "Official minutes were not available to confirm the count."
+
+
+@pytest.mark.parametrize(
+    ("line", "verdict"),
+    [
+        (NO_MINUTES, "supported"),
+        (
+            "Official minutes, which would list each member's vote, were not available for this story.",
+            "supported",
+        ),
+        ("No official minutes were available for this story.", "supported"),
+        ("The captions were not available for this story.", "wrong"),
+        ("The agenda was not available.", "wrong"),
+        # Anything more than which records were held is for the record itself to prove.
+        ("Official minutes were not available to show that the council fired Lee.", "missing"),
+        ("Official minutes were not available, and the council fired the manager.", "missing"),
+        ("Official minutes have not been published.", "missing"),
+        ("The council was not available.", "missing"),
+    ],
+)
+def test_code_answers_a_line_about_which_records_were_held(line, verdict) -> None:
+    page = DocPage("d1p1", "agenda", "u", 1, "Consider a contract for snow removal.")
+    record = replace(RECORD, pages={"d1p1": page})
+    assert _verdicts(Reader(), line, record=record) == [verdict]
+
+
+def test_a_line_about_our_records_stands_and_is_never_printed_as_a_quote(desk, tmp_path) -> None:
+    assert desk.write(Reader(), _story(*GOOD_TOP, REZONE, NO_MINUTES)) == 0
+    assert desk.texts() == [REZONE, NO_MINUTES]
+    assert desk.stage().status == "published"
+    claims = site_claims(load_recap(desk.folder / "story-recap.json"))
+    assert [claim["quote"] for claim in claims] == [FACTS[REZONE][1], ""]

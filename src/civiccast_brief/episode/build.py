@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from civiccast_brief.article.ground import DESK_NOTES, rest_on
 from civiccast_brief.article.names import (
     People,
     city_name_of,
@@ -237,6 +238,21 @@ def _headline(recap: Recap, meeting_dir: Path, roundup: bool) -> str:
     return f"{body}, {recap.meeting_date}"
 
 
+def site_claims(evidence: Recap) -> list[dict[str, str]]:
+    """The claims as a site file lists them. A person may publish a story whose lines were never
+    read against the record; a note the desk wrote in place of a quote is not printed as one."""
+    return [
+        {
+            "id": c.id,
+            "topic": c.topic,
+            "text": c.text,
+            "timestamp": c.timestamp,
+            "quote": "" if c.quote in DESK_NOTES else c.quote,
+        }
+        for c in evidence.claims
+    ]
+
+
 def _story_recap(meeting_dir: Path, recap: Recap) -> tuple[Recap, bool]:
     """The recap the story's own CLAIMS AND SOURCES adds, when a skill run wrote one."""
     path = meeting_dir / "story-recap.json"
@@ -283,7 +299,8 @@ def _article(
             # Earlier desk exports recorded this approval in the publisher field.
             checked = meta.get("published_by") == "auto-publish (checks passed)"
         # A person who read the story and pressed Publish has the last word on this exact text.
-        decided = checked or published_by_person(meta.get("published_by"))
+        by_person = published_by_person(meta.get("published_by"))
+        decided = checked or by_person
         if not (content_hash and decided):
             # A story with no person or no hash on record still needs a factual check.
             article, _ = merge_announcements(article)
@@ -304,7 +321,12 @@ def _article(
             )
             if not report.passed:
                 raise EpisodeError(f"{article_dir} fails the check:\n{report.render()}")
-        return site_article(evidence, article, pages, people)
+        if not (content_hash and by_person):
+            return site_article(evidence, article, pages, people)
+        # That text can hold a paragraph the record does not back. It is printed without a source,
+        # and the file says why. A claim found unbacked after the press is no source either.
+        article = rest_on(article, evidence.claims)
+        return {**site_article(evidence, article, pages, people), "published_by_person": True}
     except ArticleFormatError as exc:
         raise EpisodeError(f"{article_dir}: {exc}") from exc
 
@@ -581,18 +603,7 @@ def assemble_story(
         "meeting_title": str(data.get("title") or recap.body),
         "meeting_date": _iso_date(recap.meeting_date),
         "published": _aware(published_at) or published,
-        "recap": {
-            "claims": [
-                {
-                    "id": c.id,
-                    "topic": c.topic,
-                    "text": c.text,
-                    "timestamp": c.timestamp,
-                    "quote": c.quote,
-                }
-                for c in evidence.claims
-            ]
-        },
+        "recap": {"claims": site_claims(evidence)},
         "video_url": _video_url(data),
         "media_url": _media_url(data),
         "article": article,
@@ -677,18 +688,7 @@ def assemble(
         "meeting_date": day,
         "published": published,
         "headline": _headline(recap, meeting_dir, roundup),
-        "recap": {
-            "claims": [
-                {
-                    "id": c.id,
-                    "topic": c.topic,
-                    "text": c.text,
-                    "timestamp": c.timestamp,
-                    "quote": c.quote,
-                }
-                for c in evidence.claims
-            ]
-        },
+        "recap": {"claims": site_claims(evidence)},
         "script": render_txt([line for line in script if not line.is_chapter]),
         "audio": {
             "url": f"{base}/{slug}.mp3",
