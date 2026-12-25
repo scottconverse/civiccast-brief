@@ -29,6 +29,8 @@ ROSTER_FILE = "roster.json"
 STORIES_DIR = "stories"
 #: The longest id the site accepts: an episode and a story id is a public address and a media key.
 SLUG_MAX_LENGTH = 80
+#: The most characters of a claim's text and of its quote.
+CLAIM_TEXT_MAX, CLAIM_QUOTE_MAX = 1000, 2000
 SLUG_RE = re.compile(rf"^[a-z0-9][a-z0-9-]{{0,{SLUG_MAX_LENGTH - 1}}}$")
 SCRIPT_LINE_RE = re.compile(r"^\[([A-Za-z0-9_ -]{1,24})\]\s*(\S.*)$")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -394,7 +396,8 @@ def load_site_input(directory: Path) -> SiteInput:
     """Read ``city.json`` and every other ``*.json`` file in ``directory``.
 
     Raises InputError listing every problem. Episodes that are valid but not approved are returned
-    in ``excluded`` and are not in ``episodes``.
+    in ``excluded`` and are not in ``episodes``. A story file that cannot be used costs only that
+    story: ``excluded`` has it as "stories/<file>", with why.
     """
     if not directory.is_dir():
         raise InputError([f"{directory}: not a directory"])
@@ -431,9 +434,7 @@ def load_site_input(directory: Path) -> SiteInput:
 
     if problems:
         raise InputError(problems)
-    stories = _load_stories(directory / STORIES_DIR, city, problems)
-    if problems:
-        raise InputError(problems)
+    stories = _load_stories(directory / STORIES_DIR, city, excluded)
     approved.sort(key=lambda item: (item.published, item.meeting_date, item.id), reverse=True)
     approved, alone, merged = _merge_stories(approved, stories)
     return SiteInput(
@@ -468,26 +469,25 @@ def _merge_stories(
     return episodes, tuple(alone), tuple(sorted(merged))
 
 
-def _load_stories(directory: Path, city: City, problems: list[str]) -> list[Story]:
+def _load_stories(directory: Path, city: City, excluded: list[tuple[str, str]]) -> list[Story]:
     stories: list[Story] = []
     if not directory.is_dir():
         return stories
     seen: set[str] = set()
     for path in sorted(directory.glob("*.json")):
+        name = f"{STORIES_DIR}/{path.name}"
+        problems: list[str] = []
         story = _load_story(path, problems)
         if story is None:
-            continue
-        if story.id in seen:
-            problems.append(f"{STORIES_DIR}/{path.name}: id {story.id!r} is used twice")
-            continue
-        seen.add(story.id)
-        if story.city != city.slug:
-            problems.append(
-                f"{STORIES_DIR}/{path.name}: city {story.city!r} does not match "
-                f"city.json ({city.slug!r})"
-            )
-            continue
-        stories.append(story)
+            excluded.append((name, "; ".join(p.removeprefix(f"{name}: ") for p in problems)))
+        elif story.id in seen:
+            excluded.append((name, f"id {story.id!r} is used twice"))
+        elif story.city != city.slug:
+            why = f"city {story.city!r} does not match city.json ({city.slug!r})"
+            excluded.append((name, why))
+        else:
+            seen.add(story.id)
+            stories.append(story)
     return stories
 
 
@@ -776,9 +776,9 @@ def _claims(check: _Checker, data: dict[str, Any]) -> tuple[Claim, ...]:
         claim = Claim(
             id=claim_id,
             topic=check.text(item, "topic", required=False, limit=120),
-            text=check.text(item, "text", limit=1000),
+            text=check.text(item, "text", limit=CLAIM_TEXT_MAX),
             seconds=seconds if seconds is not None else 0.0,
-            quote=check.text(item, "quote", required=False, limit=2000),
+            quote=check.text(item, "quote", required=False, limit=CLAIM_QUOTE_MAX),
         )
         if seconds is not None:
             claims.append(claim)

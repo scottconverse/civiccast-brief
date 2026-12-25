@@ -452,7 +452,7 @@ The flag groups, all read from `--help`:
   `--city`, `--roster`, `--meeting-date`, `--ytdlp-python`, `--window-minutes`, `--model`,
   `--reuse-draft`, `--diarize`.
 - **script**: `write --recap --out [--feedback --model --city --roster]`; `check --recap
-  --script [--model-check --model --report --roster]`; `repair --recap --script --out
+  --script [--model-check --model --report --roster --ask-again]`; `repair --recap --script --out
   [--roster]`; `roundup --recap` (repeatable) `--out [--city]`.
 - **article**: `--recap`, `--out`, `--city`, `--model`, `--transcript`, `--documents`, `--roster`;
   `skill` takes `--work`, `--today`, `--model` (a claude CLI model or alias, default `opus`),
@@ -565,7 +565,12 @@ only if it has had fewer than 3 attempts, the ones in the window included.
 
 The audio script gets the same check after its own: every spoken line and chapter title is read
 against the same record, and the findings are in `script-check.json`. `script write`, `script check`
-and `script repair` exit 4 when a line could not be checked; run the same command again later.
+and `script repair` exit 4 when a line could not be checked; run `script check` again later. Proven
+lines are kept; `--ask-again` also reads the refused ones again. A short reaction or link made of a
+few plain words, and an intro or sign-off with only the meeting's name, date, hosts and where to
+watch, may state no fact. Every other line must be proven or it is cut. The story does not wait for
+the script: when the script fails, the story goes out without audio and the next run tries the
+script again.
 
 ### Voices
 

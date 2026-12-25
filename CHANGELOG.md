@@ -21,7 +21,11 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   about something else. A line whose "it" or "the motion" is not clear there is refused.
 - When the documents give two versions of a number, date or name, a line that follows either one is
   accepted. Before a line is called wrong, code looks for its exact figure or name in the whole
-  record and shows those places to the second model.
+  record and shows those places to the second model. The "wrong" is taken back only for words that
+  hold the disputed figure, date, name or whole vote count: "Item 6, Section 1" does not prove
+  "6 to 1".
+- What was decided last counts. A grant amended at the meeting from $500,000 to $300,000 was approved
+  at $300,000, also when only the captions have the amendment.
 - What a person said at the meeting is a fact only as "a resident said". The flat statement is
   refused unless the record states it another way.
 - A story that fails its check is written a second time, and the writer is told the exact words that
@@ -49,18 +53,32 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 - Every line and chapter title of a script that passes the older checks is now read by the same second
   model against the same record as the story. Those checks could not see "voted down" said of a motion
-  that passed, or a note about writing the script spoken on air. A greeting, a sign-off, a short
-  reaction or a plain question may state no fact, but only when the line cites no claim.
+  that passed, or a note about writing the script spoken on air. A line may state no fact only when
+  code agrees with the model: it cites no claim, and it is a short reaction or a link to the next
+  point made of a few plain words. The intro and the sign-off may add the meeting's name and date,
+  the hosts, the show and where to watch. Any other line must be proven or it is cut.
 - A line that fails goes back to the script writer with its words and the record's. What still fails
   is cut, and the rest is read again. A script whose intro or sign-off fails is not used.
 - A roundup's line is read against the records of the meetings it cites.
 - When a script could not be checked, `script write`, `check` and `repair` exit 4. The weekly run does
-  not ask for another script then; the meeting is unfinished and tried again.
+  not ask for another script then; the meeting is unfinished, and the next run checks the saved
+  script before it asks for a new one.
+- Only proven lines are kept from an earlier run. A line that was refused or not read is read again
+  (`script check --ask-again` does the same by hand).
+- Redraft on the desk does the same check before it says a script's checks passed.
 - `script check` and `script repair` take `--city`, for the rosters. Findings are saved in
   `script-check.json` beside the script.
 
 ### Weekly run
 
+- A script that fails or cannot be checked no longer holds the meeting's story, and a roundup's story
+  that fails no longer holds its episode. The story is published without audio; the meeting stays
+  unfinished, with the reason, and only the script is tried again. A roundup's story has no page of
+  its own, so it waits for its episode, and the run log says so. A `--redo` whose script fails still
+  replaces nothing.
+- One story file the site cannot use costs that story only, not the whole site build. The log names
+  it, and the desk says it is not on the site and why. A long paragraph that rests on one source no
+  longer makes such a file: its source text is cut after a whole sentence.
 - A meeting that failed, was still waiting, or was cut off by the time budget is no longer dropped
   when its date leaves the run's window. The next runs look for it again, for 21 days after the run
   that first left it unfinished and at most 3 attempts (waiting is not an attempt). Then the log

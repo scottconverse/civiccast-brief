@@ -241,6 +241,193 @@ def test_the_weekly_run_does_not_ask_for_a_new_script_when_the_check_is_down(tmp
     assert calls == ["write"]
 
 
+# ---------------------------------------------------------------- "no fact" is not the model's alone
+
+
+class Waving(Reader):
+    """Says "no fact" of the lines it was given, whatever they say."""
+
+    def __init__(self, *lines: str):
+        super().__init__()
+        self.waved = lines
+
+    def _found(self, row, text):
+        return ("no fact", "", "") if text in self.waved else super()._found(row, text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "They lied to everyone about it.",
+        "He stole the money.",
+        "It was denied.",
+        "They voted it down.",
+        "Nobody opposed it.",
+        "Why did they hide the report?",
+        "She was fired for that.",
+        "Every one of them walked out.",
+    ],
+)
+def test_an_uncited_line_that_says_something_is_never_waved_through(studio, text) -> None:
+    line = ScriptLine("S1", text)
+    assert studio.write(Waving(text), [*GOOD[:3], line, *GOOD[3:]]) == 1
+    assert studio.repair() == (0, GOOD)
+
+
+@pytest.mark.parametrize("text", ["Okay, what came next?", "That's a big number.", "Go ahead."])
+def test_a_short_reaction_or_link_may_state_nothing(studio, text) -> None:
+    line = ScriptLine("S1", text)
+    assert studio.write(Waving(text), [*GOOD[:4], line, *GOOD[4:]]) == 0
+
+
+def test_a_short_answer_to_a_question_about_the_meeting_must_be_proven(studio) -> None:
+    question = ScriptLine("S1", "Did it pass six to one?", ("c01",))
+    yes = ScriptLine("S2", "Yes.")
+    facts = {**FACTS, question.text: ("supported", VOTE_SAID, "")}
+    reader = Waving(yes.text)
+    reader.facts = facts
+    assert studio.write(reader, [INTRO, REZONING, REZONED, question, yes, *GOOD[4:]]) == 1
+    assert "The line says: Yes." in studio.check()[1]
+
+
+FALSE_INTRO = f"{INTRO.text} The council voted down the rezoning."
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        ScriptLine("S1", FALSE_INTRO),
+        ScriptLine("S1", FALSE_INTRO, ("c01",)),
+        ScriptLine("S1", INTRO.text.replace("November", "October")),
+    ],
+)
+def test_an_intro_holds_the_header_facts_or_is_read_like_any_line(studio, line) -> None:
+    assert studio.write(Waving(line.text), [line, *GOOD[1:]]) == 1
+
+
+def test_a_sign_off_with_an_accusation_is_read_like_any_line(studio) -> None:
+    line = ScriptLine("S2", f"The mayor stole the money. {OUTRO.text}")
+    assert studio.write(Waving(line.text), [*GOOD[:-1], line]) == 1
+
+
+@pytest.mark.parametrize("header_as_proof", [False, True])
+def test_a_plain_intro_that_cites_a_claim_is_proven_by_the_header(studio, header_as_proof) -> None:
+    line = ScriptLine("S1", INTRO.text, ("c01",))
+    header = "Boulder City Council meeting, November 12, 2026"
+    facts = {**FACTS, line.text: ("supported", header, "")} if header_as_proof else FACTS
+    assert studio.write(Reader(facts), [line, *GOOD[1:]]) == 0
+    saved = json.loads((studio.folder / "script-check.json").read_text("utf-8"))["lines"][0]
+    assert (saved["verdict"], saved["proof"]) == ("supported", header)
+
+
+def test_a_reaction_that_cites_a_claim_is_never_no_fact(studio) -> None:
+    line = ScriptLine("S1", RIGHT.text, ("c02",))
+    assert studio.write(Reader(), [*GOOD[:6], line, OUTRO]) == 1
+
+
+# ---------------------------------------------------------------- the next run
+
+
+def test_a_new_run_asks_again_about_a_line_that_was_refused(studio) -> None:
+    slip = {**FACTS, INTRO.text: ("missing", "", "a slip")}
+    assert studio.write(Reader(slip), GOOD) == 1
+    reader = Reader()
+    assert studio.write(reader, GOOD) == 0
+    assert INTRO.text in reader.read
+    assert REZONED.text not in reader.read, "a proven line is not read again"
+
+
+def _codes(*codes: int):
+    """A script command that answers with ``codes`` in turn, and what it was asked."""
+    calls: list[list[str]] = []
+    left = iter(codes)
+
+    def script(argv):
+        calls.append(argv)
+        return next(left)
+
+    return calls, script
+
+
+@pytest.mark.parametrize(
+    ("first", "then", "asked"),
+    [
+        ([4], [0], ["check"]),
+        ([4], [1, 0], ["check", "write"]),
+        ([1, 4], [1, 1, 0], ["check", "write", "repair"]),
+        ([1, 1, 4], [1, 0], ["check", "repair"]),
+        ([1, 1, 1, 4], [1, 0], ["check", "repair"]),
+        ([4], [4], ["check"]),
+    ],
+)
+def test_after_an_unchecked_script_the_next_run_checks_it_before_it_pays_for_another(
+    tmp_path, first, then, asked
+) -> None:
+    calls, script = _codes(*first)
+    weekly, run = _weekly(tmp_path, script)
+    (tmp_path / "meeting" / "script.json").write_text("[]", "utf-8")
+    with pytest.raises(weekly.StepFailed, match="could not be checked"):
+        run()
+    calls, script = _codes(*then)
+    weekly, run = _weekly(tmp_path, script)
+    if then[-1] == 0:
+        run()
+    else:
+        with pytest.raises(weekly.StepFailed, match="could not be checked"):
+            run()
+    assert [argv[0] for argv in calls] == asked
+    assert "--ask-again" in calls[0]
+
+
+def test_a_check_that_asks_again_reads_a_refused_line_once_more(studio) -> None:
+    slip = {**FACTS, INTRO.text: ("missing", "", "a slip")}
+    studio.write(Reader(slip), GOOD)
+    studio.read_by(Reader())
+    argv = ["check", "--recap", str(studio.recap), "--script", str(studio.script)]
+    assert cli.main(argv) == 1
+    assert cli.main([*argv, "--ask-again"]) == 0
+
+
+# ---------------------------------------------------------------- Redraft on the desk
+
+
+def _redraft(folder: Path, reader, monkeypatch, *drafts) -> tuple[dict, list[str]]:
+    from types import SimpleNamespace
+
+    from civiccast_brief.review.writers import desk_writer
+
+    monkeypatch.setattr(ground, "second_reader", lambda _body="": reader)
+    _meeting(folder / "m")
+    asked: list[str] = []
+
+    def complete(prompt: str) -> str:
+        asked.append(prompt)
+        lines = drafts[min(len(asked), len(drafts)) - 1]
+        return "\n".join(json.dumps(row) for row in script_to_dict(lines))
+
+    item = SimpleNamespace(meeting_id="v", kind="episode", script="", article=None)
+    return desk_writer(folder, complete_for=lambda _t, _b: complete)(item, "note"), asked
+
+
+def test_a_redraft_on_the_desk_gets_the_same_check(tmp_path, monkeypatch) -> None:
+    bad = [INTRO, REZONING, REFUSED, PARKS, TREES, OUTRO]
+    made, asked = _redraft(tmp_path, Reader(), monkeypatch, bad)
+    assert len(asked) == 2
+    assert REFUSED.text in asked[1]
+    assert REFUSED.text not in made["script"]
+    assert TREES.text in made["script"]
+    assert made["checks_passed"] is True
+
+
+def test_a_redraft_that_could_not_be_checked_never_says_checks_passed(
+    tmp_path, monkeypatch
+) -> None:
+    made, asked = _redraft(tmp_path, _down, monkeypatch, GOOD)
+    assert len(asked) == 1
+    assert made["checks_passed"] is False
+    assert "could not be checked" in made["checks_note"]
+
+
 # ---------------------------------------------------------------- the roundup
 
 

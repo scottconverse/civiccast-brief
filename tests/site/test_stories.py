@@ -230,3 +230,25 @@ def test_a_weekly_roundup_links_each_meeting_story_of_its_days(tmp_path: Path) -
     assert f"/stories/{STORY_ID}/" in page
     assert HEADLINE in page
     assert "This week's meetings" not in _read(out, f"stories/{STORY_ID}/index.html")
+
+
+def test_one_bad_story_file_costs_that_story_and_never_the_site(tmp_path: Path, capsys) -> None:
+    from civiccast_brief.site.cli import main
+
+    episodes = _episodes(tmp_path)
+    good = episodes / "stories" / f"{STORY_ID}.json"
+    data = json.loads(good.read_text("utf-8"))
+    data["recap"]["claims"][0]["text"] = "x" * 1001
+    (episodes / "stories" / "bad.json").write_text(json.dumps({**data, "id": "bad"}), "utf-8")
+    (episodes / "stories" / "broken.json").write_text("{", "utf-8")
+    left_out = tmp_path / "left-out.json"
+    argv = ["build", "--episodes", str(episodes), "--out", str(tmp_path / "site")]
+    assert main([*argv, "--base-url", BASE_URL, "--left-out", str(left_out)]) == 0
+
+    assert (tmp_path / "site" / "stories" / STORY_ID / "index.html").is_file()
+    assert not (tmp_path / "site" / "stories" / "bad").exists()
+    said = json.loads(left_out.read_text("utf-8"))
+    assert {"stories/bad.json", "stories/broken.json"} <= set(said)
+    assert f"stories/{STORY_ID}.json" not in said
+    assert "is longer than 1000 characters" in said["stories/bad.json"]
+    assert "left out stories/bad.json: " in capsys.readouterr().out

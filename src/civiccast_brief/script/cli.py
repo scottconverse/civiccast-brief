@@ -23,13 +23,11 @@ from pathlib import Path
 
 from civiccast_brief import models
 from civiccast_brief.article.writer import news_value
-from civiccast_brief.meeting.roster import Roster, load_roster
+from civiccast_brief.meeting.roster import load_roster
 from civiccast_brief.script import llm
 from civiccast_brief.script.checker import (
     CheckReport,
-    check_script,
     drop_empty_chapters,
-    drop_unsupported,
     model_check,
 )
 from civiccast_brief.script.recap import Claim, Recap, channel_place, load_recap, save_recap
@@ -37,16 +35,16 @@ from civiccast_brief.script.roundup import RoundupError, combine, meeting_order
 from civiccast_brief.script.spoken import (
     CHECK_NAME,
     MEETINGS_NAME,
-    UNCHECKED,
     Records,
     SpokenCheck,
-    cut_unbacked,
+    cut_to_the_record,
+    judge,
+    unchecked,
 )
 from civiccast_brief.script.writer import (
     ROUNDUP_ID,
     SHORT_LENGTH,
     ScriptFormatError,
-    ScriptLine,
     load_script,
     save_script,
     write_script,
@@ -62,19 +60,8 @@ def _spoken_check(args: argparse.Namespace, recap: Recap, script: Path) -> Spoke
     return SpokenCheck(recap, records, script.with_name(CHECK_NAME))
 
 
-def _judge(
-    check: SpokenCheck, recap: Recap, lines: list[ScriptLine], roster: Roster | None
-) -> CheckReport:
-    """The pattern check, then, on a script that passes it, each line against the record."""
-    report = check_script(recap, lines, roster=roster)
-    if report.passed:
-        check.read(report.lines)
-        report.issues += check.issues(report.lines)
-    return report
-
-
 def _exit(report: CheckReport) -> int:
-    if any(issue.code == UNCHECKED for issue in report.errors):
+    if unchecked(report):
         return UNCHECKED_EXIT
     return 0 if report.passed else 1
 
@@ -185,7 +172,9 @@ def _write(args: argparse.Namespace) -> int:
         print(f"dropped empty chapter: {mark.text}")
     json_path = args.out.with_suffix(".json")
     save_script(lines, args.out, json_path)
-    report = _judge(_spoken_check(args, recap, json_path), recap, lines, roster)
+    check = _spoken_check(args, recap, json_path)
+    check.ask_again()
+    report = judge(check, recap, lines, roster)
     print(f"wrote {args.out} and {json_path}")
     print(report.render())
     return _exit(report)
@@ -195,7 +184,10 @@ def _check(args: argparse.Namespace) -> int:
     recap = load_recap(args.recap)
     lines = load_script(args.script)
     roster = load_roster(args.roster) if args.roster else None
-    report = _judge(_spoken_check(args, recap, args.script), recap, lines, roster)
+    check = _spoken_check(args, recap, args.script)
+    if args.ask_again:
+        check.ask_again()
+    report = judge(check, recap, lines, roster)
     if args.model_check:
         report = model_check(report, recap, _model_call(args.model))
     text = report.render()
@@ -262,19 +254,13 @@ def _repair(args: argparse.Namespace) -> int:
     recap = load_recap(args.recap)
     lines = load_script(args.script)
     roster = load_roster(args.roster) if args.roster else None
-    kept, dropped = drop_unsupported(recap, lines, roster)
     json_path = args.out.with_suffix(".json")
     check = _spoken_check(args, recap, json_path)
-
-    def passes(script: list[ScriptLine]) -> bool:
-        return check_script(recap, script, roster=roster).passed
-
-    kept, unbacked = cut_unbacked(recap, kept, check, passes, roster)
-    dropped += unbacked
+    kept, dropped = cut_to_the_record(check, recap, lines, roster)
     save_script(kept, args.out, json_path)
     for line in dropped:
         print(f"dropped {line.speaker}: {line.text}")
-    report = _judge(check, recap, kept, roster)
+    report = judge(check, recap, kept, roster)
     print(f"wrote {args.out} and {json_path}")
     print(report.render())
     return _exit(report)
@@ -308,6 +294,11 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--model-check", action="store_true", help="also ask the model per line")
     check.add_argument("--model", default=llm.DEFAULT_MODEL)
     check.add_argument("--report", type=Path, help="also write the report to this file")
+    check.add_argument(
+        "--ask-again",
+        action="store_true",
+        help="read every line again that an earlier run did not find proven",
+    )
     check.add_argument(
         "--roster",
         type=Path,

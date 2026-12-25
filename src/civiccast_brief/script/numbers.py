@@ -461,9 +461,12 @@ def number_atoms(text: str) -> frozenset[str]:
     "twenty twenty-six dash sixty-nine" and "2026-69" both give {"2026", "69"}.
     Commas inside numbers are dropped, so "$200,000" gives {"200000"}.
     """
-    converted = _THOUSANDS_COMMA_RE.sub("", spoken_to_digits(text))
-    converted = _SCALED_RE.sub(_scaled, converted)
-    return frozenset(_DIGITS_RE.findall(converted))
+    return frozenset(_DIGITS_RE.findall(whole_amounts(spoken_to_digits(text))))
+
+
+def whole_amounts(text: str) -> str:
+    """``text`` with each amount in plain digits: "$1.5 million" and "$1,500,000" are "$1500000"."""
+    return _SCALED_RE.sub(_scaled, _THOUSANDS_COMMA_RE.sub("", text))
 
 
 # "$6 million" is the same amount as "six million", which reads as 6000000.

@@ -48,7 +48,7 @@ from civiccast_brief.article.writer import (
 )
 from civiccast_brief.meeting.judge import parse_rows
 from civiccast_brief.script import llm
-from civiccast_brief.script.numbers import UNIT_WORDS
+from civiccast_brief.script.numbers import UNIT_WORDS, spoken_to_digits, whole_amounts
 from civiccast_brief.script.recap import Claim, seconds_of
 
 CHECK_NAME = "story-check.json"
@@ -92,7 +92,7 @@ _OUTCOME = re.compile(r"\b(?:approv|adopt|pass|accept|authoriz|vote)", re.IGNORE
 #: What a vote sounds like in captions: the call for one, the answers, the result.
 _VOTE_SAID = re.compile(
     r"\b(?:motion|second(?:ed)?|all in favor|roll call|yes|aye|nay|pass(?:es|ed)|carrie[sd]"
-    r"|unanimous(?:ly)?|abstain(?:ed)?|recuse)\b",
+    r"|unanimous(?:ly)?|abstain(?:ed)?|recuse|amend(?:ed|ment)?)\b",
     re.IGNORECASE,
 )
 #: A number is one word, whole: "1,250,000" and "1.5" are never read as their last part.
@@ -135,7 +135,8 @@ Decide, for each line, whether the record supports it.
 Read each line where it stands. "context" is the story's own text around the lines: it only shows what words like "it" or "the vote" refer to, and is never evidence. "It passed 6 to 1" means the thing the context names just before it; when the record gives that vote to another item, the line is wrong. When "it", "that", "the motion", "the vote", "they" or the like does not clearly name one thing in the context shown, the line is missing; when it names a different thing than the passage your proof comes from is about, the line is wrong. Do not guess what the writer meant from the record.
 What a person said at the meeting proves only that they said it. When a resident says someone stole money, "A resident said ..." is supported, and the flat statement that they stole it is wrong, unless a document, a vote or an official finding states it too.
 Be strict about numbers, votes, which way a tally went, money, dates, named people, accusations and outcomes: each must be in the record exactly.
-The record can disagree with itself. When a document states the line's own number, date or name about the same thing, the line is supported and that passage is its proof, also when another passage gives a different one. A place marked "holds" was picked by a search for the line's exact words: the same number or name there about another thing does not count. Captions never outweigh a document on a number, a date or the spelling of a name.
+The record can disagree with itself. When a document states the line's own number, date or name about the same thing, the line is supported and that passage is its proof, also when another passage gives a different one. A place marked "holds" was picked by a search for the line's exact words: the same number or name there about another thing does not count.
+What was decided last is what counts. A vote or an amendment at the meeting beats the proposal, the staff recommendation or the draft before it, also when only the captions have it: a line that gives the proposed figure as the one approved is then wrong, a line that gives the amended figure is supported by the words of the amendment, and a line that says only what was proposed or recommended is judged by the proposal. An amendment that failed changes nothing. Captions mishear: they never outweigh a document on the spelling of a name, or on a figure the speaker is only reading out from that document.
 These are not faults:
 - A person's official name or role that the official names list, a document or a caption gives.
 - Who an unnamed speaker is, when the record states the fact itself. Captions rarely say who is talking, so a line may say "staff said", "a board member said", "the chair said", "a speaker" or "a resident". Do not call the line missing because the record does not show that role; only a passage that shows the speaker is someone else goes against it. This covers a generic role only: a person's name, and any accusation, must still be in the record exactly.
@@ -169,14 +170,26 @@ def _said_words(text: str) -> list[str]:
 
 _MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?"
 _EXACT = re.compile(
-    rf"\b{_MONTH} \d{{1,2}}\b|\d+(?:,\d{{3}})*(?:\.\d+)?"
+    rf"\b{_MONTH} \d{{1,2}}\b|\b\d{{1,3}}(?:-| to )\d{{1,3}}\b|\d+(?:,\d{{3}})*(?:\.\d+)?"
     r"|\b[A-Z][\w'’-]+(?: [A-Z]\.)?(?: [A-Z][\w'’-]+)+"
 )
 
 
 def exact_terms(text: str) -> list[str]:
-    """The dates, numbers and names of more than one word in ``text``, as it writes them."""
-    return list(dict.fromkeys(_EXACT.findall(text)))
+    """The dates, numbers, whole tallies and names of more than one word in ``text``. Numbers it
+    spells for the ear are in digits."""
+    return list(dict.fromkeys(_EXACT.findall(spoken_to_digits(text))))
+
+
+_TALLY = re.compile(r"\b(\d{1,3})(?:-| to )(\d{1,3})\b")
+_MONTH_DAY = re.compile(rf"\b({_MONTH})(?= \d)", re.IGNORECASE)
+
+
+def _one_way(text: str) -> str:
+    """``text`` with each number, date and tally written one way. A tally is one word, so that
+    "6 to 1" is not found in "Item 6. 1 lot"."""
+    text = _TALLY.sub(r"\1v\2", whole_amounts(spoken_to_digits(text)))
+    return _MONTH_DAY.sub(lambda month: month[1][:3], text)
 
 
 def _joined(words: Iterable[str]) -> tuple[str, list[int]]:
@@ -295,27 +308,31 @@ class MeetingRecord:
         scored.sort(key=lambda row: -row[0])
         return [(label, passage) for score, label, passage in scored[:limit] if score > 0]
 
-    def holding(self, line: str, terms: str, *, documents_only: bool) -> list[tuple[str, str]]:
+    @cached_property
+    def _said_one_way(self) -> list[_Said]:
+        return [_Said(_one_way(text)) for _, text, _ in self.passages]
+
+    def holding(self, line: str, terms: Iterable[str]) -> list[tuple[str, str]]:
         """The passages that hold an exact number, date or name of ``terms``, the ones most like
         ``line`` first."""
         wanted = _tokens(line)
         out = []
-        for term in exact_terms(terms):
+        for term in terms:
+            exact = _one_way(term)
             held = [
                 (self.weight(wanted & words), f'{label} (holds "{term}")', text)
-                for (label, text, words), said in zip(self.passages, self._said, strict=True)
-                if said.holds(term) and not (documents_only and label.startswith("captions"))
+                for (label, text, words), said in zip(
+                    self.passages, self._said_one_way, strict=True
+                )
+                if said.holds(exact)
             ]
             held.sort(key=lambda row: -row[0])
             out += [(label, text) for _, label, text in held[:EXACT_PASSAGES]]
         return out
 
-    def in_a_document(self, proof: str) -> bool:
-        return any(_Said(page.text).holds(proof) for page in self.pages.values())
-
     @cached_property
     def _who_and_when(self) -> str:
-        return f"{self.header}{_weekday(self.date)}\n{_head(self.names)}"
+        return f"{self.header}{weekday(self.date)}\n{_head(self.names)}"
 
     @cached_property
     def _recorded(self) -> list[_Said]:
@@ -323,16 +340,17 @@ class MeetingRecord:
         votes = _head(self.votes).replace(_CUT, "\n").split("\n")
         return [_Said(line) for line in votes if not line.endswith(":")]
 
-    def proves(self, text: str, proof: str, shown: Iterable[str]) -> bool:
+    def proves(self, text: str, proof: str, shown: Iterable[str], *, greeting: bool) -> bool:
         """Whether the words ``proof`` are in the record ``shown`` for the line ``text``, or in
         what every row shares. Words of the header or the names list count only for a line that
-        says nothing more than who and when. Labels and notes the code wrote never count."""
+        says nothing more than who and when, or for a host's ``greeting``. Labels and notes the
+        code wrote never count."""
         if any(_Said(part).holds(proof) for part in shown):
             return True
         if any(said.holds(proof) for said in self._recorded):
             return True
         held = any(_Said(part).holds(proof) for part in self._who_and_when.split("\n"))
-        return held and self._only_who_and_when(text)
+        return held and (greeting or self._only_who_and_when(text))
 
     def holds_what_it_lacks(self, text: str) -> str | None:
         """For a line that only says a record was not available: the record it names when that one
@@ -366,7 +384,7 @@ class MeetingRecord:
         )
         files = ", ".join([captions, *(f"{kind}, {n} pages" for kind, n in held.items())])
         return (
-            f"MEETING: {self.header}{_weekday(self.date)}\n"
+            f"MEETING: {self.header}{weekday(self.date)}\n"
             f"RECORDS HELD: {files}\n"
             f"OFFICIAL NAMES AND ROLES:\n{_head(self.names)}\n"
             "RECORDED VOTES (from the minutes and roll calls code could read; when there are "
@@ -384,7 +402,7 @@ def stamp(seconds: float) -> str:
     return f"{whole // 3600}:{whole % 3600 // 60:02d}:{whole % 60:02d}"
 
 
-def _weekday(date: str) -> str:
+def weekday(date: str) -> str:
     try:
         return datetime.strptime(date.strip(), "%B %d, %Y").strftime(" (a %A)")
     except ValueError:
@@ -408,7 +426,7 @@ class Block:
     claim_ids: tuple[str, ...] = ()
     #: More words to find the record by, when the lines are worded for the ear. Never shown.
     search: str = ""
-    #: Whether the lines may state no fact at all. A story's line always states one.
+    #: Code found nothing in the lines but a greeting, a reaction and the header's own facts.
     talk: bool = False
 
 
@@ -576,13 +594,17 @@ def _judged(row: _Row, text: str, answer: dict[str, Any], record: MeetingRecord)
     proof = " ".join(str(answer.get("proof") or "").split())
     problem = " ".join(str(answer.get("problem") or "").split())[:300]
     if verdict == NO_FACT:
+        if row.block.talk and row.block.claim_ids:
+            # A line that cites a claim says it states a fact. All this one states is the header's.
+            return replace(line, verdict=SUPPORTED, proof=record.header)
         if row.block.talk:
             return replace(line, verdict=NO_FACT)
         return replace(line, verdict=UNPROVEN, problem="no words of the record were given for it")
     if verdict == MISSING:
         return replace(line, problem=problem or "the record shown does not state this")
     shown = [part for _, whole in row.evidence for part in whole.split(_CUT)]
-    if len(_said_words(proof)) < MIN_PROOF_WORDS or not record.proves(text, proof, shown):
+    proven = record.proves(text, proof, shown, greeting=row.block.talk)
+    if len(_said_words(proof)) < MIN_PROOF_WORDS or not proven:
         why = f'the words given as proof do not prove it or are not in the record ("{proof[:200]}")'
         return replace(line, verdict=UNPROVEN, problem=f"{problem}; {why}" if problem else why)
     if verdict == SUPPORTED:
@@ -715,6 +737,26 @@ def _read(
         return [line for lines in done for line in lines]
 
 
+_QUOTED = re.compile(r'["\u201c]([^"\u201d]+)["\u201d]')
+
+
+def _states(text: str, term: str) -> bool:
+    return _Said(_one_way(text)).holds(_one_way(term))
+
+
+def _disputed(wrong: Line, record: MeetingRecord) -> list[str]:
+    """What a wrong finding is about: the numbers, tallies, dates and names it quotes from the
+    line. When it quotes none of the line's words, every number and date of the line that its own
+    proof and the header lack."""
+    line = _Said(wrong.text)
+    quoted = [words for words in _QUOTED.findall(wrong.problem) if line.holds(words)]
+    if quoted:
+        return exact_terms(" . ".join(quoted))
+    known = f"{record.header}\n{wrong.proof}"
+    numbers = [term for term in exact_terms(wrong.text) if term[-1].isdigit()]
+    return [term for term in numbers if not _states(known, term)]
+
+
 def _related_proofs(
     lines: Iterable[str], found: Iterable[Line], record: MeetingRecord
 ) -> list[str]:
@@ -740,7 +782,8 @@ def check_claims(
 
     A line that is wrong, missing or unproven gets a second look beside a wider record, and the
     second finding stands. For a wrong one that record holds every place with the line's own
-    numbers, dates and names. A second look that could not run leaves the line UNCHECKED.
+    numbers, dates and names, and only a proof with the disputed one undoes it. A second look
+    that could not run leaves the line UNCHECKED.
     ``guide`` adds rules for lines that are not a news story's.
     """
     outage = _Outage()
@@ -764,8 +807,13 @@ def check_claims(
                 if found[i].verdict == WRONG
                 for passage in record.holding(
                     found[i].text,
-                    f"{found[i].text} {block.search}",
-                    documents_only=record.in_a_document(found[i].proof),
+                    # The disputed ones first: there is room for only so many passages.
+                    dict.fromkeys(
+                        [
+                            *_disputed(found[i], record),
+                            *exact_terms(f"{found[i].text} {block.search}"),
+                        ]
+                    ),
                 )
             ]
             shown = evidence_for(
@@ -778,6 +826,10 @@ def check_claims(
         log(f"record check: a second look at {len(places)} lines")
         second = _read(again, record, complete, outage, log, guide)
         for place, line in zip(places, second, strict=True):
+            old = first[place]
+            undone = old.verdict == WRONG and line.verdict == SUPPORTED
+            if undone and not all(_states(line.proof, t) for t in _disputed(old, record)):
+                continue
             first[place] = line
     return first
 

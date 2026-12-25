@@ -18,6 +18,7 @@ from civiccast_brief.article.names import (
     ordinary_words,
     seat_name_fixes,
 )
+from civiccast_brief.article.terms import split_sentences
 from civiccast_brief.article.title import check_title, load_title
 from civiccast_brief.article.writer import (
     ArticleFormatError,
@@ -44,7 +45,7 @@ from civiccast_brief.script.recap import (
     named_place,
 )
 from civiccast_brief.script.writer import ROUNDUP_ID, load_script, parse_txt, render_txt
-from civiccast_brief.site.model import SLUG_MAX_LENGTH
+from civiccast_brief.site.model import CLAIM_QUOTE_MAX, CLAIM_TEXT_MAX, SLUG_MAX_LENGTH
 from civiccast_brief.site.titles import roundup_title
 
 UNKNOWN = "unknown"
@@ -238,16 +239,33 @@ def _headline(recap: Recap, meeting_dir: Path, roundup: bool) -> str:
     return f"{body}, {recap.meeting_date}"
 
 
+def _whole_parts(parts: list[str], joint: str, limit: int) -> str:
+    """As many of the first parts as fit in ``limit``. A first part too long is cut at a word."""
+    if len(parts[0]) > limit:
+        return f"{parts[0][: limit - 4].rsplit(' ', 1)[0]} ..."
+    out = parts[0]
+    for part in parts[1:]:
+        if len(out) + len(joint) + len(part) > limit:
+            break
+        out += joint + part
+    return out
+
+
 def site_claims(evidence: Recap) -> list[dict[str, str]]:
     """The claims as a site file lists them. A person may publish a story whose lines were never
-    read against the record; a note the desk wrote in place of a quote is not printed as one."""
+    read against the record; a note the desk wrote in place of a quote is not printed as one.
+
+    A claim holds every proven line that cites it, and a long paragraph can go past what the site
+    takes: the text ends with a whole sentence there, the quote with a whole proof."""
     return [
         {
             "id": c.id,
             "topic": c.topic,
-            "text": c.text,
+            "text": _whole_parts(split_sentences(c.text) or [""], " ", CLAIM_TEXT_MAX),
             "timestamp": c.timestamp,
-            "quote": "" if c.quote in DESK_NOTES else c.quote,
+            "quote": ""
+            if c.quote in DESK_NOTES
+            else _whole_parts(c.quote.split(" ... "), " ... ", CLAIM_QUOTE_MAX),
         }
         for c in evidence.claims
     ]

@@ -27,8 +27,15 @@ from civiccast_brief.article.writer import (
 )
 from civiccast_brief.meeting import transcript as transcript_mod
 from civiccast_brief.review.store import DeskItem, ReviewError
-from civiccast_brief.script import checker
 from civiccast_brief.script.recap import Recap, load_recap
+from civiccast_brief.script.spoken import (
+    CHECK_NAME,
+    Records,
+    SpokenCheck,
+    cut_to_the_record,
+    judge,
+    unchecked,
+)
 from civiccast_brief.script.writer import ROUNDUP_ID, render_txt, write_script
 
 #: (task, body) -> a function from prompt to answer text.
@@ -99,7 +106,9 @@ def desk_writer(
         folder, recap = find_folder(work, item)
         if item.kind == "article":
             return _story(folder, recap, item, note, pick)
-        return _script(recap, item, note, pick)
+        records = Records(folder / "recap.json", recap, city, None)
+        check = SpokenCheck(recap, records, folder / CHECK_NAME)
+        return _script(check, item, note, pick)
 
     return writer
 
@@ -133,18 +142,20 @@ def _story(folder: Path, recap: Recap, item: DeskItem, note: str, pick: Complete
     }
 
 
-def _script(recap: Recap, item: DeskItem, note: str, pick: CompleteFor):
+def _script(check: SpokenCheck, item: DeskItem, note: str, pick: CompleteFor):
+    recap = check.recap
     task = "roundup" if recap.video_id == ROUNDUP_ID else "script"
     complete = pick(task, recap.body)
     editor = (note, item.script)
     lines = write_script(recap, complete, editor=editor)
-    report = checker.check_script(recap, lines)
-    if not report.passed:
+    check.ask_again()
+    report = judge(check, recap, lines)
+    if not report.passed and not unchecked(report):
         lines = write_script(recap, complete, feedback=report.render(), editor=editor)
-        report = checker.check_script(recap, lines)
-    if not report.passed:
-        lines, _dropped = checker.drop_unsupported(recap, lines)
-        report = checker.check_script(recap, lines)
+        report = judge(check, recap, lines)
+    if not report.passed and not unchecked(report):
+        lines, _dropped = cut_to_the_record(check, recap, lines)
+        report = judge(check, recap, lines)
     return {
         "script": render_txt(lines),
         "checks_passed": report.passed,

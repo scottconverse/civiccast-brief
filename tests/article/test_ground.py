@@ -1078,11 +1078,11 @@ def test_the_same_number_about_another_thing_is_shown_and_does_not_count() -> No
     assert shown == [FENCE]
 
 
-def test_captions_that_hold_the_lines_number_are_not_set_against_a_document() -> None:
+def test_captions_that_hold_the_lines_number_are_shown_and_do_not_undo_a_wrong_alone() -> None:
     said = ((900.0, "so the contract increase is $439,679 i think"),)
     found, shown = _second_look(_two_pages("Nothing here.", captions=said))
     assert found.verdict == "wrong"
-    assert shown == []
+    assert shown == [said[0][1]]
 
 
 @pytest.mark.parametrize(
@@ -1095,3 +1095,134 @@ def test_captions_that_hold_the_lines_number_are_not_set_against_a_document() ->
 )
 def test_the_exact_names_numbers_and_dates_of_a_line(line, wanted) -> None:
     assert ground.exact_terms(line) == wanted
+
+
+GRANT = "The council approved $500,000 for the library."
+STAFF = "Staff recommends $500,000 for the library grant."
+AMENDED = "motion to amend the library grant to three hundred thousand dollars carries"
+
+
+def _two_looks(line: str, record: MeetingRecord, first: tuple, second: tuple) -> str:
+    """The verdict when the reader answers ``first``, then ``second``: (verdict, proof, problem)."""
+    looks = iter([first, second])
+
+    def reader(_prompt):
+        row = dict(zip(("verdict", "proof", "problem"), next(looks), strict=True), index=0)
+        return json.dumps({"rows": [row]}), None
+
+    [found] = check_claims([Block("paragraph 1", (line,), ("0:10:00",))], record, reader)
+    return found.verdict
+
+
+def _library(said: str, *pages: str) -> MeetingRecord:
+    held = {f"d1p{n}": DocPage(f"d1p{n}", "packet", "u", n, t) for n, t in enumerate(pages, 1)}
+    return replace(RECORD, captions=((600.0, said),), pages=held)
+
+
+@pytest.mark.parametrize(
+    ("line", "wrong", "proof", "verdict"),
+    [
+        # The proof must hold the disputed number itself.
+        (GRANT, '"$500,000": it was amended', "Staff recommends $500,000 for the library", "supported"),
+        (GRANT, '"$500,000": it was amended', "for the library grant.", "wrong"),
+        ("The rezoning passed 6 to 1.", '"6 to 1": it failed', "Item 6. Section 1 of the code", "wrong"),
+        ("The rezoning passed 6 to 1.", '"6 to 1": it failed', "carried six to one that night", "supported"),
+        ("The rezoning passed six to one.", '"six to one": no', "The vote was 6-1 in favor", "supported"),
+        ("The rezoning passed 6 to 1.", "it failed", "Item 6. Section 1 of the code", "wrong"),
+        # What was disputed is no number, date or name: the second finding stands.
+        ("The council denied $500,000 on Nov. 12.", '"denied": approved', "for the library grant.", "supported"),
+    ],
+)  # fmt: skip
+def test_a_second_look_undoes_a_wrong_only_with_the_disputed_words(
+    line, wrong, proof, verdict
+) -> None:
+    record = _library(
+        AMENDED,
+        STAFF,
+        "Item 6. Section 1 of the code. It carried six to one that night. The vote was 6-1 in favor.",
+    )
+    first = ("wrong", "grant to three hundred thousand dollars", wrong)
+    assert _two_looks(line, record, first, ("supported", proof, "")) == verdict
+
+
+def test_an_amendment_only_the_captions_have_is_shown_against_a_document() -> None:
+    prompts = []
+
+    def reader(prompt):
+        prompts.append(prompt)
+        good = len(prompts) > 1
+        proof = "library grant to $300,000" if good else "Staff recommends $500,000 for the library"
+        row = {"index": 0, "verdict": "supported" if good else "wrong", "proof": proof}
+        return json.dumps({"rows": [{**row, "problem": "$300,000"}]}), None
+
+    said = "motion to amend the library grant to $300,000 carries"
+    line = "The council approved $300,000 for the library."
+    block = Block("paragraph 1", (line,), ("packet, page 1",))
+    [found] = check_claims([block], _library(said, STAFF), reader)
+    assert found.verdict == "supported"
+    assert 'holds \\"300,000\\"' in prompts[1] or 'holds \\"$300,000' in prompts[1]
+
+
+def test_the_disputed_words_are_searched_for_first() -> None:
+    names = ["Summit Tacos", "Two Pints", "Pine Street", "Oak Room", "Elm Hall"]
+    line = f"{', '.join(names)} and Edwardo Perea were named."
+    pages = [f"{name} is on page {n}." for name in names for n in range(3)]
+    prompts = []
+
+    def reader(prompt):
+        prompts.append(prompt)
+        row = {"index": 0, "verdict": "wrong", "proof": "Summit Tacos is on page"}
+        return json.dumps({"rows": [{**row, "problem": '"Edwardo Perea": it is Edward'}]}), None
+
+    record = _library(AMENDED, *pages, "The owner is Edwardo Perea.")
+    check_claims([Block("paragraph 1", (line,))], record, reader)
+    [row] = json.loads(prompts[-1].split("\nROWS\n", 1)[1])
+    assert row["record"][0]["place"].endswith('(holds "Edwardo Perea")')
+
+
+# ---------------------------------------------------------------- what the site can hold
+
+
+def test_a_long_paragraph_on_one_claim_still_fits_the_site(desk, tmp_path) -> None:
+    sides = [
+        "north",
+        "south",
+        "east",
+        "west",
+        "front",
+        "back",
+        "upper",
+        "lower",
+        "inner",
+        "outer",
+        "near",
+        "far",
+        "left",
+        "right",
+    ]
+    lines = [
+        f"The council talked about the {side} side of the Frontier Avenue property and how it "
+        "would change the traffic there."
+        for side in sides
+    ]
+    proof = FACTS[REZONE][1]
+
+    def reader(prompt):
+        rows = [
+            {"index": i, "verdict": "supported", "proof": proof, "problem": ""}
+            for i, _ in _asked(prompt)
+        ]
+        return json.dumps({"rows": rows}), None
+
+    desk.write(reader, _story(*GOOD_TOP, " ".join(lines), claims=[lines[0]]))
+    [claim] = site_claims(load_recap(desk.folder / "story-recap.json"))
+    assert 900 < len(claim["text"]) <= 1000
+    assert claim["text"].endswith("there.")
+
+
+def test_a_long_run_of_proofs_is_cut_between_two_of_them() -> None:
+    proofs = [f"proof number {n} " + "word " * 25 + "end" for n in range(30)]
+    claim = Claim("s01", "Trees", TREES, "0:20:00", " ... ".join(proofs))
+    [made] = site_claims(Recap("Boulder", "City Council", "November 12, 2026", "v", (claim,)))
+    assert len(made["quote"]) <= 2000
+    assert made["quote"].endswith("end")

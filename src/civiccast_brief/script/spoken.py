@@ -4,20 +4,24 @@ The pattern check (``checker.py``) compares a line's names, numbers and tallies 
 cites. It cannot see "voted down" said of a motion that passed. So a script that passes it is read
 by the same second reader, against the same record, as a story's lines (``article/ground.py``).
 
-Every spoken line and chapter title is read. A line may be found to state no fact only when the
-pattern check lets it stand without a claim: a short reaction or question that cites none, and the
-intro and the outro. A line that cites a claim says it states a fact, so it must be proven.
+Every spoken line and chapter title is read, and must be proven. The reader may find that a line
+states no fact only when code finds the same: it cites no claim, and every word in it is one of the
+few that greet, react or lead to the next point (``_TALK``), or in the intro and the outro a header
+fact or where to watch. The lists say what may pass, so a word nobody thought of is read. An intro
+of such words that does cite a claim is proven by the header.
 
 A line is read with every line before it in its chapter, a title with the line under it, and the
-intro and the outro alone. The
-findings are saved beside the script, so a later step asks only about lines in a new place.
+intro and the outro alone. The findings are saved beside the script, so a later step of the same run
+asks only about lines in a new place. A new run keeps only what was proven.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from civiccast_brief.article import ground
@@ -25,12 +29,20 @@ from civiccast_brief.article.meeting_files import meeting_record
 from civiccast_brief.article.writer import reading_context
 from civiccast_brief.meeting.roster import Roster
 from civiccast_brief.script.checker import (
+    CheckReport,
     Issue,
     chapter_claims,
+    check_script,
     cut_lines,
+    drop_unsupported,
     header_text,
 )
-from civiccast_brief.script.recap import Claim, Recap, seconds_of
+from civiccast_brief.script.numbers import (
+    ORDINAL_TENS_WORDS,
+    ORDINAL_UNIT_WORDS,
+    spoken_to_digits,
+)
+from civiccast_brief.script.recap import Claim, Recap, seconds_of, video_destination
 from civiccast_brief.script.writer import ROUNDUP_ID, ScriptLine
 
 CHECK_NAME = "script-check.json"
@@ -43,13 +55,39 @@ CUT_READS = 6
 #: Several meetings' captions in one record: each meeting's times start this much later.
 MEETING_SECONDS = 10 * 3600
 
+_WORD = re.compile(r"[a-z]+(?:'[a-z]+)?|\d+")
+#: The only words of a line that may state nothing. None of them names a person, a thing or an act.
+_TALK = frozenset(
+    _WORD.findall(
+        "a about again ahead all and another anything are as at be before begin big but came can "
+        "clear close come continue could detail do else enough everything first follow following "
+        "for forward from get give glad go going good great hand happened hear help helpful here "
+        "how i i'll i'm if in into is it item just keep last let listening long lot me more move "
+        "moving much my need next no not noted now number of okay on or our out over part piece "
+        "please point question ready right say see set so sounds stand start still stood sure take "
+        "tell thank thanks that the then there thing think this through to too topic turn "
+        "understood until up us useful walk was we we'll we're welcome well what which will with "
+        "works would yes yet you your you're"
+    )
+)
+#: What the intro and the outro add to those and to the header's own words.
+_FRAME = frozenset(
+    _WORD.findall(
+        "alex am brief channel civiccast cover covering covers discussion episode every find full "
+        "head hello held its join leave listen listeners look looking meeting meetings official "
+        "pat picture public recording saint session show today video visit watch website week "
+        "weekly where yourself youtube"
+    )
+)
+
 GUIDE = """These lines are not printed. Two hosts, Pat and Alex, speak them on the show CivicCast Brief, and a chapter title is shown on screen. So:
 - Numbers, codes and dates are spelled for the ear: "twenty twenty-six" is 2026, "eighty-seven eighty-nine" can be 8789, "R-T-D" is RTD, "forty-two million" is $42 million. Compare the values.
 - One line can hold several sentences. Every fact in all of them must be in the record.
 - An outcome must be the one the record gives. "Voted down", "denied" or "failed" for something that passed, or "approved" for something only discussed, is wrong.
-- A question states what it takes for granted: "Why did the council refuse it?" says the council refused it. A short answer like "Yes." says what the question before it asked.
+- A question states what it takes for granted: "Why did the council refuse it?" says the council refused it. A question that takes nothing false for granted ("What about the budget?", "How did staff respond?") is supported when the record deals with that matter; its proof is words about it. A short answer like "Yes." says what the question before it asked.
 - A chapter title is a label. It is supported when the record deals with that matter; a title that also says an outcome must have the outcome right.
-- "no fact" is a fourth verdict, for a line that states nothing about the meeting: a greeting, thanks, a host's name, the name and date of the meeting being covered, where to watch the recording, a reaction, or a question that only asks for the next point. Its proof is "".
+- "no fact" is a fourth verdict, only for a part marked "talk", when the line states nothing about the meeting: a greeting, thanks, a host's name, the name and date of the meeting being covered, where to watch the recording, a reaction, or a question that only asks for the next point. Its proof is "".
+- In any other part "no fact" is not an answer. A greeting, a host's name and where to watch need no proof there, but all else the line says does. A line that says only which meeting this is, on what date, is supported by the words of the meeting header.
 - A line about making the show or the script, such as how long or short a line should be, what a claim gives or whether something is complete, is never something to say on air: its verdict is "missing", also when it is a question or the answer to one.
 """
 
@@ -124,6 +162,43 @@ def _source(claim: Claim, meetings: tuple[int, ...]) -> str:
     return ground.stamp(start + seconds_of(claim.timestamp))
 
 
+def _words(text: str) -> set[str]:
+    """The words and numbers of ``text``, "let's" and "city's" as "let" and "city"."""
+    plain = spoken_to_digits(text).lower().replace("\u2019", "'")
+    return {word.removesuffix("'s") for word in _WORD.findall(plain)}
+
+
+def _header_words(recap: Recap) -> set[str]:
+    """The header's own words and where its video is. A roundup's "November tenth and twelfth"
+    leaves the second day in words, so the days are here in words too."""
+    header = f"{header_text(recap)}{ground.weekday(recap.meeting_date)}"
+    words = _words(f"{header} {video_destination(recap.video_place)}")
+    days = {
+        word
+        for word, day in {**ORDINAL_UNIT_WORDS, **ORDINAL_TENS_WORDS}.items()
+        if words & {str(day), str(day + 20), str(day + 30)}
+    }
+    return words | days | ({"twenty", "thirty"} if days else set())
+
+
+def _is_talk(recap: Recap, lines: list[ScriptLine], index: int) -> bool:
+    """Whether code finds nothing in a spoken line but talk. "Yes." after a question about the
+    meeting says what was asked, so it is not."""
+    words = _words(lines[index].text)
+    if index in (0, len(lines) - 1):
+        return words <= _TALK | _FRAME | _header_words(recap)
+    asked = lines[index - 1]
+    answers = not asked.is_chapter and asked.text.rstrip().endswith("?")
+    return words <= _TALK and not (answers and not _words(asked.text) <= _TALK)
+
+
+def _leans_on(lines: list[ScriptLine], index: int) -> tuple[str, ...]:
+    """The claims of the line an uncited one belongs to: a question's answer, else the line
+    before. They say where in the record to look, and prove nothing."""
+    beside = index + 1 if lines[index].text.rstrip().endswith("?") else index - 1
+    return lines[beside].claim_ids if 0 < index < len(lines) - 1 else ()
+
+
 def _parts(recap: Recap, lines: list[ScriptLine]) -> list[tuple[ground.Block, tuple[int, ...]]]:
     """Each line as the reader is asked about it, with the roundup meetings it speaks of."""
     known = {claim.id: claim for claim in recap.claims}
@@ -137,19 +212,22 @@ def _parts(recap: Recap, lines: list[ScriptLine]) -> list[tuple[ground.Block, tu
             under = lines[index + 1].text if index + 1 < len(lines) else ""
             context = f"{line.text}\n\n{under}"
         else:
-            cited = [known[i] for i in line.claim_ids if i in known]
+            near = line.claim_ids or _leans_on(lines, index)
+            cited = [known[i] for i in near if i in known]
             context = reading_context([] if frame else before, line.text)
             before.append(line.text)
         ids = tuple(claim.id for claim in cited)
         meetings = _meeting_numbers(ids) if recap.video_id == ROUNDUP_ID else ()
+        may_be_talk = not line.is_chapter and (frame or not line.claim_ids)
+        talk = may_be_talk and _is_talk(recap, lines, index)
         block = ground.Block(
-            "title" if line.is_chapter else "line",
+            "title" if line.is_chapter else "talk" if talk else "line",
             (line.text,),
             tuple(_source(claim, meetings) for claim in cited),
             context=context,
-            claim_ids=ids,
+            claim_ids=line.claim_ids,
             search=" ".join(claim.text for claim in cited),
-            talk=not line.is_chapter and (frame or not line.claim_ids),
+            talk=talk,
         )
         parts.append((block, meetings))
     return parts
@@ -163,6 +241,11 @@ class SpokenCheck:
         self.found = ground.load_check(path)
         #: Why no line could be read at all, when the record itself cannot be.
         self.problem = ""
+
+    def ask_again(self) -> None:
+        """Start a new run: forget every finding but the proven ones. The reader can slip."""
+        proven = tuple(line for line in self.found.lines if line.verdict == ground.SUPPORTED)
+        self.found = replace(self.found, lines=proven)
 
     def read(self, lines: list[ScriptLine]) -> None:
         """Read every line not yet read where it stands, and save what was found."""
@@ -248,3 +331,33 @@ def cut_unbacked(
         dropped += gone
         retitle = False
     return lines, dropped
+
+
+def judge(
+    check: SpokenCheck, recap: Recap, lines: list[ScriptLine], roster: Roster | None = None
+) -> CheckReport:
+    """The pattern check, then, on a script that passes it, each line against the record."""
+    report = check_script(recap, lines, roster=roster)
+    if report.passed:
+        check.read(report.lines)
+        report.issues += check.issues(report.lines)
+    return report
+
+
+def unchecked(report: CheckReport) -> bool:
+    """Whether a line could not be read, which another script would not change."""
+    return any(issue.code == UNCHECKED for issue in report.errors)
+
+
+def cut_to_the_record(
+    check: SpokenCheck, recap: Recap, lines: list[ScriptLine], roster: Roster | None = None
+) -> tuple[list[ScriptLine], list[ScriptLine]]:
+    """Cut what fails the pattern check, then what the record does not back. Returns (kept lines,
+    dropped lines)."""
+
+    def passes(script: list[ScriptLine]) -> bool:
+        return check_script(recap, script, roster=roster).passed
+
+    kept, dropped = drop_unsupported(recap, lines, roster)
+    kept, unbacked = cut_unbacked(recap, kept, check, passes, roster)
+    return kept, dropped + unbacked
