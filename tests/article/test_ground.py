@@ -1,0 +1,418 @@
+"""The second reader: a skill story prints only what the meeting's own record says."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from civiccast_brief.article import ground, skill
+from civiccast_brief.article.__main__ import main
+from civiccast_brief.article.ground import Block, MeetingRecord, check_claims, evidence_for
+from civiccast_brief.article.writer import DocPage, load_article, news_value
+from civiccast_brief.review.store import ReviewStore
+from civiccast_brief.script.llm import ModelUnreachable
+from civiccast_brief.script.recap import Claim, Recap, load_recap, save_recap
+
+CAPTIONS = [
+    (0, "good evening and welcome to the meeting of the city council"),
+    (600, "the motion to rezone the frontier avenue property carries six to one"),
+    (1200, "we thank the parks crew for planting forty trees on main street"),
+    (4000, "the second reading of the frontier avenue rezoning is set for january"),
+]
+REZONE = "The council voted 6 to 1 to rezone the Frontier Avenue property."
+TREES = "The parks crew planted 40 trees on Main Street."
+THEFT = "The council voted 7-0 to fire the city manager for theft."
+
+#: What the record says about each line a test prints: (verdict, proof, problem).
+FACTS = {
+    REZONE: ("supported", "rezone the frontier avenue property carries six to one", ""),
+    TREES: ("supported", "the parks crew for planting forty trees", ""),
+    "Council rezones Frontier Avenue property": (
+        "supported",
+        "motion to rezone the frontier avenue property carries",
+        "",
+    ),
+    "The vote was 6 to 1.": ("supported", "property carries six to one", ""),
+}
+
+
+def _asked(prompt: str) -> list[tuple[int, str]]:
+    rows = json.loads(prompt.split("\nROWS\n", 1)[1])
+    return [(line["index"], line["line"]) for row in rows for line in row["lines"]]
+
+
+class Reader:
+    """A second reader that knows ``FACTS`` and calls everything else missing."""
+
+    def __init__(self, facts=FACTS):
+        self.facts, self.prompts = facts, []
+
+    def __call__(self, prompt: str):
+        self.prompts.append(prompt)
+        rows = []
+        for index, line in _asked(prompt):
+            verdict, proof, problem = self.facts.get(line, ("missing", "", "not in the record"))
+            rows.append({"index": index, "verdict": verdict, "proof": proof, "problem": problem})
+        return json.dumps({"rows": rows}), None
+
+
+def _story(headline: str, dek: str, *paragraphs: str, claims: list[str] | None = None) -> str:
+    body = "\n\n".join(paragraphs)
+    entries = "\n\n".join(
+        f"Claim: {c}\nSource (primary record): City Council captions, 0:10:00. Supplied."
+        for c in (paragraphs if claims is None else claims)
+    )
+    return (
+        f"{headline}\n\n{dek}\n\n{body}\n\nCLAIMS AND SOURCES\n\n{entries}\n\n"
+        "EDITOR FILE: NOT FOR PUBLICATION\n\nCheck 1.\n"
+    )
+
+
+GOOD_TOP = ("Council rezones Frontier Avenue property", "The vote was 6 to 1.")
+
+
+class Desk:
+    """One meeting folder, with the writer's drafts and the second reader both faked."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        self.folder, self.patch = tmp_path, monkeypatch
+        self.recap, self.out = tmp_path / "recap.json", tmp_path / "article"
+        self.db = tmp_path / "desk.db"
+        self.feedback: list[str] = []
+        save_recap(Recap("Boulder", "City Council", "November 12, 2026", "v", ()), self.recap)
+        blank = {"turn_start": False}
+        segments = [{**blank, "start": at, "end": at + 5, "text": text} for at, text in CAPTIONS]
+        (tmp_path / "transcript.json").write_text(
+            json.dumps({"video_id": "v", "title": "Council", "segments": segments}), "utf-8"
+        )
+
+    def write(self, reader, *drafts: str) -> int:
+        left = list(drafts)
+
+        def run_skill(**kwargs):
+            self.feedback.append(kwargs["feedback"])
+            story = skill.parse_skill_story(left.pop(0) if len(left) > 1 else left[0])
+            return skill.SkillRun(True, self.folder / "skill", story=story)
+
+        self.patch.setattr(skill, "run_skill", run_skill)
+        self.read_by(reader)
+        return main(["skill", "--recap", str(self.recap), "--out", str(self.out)])
+
+    def read_by(self, reader) -> None:
+        self.patch.setattr(ground, "second_reader", lambda _body="": reader)
+
+    def stage(self, *extra: str):
+        argv = ["stage", "--db", str(self.db), "--recap", str(self.recap)]
+        argv += ["--article", str(self.out.with_suffix(".json")), "--require-published", *extra]
+        main(argv)
+        with ReviewStore(self.db) as store:
+            [item] = store.list_items()
+        return item
+
+    def texts(self) -> list[str]:
+        return [p.text for p in load_article(self.out.with_suffix(".json")).paragraphs]
+
+    def check(self) -> dict:
+        return json.loads((self.folder / "story-check.json").read_text("utf-8"))
+
+
+@pytest.fixture
+def desk(tmp_path, monkeypatch) -> Desk:
+    return Desk(tmp_path, monkeypatch)
+
+
+# ---------------------------------------------------------------- the story
+
+
+def test_a_story_that_backs_an_invented_firing_with_its_own_claim_is_refused(desk) -> None:
+    draft = _story("Council fires city manager for theft", "The vote was 7-0.", THEFT)
+    assert desk.write(Reader(), draft) == 1
+    assert THEFT in desk.feedback[1], "the second draft is told the exact problem"
+    item = desk.stage()
+    assert item.status == "held"
+    assert "not in the record" in item.note
+    recap = load_recap(desk.folder / "story-recap.json")
+    assert recap.claims == ()
+
+
+def test_a_good_story_passes_and_its_evidence_is_the_records_words(desk) -> None:
+    assert desk.write(Reader(), _story(*GOOD_TOP, REZONE, TREES)) == 0
+    assert desk.stage().status == "published"
+    claims = load_recap(desk.folder / "story-recap.json").claims
+    assert [(c.text, c.quote) for c in claims] == [(t, FACTS[t][1]) for t in (REZONE, TREES)]
+    saved = {line["text"]: line for line in desk.check()["lines"]}
+    assert saved[TREES]["proof"] == FACTS[TREES][1]
+
+
+def test_a_flipped_tally_in_a_later_paragraph_is_dropped(desk) -> None:
+    flipped = "The council voted 1 to 6 on the Frontier Avenue rezoning."
+    proof = "property carries six to one"
+    reader = Reader({**FACTS, flipped: ("wrong", proof, "the tally was 6 to 1")})
+    assert desk.write(reader, _story(*GOOD_TOP, REZONE, flipped)) == 0
+    assert desk.texts() == [REZONE]
+    assert "the tally was 6 to 1" in desk.feedback[1]
+
+
+def test_a_paragraph_no_claim_covers_is_read_itself(desk) -> None:
+    draft = _story(*GOOD_TOP, REZONE, THEFT, claims=[REZONE])
+    assert desk.write(Reader(), draft) == 0
+    assert desk.texts() == [REZONE]
+
+
+@pytest.mark.parametrize(
+    ("headline", "dek", "lead"),
+    [
+        ("Council fires manager", GOOD_TOP[1], REZONE),
+        (GOOD_TOP[0], "The manager stole money.", REZONE),
+        (*GOOD_TOP, f"{REZONE} The manager stole money."),
+    ],
+)
+def test_an_unbacked_headline_dek_or_lead_holds_the_story(desk, headline, dek, lead) -> None:
+    assert desk.write(Reader(), _story(headline, dek, lead, TREES)) == 1
+    assert desk.stage().status == "held"
+    assert desk.stage("--recheck", "--repair").status == "held"
+
+
+# ---------------------------------------------------------------- the model is down
+
+
+def _down(_prompt):
+    raise ModelUnreachable("model server unreachable")
+
+
+def test_an_outage_holds_the_story_as_unchecked_and_a_later_recheck_publishes_it(desk) -> None:
+    assert desk.write(_down, _story(*GOOD_TOP, REZONE, TREES)) == 1
+    assert len(desk.feedback) == 1, "no second draft is written for an outage"
+    item = desk.stage("--repair")
+    assert item.status == "held"
+    assert "could not be checked" in item.note
+    assert "model server unreachable" in item.note
+    assert desk.texts() == [REZONE, TREES], "nothing is dropped for an outage"
+
+    desk.read_by(Reader())
+    assert desk.stage("--recheck", "--repair").status == "published"
+    assert load_recap(desk.folder / "story-recap.json").claims[0].quote == FACTS[REZONE][1]
+
+
+def test_a_story_saved_before_the_check_existed_is_read_before_it_is_published(desk) -> None:
+    desk.write(Reader(), _story(*GOOD_TOP, REZONE, THEFT, claims=[REZONE]))
+    data = json.loads(desk.out.with_suffix(".json").read_text("utf-8"))
+    data["sections"][0]["paragraphs"].append({"text": THEFT, "cites": ["s01"]})
+    desk.out.with_suffix(".json").write_text(json.dumps(data), "utf-8")
+    (desk.folder / "story-check.json").unlink()
+    item = desk.stage()
+    assert item.status == "held"
+    assert "ungrounded" in item.note
+
+
+def test_a_settled_story_is_not_read_again_at_the_stage_step(desk) -> None:
+    desk.write(Reader(), _story(*GOOD_TOP, REZONE))
+    desk.read_by(_down)
+    assert desk.stage().status == "published"
+
+
+def test_a_saved_story_file_goes_through_the_same_check(desk) -> None:
+    path = desk.folder / "saved.txt"
+    path.write_text(_story("Council fires manager", "It was 7-0.", THEFT), "utf-8")
+    desk.read_by(Reader())
+    argv = ["skill", "--recap", str(desk.recap), "--out", str(desk.out), "--story", str(path)]
+    assert main(argv) == 1
+
+
+# ---------------------------------------------------------------- the reading
+
+
+RECORD = MeetingRecord(
+    header="Boulder City Council meeting, November 12, 2026",
+    date="November 12, 2026",
+    captions=tuple((float(at), text) for at, text in CAPTIONS),
+)
+
+
+def _verdicts(reader, *lines: str, record=RECORD) -> list[str]:
+    return [found.verdict for found in check_claims([Block("lead", lines)], record, reader)]
+
+
+def test_a_proof_the_record_does_not_hold_is_not_support() -> None:
+    invented = Reader({THEFT: ("supported", "the manager is fired for theft", "")})
+    assert _verdicts(invented, THEFT) == [ground.UNPROVEN]
+
+
+def test_a_proof_cannot_run_across_a_cut_or_quote_a_label() -> None:
+    page = DocPage("d1p1", "packet", "u", 1, "alpha beta gamma. " + "x " * 30_000 + "omega.")
+    record = MeetingRecord(pages={"d1p1": page})
+    for proof in ("PART OF THE RECORD LEFT OUT", "OFFICIAL NAMES AND ROLES"):
+        assert _verdicts(Reader({"Alpha.": ("supported", proof, "")}), "Alpha.", record=record) == [
+            ground.UNPROVEN
+        ]
+
+
+@pytest.mark.parametrize("answer", ["not json", '{"rows": []}'])
+def test_an_unreadable_answer_is_asked_once_more_then_unchecked(answer: str) -> None:
+    calls = []
+
+    def reader(prompt):
+        calls.append(prompt)
+        return answer, None
+
+    assert _verdicts(reader, REZONE) == [ground.UNCHECKED]
+    assert len(calls) == 2
+
+
+def test_the_second_look_sees_a_wider_record_and_its_finding_stands() -> None:
+    late = "The second reading is set for January."
+    seen = []
+
+    def reader(prompt):
+        seen.append(prompt)
+        if len(seen) == 1:
+            row = {"index": 0, "verdict": "missing", "proof": "", "problem": "no date"}
+        else:
+            proof = "avenue rezoning is set for january"
+            row = {"index": 0, "verdict": "supported", "proof": proof}
+        return json.dumps({"rows": [row]}), None
+
+    assert _verdicts(reader, late) == [ground.SUPPORTED]
+    assert len(seen) == 2
+
+
+def test_a_second_look_that_cannot_run_leaves_the_line_unchecked() -> None:
+    def reader(prompt, seen=[]):  # noqa: B006 - counts the calls
+        seen.append(1)
+        if len(seen) > 1:
+            raise ModelUnreachable("gone")
+        return Reader()(prompt)
+
+    assert _verdicts(reader, THEFT) == [ground.UNCHECKED]
+
+
+# ---------------------------------------------------------------- the record shown
+
+
+def test_every_caption_range_of_a_source_is_shown() -> None:
+    source = "Source: captions, staff 0:10:00 to 0:10:05 and vote 1:06:40 to 1:06:45."
+    shown = [text for label, text in evidence_for(Block("p", ("x",), (source,)), RECORD)]
+    assert any("carries six to one" in text for text in shown)
+    assert any("set for january" in text for text in shown)
+    assert not any("forty trees" in text for text in shown)
+
+
+def test_a_long_place_does_not_crowd_out_the_others_and_every_cut_is_marked() -> None:
+    pages = {
+        "d1p1": DocPage("d1p1", "packet", "u", 1, "filler words here " * 5000),
+        "d1p2": DocPage("d1p2", "packet", "u", 2, "The grant is $4,000."),
+    }
+    block = Block("p", ("The grant is $4,000.",), ("Source: packet, pages 1 and 2",))
+    shown = dict(evidence_for(block, MeetingRecord(pages=pages)))
+    assert shown["packet page 2"] == "The grant is $4,000."
+    assert "LEFT OUT" in shown["packet page 1"]
+    assert sum(map(len, shown.values())) < 25_000
+
+
+def test_a_document_only_line_is_read_beside_its_page() -> None:
+    page = DocPage("d1p3", "agenda", "u", 3, "Consider a contract for snow removal.")
+    record = MeetingRecord(pages={"d1p3": page})
+    line = "The council is scheduled to consider a snow removal contract."
+    reader = Reader({line: ("supported", "consider a contract for snow removal", "")})
+    block = Block("lead", (line,), ("Source: agenda, page 3",))
+    assert [found.verdict for found in check_claims([block], record, reader)] == ["supported"]
+    assert "no captions" in reader.prompts[0]
+
+
+@pytest.mark.parametrize(
+    ("source", "wanted"),
+    [
+        ("council meeting packet, item K slide, packet page 2. https://x.gov/Item/82", ("d1p2",)),
+        ("meeting packet, Dec. 1, item D, page 1 and 2", ("d1p1", "d2p1", "d1p2", "d2p2")),
+        ("staff memorandum, page 2. https://x.gov/Item/820", ("d2p2",)),
+        ("Finance Committee report, document, page 2", ("d3p2",)),
+        ("staff memorandum, page 2", ()),
+    ],
+)
+def test_a_source_line_names_its_document_by_address_or_by_kind(source, wanted) -> None:
+    kinds = (("agenda", "https://x.gov/Item/82"), ("agenda", "https://x.gov/Item/820"))
+    pages = {
+        f"d{d}p{n}": DocPage(f"d{d}p{n}", kind, url, n, "text")
+        for d, (kind, url) in enumerate((*kinds, ("document", "https://x.gov/f.pdf")), 1)
+        for n in (1, 2)
+    }
+    assert skill._source_pages([source], pages) == wanted
+
+
+# ---------------------------------------------------------------- the roundup
+
+
+def _roundup(desk: Desk) -> int:
+    folder = desk.folder / "roundup"
+    folder.mkdir()
+    save_recap(
+        Recap("Boulder", "City Council", "November 12, 2026", "roundup", ()), folder / "recap.json"
+    )
+    argv = ["from-stories", "--recap", str(folder / "recap.json"), "--out", str(folder / "article")]
+    main([*argv, "--story", str(desk.out.with_suffix(".json"))])
+    argv = ["stage", "--db", str(folder / "desk.db"), "--recap", str(folder / "recap.json")]
+    return main([*argv, "--article", str(folder / "article.json"), "--require-published"])
+
+
+def test_a_roundup_reads_text_its_meetings_check_never_saw(desk) -> None:
+    desk.write(Reader(), _story(*GOOD_TOP, REZONE, TREES))
+    path = desk.out.with_suffix(".json")
+    data = json.loads(path.read_text("utf-8"))
+    data["sections"][0]["paragraphs"].append({"text": THEFT, "cites": ["s01"]})
+    path.write_text(json.dumps(data), "utf-8")
+    assert _roundup(desk) == 0
+    saved = (desk.folder / "roundup" / "article.json").read_text("utf-8")
+    assert "Frontier Avenue" in saved
+    assert "theft" not in saved
+
+
+def test_an_unread_meeting_story_holds_the_roundup_as_unchecked(desk) -> None:
+    desk.write(_down, _story(*GOOD_TOP, REZONE))
+    assert _roundup(desk) == 1
+    with ReviewStore(desk.folder / "roundup" / "desk.db") as store:
+        [item] = store.list_items()
+    assert item.status == "held"
+    assert "could not be checked" in item.note
+
+
+def test_a_roundup_title_the_proven_lines_do_not_back_is_not_used(desk) -> None:
+    desk.write(Reader(), _story(*GOOD_TOP, REZONE))
+    folder = desk.folder / "roundup"
+    patched = "Frontier Avenue property voted"
+    desk.patch.setattr(
+        "civiccast_brief.article.roundup.checked_title_headline", lambda *_a: patched
+    )
+    assert _roundup(desk) == 0
+    saved = load_article(folder / "article.json")
+    assert saved.headline == GOOD_TOP[0]
+    assert not re.search(patched, saved.headline)
+
+
+def test_a_second_look_at_an_approval_is_shown_the_consent_agenda_vote() -> None:
+    filler = [(100.0 + n, f"an unrelated remark number {n}") for n in range(200)]
+    vote = "motion to approve the consent agenda second all in favor aye motion carries"
+    page = DocPage("d1p4", "packet", "u", 4, "Consent item C: camera contract with Axon.")
+    record = MeetingRecord(captions=(*filler, (900.0, vote)), pages={"d1p4": page})
+    block = Block("p", ("The council approved the Axon camera contract.",), ("packet, page 4",))
+    assert any(vote in text for _, text in evidence_for(block, record, wide=True))
+
+
+def test_a_dek_is_read_again_where_the_body_line_that_tells_it_was_proven() -> None:
+    dek, body = "A gift to a museum may face a vote.", "A museum gift waits for a December vote."
+    said = "let us hold the three hundred dollars until december"
+    filler = [(100.0 + n, f"the gift museum vote remark {n}") for n in range(400)]
+    record = MeetingRecord(captions=((0.0, said), *filler))
+    reader = Reader({body: ("supported", said, "")})
+    blocks = [Block("dek", (dek,)), Block("lead", (body,), ("captions 0:00:00",))]
+    check_claims(blocks, record, reader)
+    assert said in reader.prompts[-1], "the second look at the dek"
+
+
+def test_the_records_words_do_not_change_how_a_story_claim_ranks_as_news() -> None:
+    said = Claim("s01", skill.STORY_CLAIM, "A resident opposed a trail.", "0:01:00", "")
+    voted = replace(said, quote="before the council voted to approve the $5 million contract")
+    assert news_value(said) == news_value(voted)

@@ -29,6 +29,9 @@ from civiccast_brief.article.writer import (
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.script.recap import Claim, Recap, save_recap
 
+#: These tests are about the desk's other checks; test_ground.py is about the second reader.
+pytestmark = pytest.mark.usefixtures("agreeing_reader")
+
 RECAP = Recap(
     city="Superior",
     body="Town Council",

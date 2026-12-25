@@ -30,6 +30,9 @@ from civiccast_brief.weekly import run as run_module
 from civiccast_brief.weekly.find import Found
 from civiccast_brief.weekly.run import Settings, Steps, run_week
 
+#: These tests are about repairs; tests/article/test_ground.py is about the second reader.
+pytestmark = pytest.mark.usefixtures("agreeing_reader")
+
 LAST = date(2026, 11, 10)
 COUNCIL = "City Council"
 PZ = "Planning Commission"

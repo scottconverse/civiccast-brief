@@ -551,6 +551,11 @@ the box City Council uses `claude:claude-opus-5-5` and every other body uses
 
 A meeting's story is written by the report-local-news skill, which runs the `claude` CLI in its
 own folder; `article skill --model` picks the CLI model or alias (default `opus`).
+A second model (DeepSeek, through Ollama) then reads every printed line against the captions,
+document pages and recorded votes. What it found, with the words that prove each line, is in
+`story-check.json` beside the story. A line the record does not back is cut; one in the headline,
+the line under it or the first paragraph holds the story. If the model cannot be reached the story
+is held as "could not be checked" and the next run tries again.
 
 ### Voices
 

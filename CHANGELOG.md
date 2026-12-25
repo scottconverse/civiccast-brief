@@ -4,6 +4,25 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+### Story checking
+
+- A meeting story no longer proves itself. Before, the source list the writer made was taken as the
+  evidence, so a story with an invented vote or accusation could pass. Now a second model that did
+  not write the story reads the headline, the line under it and every sentence beside the captions,
+  document pages and recorded votes, and must copy the words that prove each one. Code checks those
+  words are really there.
+- A sentence the record does not back goes back to the writer once, with the exact problem. If it is
+  still there, it is cut. If it is in the headline, the line under it or the first paragraph, the
+  story is held and the desk says why.
+- When the checking model cannot be reached, the story is held as "could not be checked", not as
+  wrong. The next run checks it again and publishes it if it passes.
+- The evidence printed with a story now shows the record's words, not the writer's. Every finding is
+  saved in `story-check.json` beside the story.
+- The weekly roundup uses the same check: older stories are read before they go in, and so is its
+  title.
+- A source line that calls a packet an agenda, gives the document's address, or says "document, page
+  2" now links to the right pages.
+
 ### Weekly run
 
 - A meeting that failed, was still waiting, or was cut off by the time budget is no longer dropped

@@ -32,7 +32,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from civiccast_brief.article.names import (
     People,
@@ -42,6 +42,7 @@ from civiccast_brief.article.names import (
     seat_fixes,
     spans,
 )
+from civiccast_brief.article.skill import STORY_CLAIM
 from civiccast_brief.article.terms import Record, split_sentences, term_issues
 from civiccast_brief.record.video.vimeo import watch_url_from_meeting_id
 from civiccast_brief.script.checker import (
@@ -53,6 +54,9 @@ from civiccast_brief.script.checker import (
 from civiccast_brief.script.numbers import number_atoms
 from civiccast_brief.script.recap import Recap, named_bodies, named_meeting, seconds_of
 from civiccast_brief.site.urls import timestamp_link
+
+if TYPE_CHECKING:
+    from civiccast_brief.article.ground import StoryCheck
 
 #: Fixed words the story prints itself. The model never writes these.
 NOTE = "Each paragraph links to the moment in the video it comes from."
@@ -499,7 +503,10 @@ def news_value(claim: Any) -> int:
     words = re.findall(r"[a-z]+", str(claim.text or "").lower())
     if all(word in _BARE_RESULT_WORDS for word in words):
         return 10
-    text = " ".join(str(part or "") for part in (claim.topic, claim.text, claim.quote))
+    # A story's own claim is ranked by what it says: the record's words that prove it are said
+    # in passing, and "vote" in them does not make the claim about a vote.
+    quote = "" if claim.topic == STORY_CLAIM else claim.quote
+    text = " ".join(str(part or "") for part in (claim.topic, claim.text, quote))
     score = _weighted_value(_VOTE_CALL_RE.sub(" ", text))
     topic = str(claim.topic or "").strip().lower()
     said = str(claim.text or "")
@@ -1177,7 +1184,10 @@ def _check_text(
     record: Record | None = None,
     spoken: bool = False,
     skill_evidence: bool = False,
+    grounding: StoryCheck | None = None,
 ) -> None:
+    if grounding is not None:
+        issues.extend(grounding.issues(where, text))
     known = {c.id: c for c in recap.claims}
     for claim_id in claim_ids:
         if claim_id not in known:
@@ -1450,7 +1460,10 @@ def check_article(
     skill_evidence: bool = False,
     document_brief: bool = False,
     agenda_only: bool = False,
+    grounding: StoryCheck | None = None,
 ) -> ArticleReport:
+    """``grounding`` is the second reader's findings (article/ground.py): every line printed must
+    be one it found in the record."""
     report = ArticleReport(article=article)
     issues = report.issues
     number = 0
@@ -1472,6 +1485,7 @@ def check_article(
                 people,
                 record,
                 skill_evidence=skill_evidence,
+                grounding=grounding,
             )
             section_ids.update(dict.fromkeys(paragraph.claim_ids))
             section_pages.update(dict.fromkeys(paragraph.page_ids))
@@ -1490,6 +1504,8 @@ def check_article(
                 record,
                 skill_evidence=skill_evidence,
             )
+        elif section.heading and grounding is not None:
+            issues.extend(grounding.issues(f"section {s_no} heading", section.heading))
     cited, cited_pages = article.cited, article.cited_pages
     _check_text(
         "headline",
@@ -1504,6 +1520,7 @@ def check_article(
         people,
         record,
         skill_evidence=skill_evidence,
+        grounding=grounding,
     )
     if article.dek:
         _check_text(
@@ -1519,6 +1536,7 @@ def check_article(
             people,
             record,
             skill_evidence=skill_evidence,
+            grounding=grounding,
         )
     for v_no, vote in enumerate(article.votes, 1):
         _check_vote(f"vote {v_no}", vote, recap, issues, windows, speakers, people, record)
@@ -1650,6 +1668,7 @@ def drop_unsupported(
     skill_evidence: bool = False,
     document_brief: bool = False,
     headings: bool = True,
+    grounding: StoryCheck | None = None,
 ) -> tuple[Article, Dropped]:
     """Remove the parts that fail the check. The headline is kept as it is.
 
@@ -1672,6 +1691,7 @@ def drop_unsupported(
             people,
             record,
             skill_evidence=skill_evidence,
+            grounding=grounding,
         )
         return bool(issues)
 

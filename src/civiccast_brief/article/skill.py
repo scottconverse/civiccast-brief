@@ -53,6 +53,8 @@ REQUIRED_FILES = ("SKILL.md", "scripts/audit.py")
 #: The marker that ends the publish block.
 EDITOR_FILE_MARKER = "EDITOR FILE: NOT FOR PUBLICATION"
 CLAIMS_HEADING = "CLAIMS AND SOURCES"
+#: The topic of a claim that comes from the story's own CLAIMS AND SOURCES.
+STORY_CLAIM = "the story's own claim"
 #: One agent run may not take longer than this (TownReporter D200: 45 minutes).
 RUN_TIMEOUT_S = 45 * 60
 
@@ -543,11 +545,11 @@ def _claim_paragraphs(
 ) -> tuple[list[Any], list[Any]]:
     """The paragraphs, each citing the skill claim it belongs to, and the skill claims.
 
-    The skill's CLAIMS AND SOURCES is the evidence for its own prose: the Claim
-    line is written in the story's own words, so the paragraph a claim belongs to
+    The skill's CLAIMS AND SOURCES says where each part of its prose comes from: the
+    Claim line is written in the story's own words, so the paragraph a claim belongs to
     is the one it shares the most words with. Every skill claim becomes a claim of
-    the story's own recap (ids ``s01``...), with its time stamp, so the desk's
-    existing check runs on the evidence the story prints. The document pages a
+    the story's own recap (ids ``s01``...), with its time stamp. It is only the writer's
+    word until ``ground.py`` finds it in the record. The document pages a
     Source line names are cited too ("packet ... pages 109 to 111" -> the packet's
     page 109 to 111). A paragraph with no claim is dropped.
     """
@@ -560,10 +562,12 @@ def _claim_paragraphs(
     claims = [
         Claim(
             id=f"s{number:02d}",
-            topic="the story's own claim",
+            topic=STORY_CLAIM,
             text=entry.claim,
             timestamp=entry.timestamp,
-            quote=entry.claim,
+            # The writer's own words are not a quote. The second reader (ground.py) fills this
+            # with the record's words, or the claim does not become evidence.
+            quote="",
         )
         for number, entry in enumerate(entries, start=1)
     ]
@@ -631,7 +635,7 @@ def _claim_paragraphs(
     return result, claims
 
 
-_KIND_WORD = re.compile(r"\b(packet|minutes|agenda)\b", re.IGNORECASE)
+_KIND_WORD = re.compile(r"\b(packet|minutes|agenda|document)\b", re.IGNORECASE)
 # "page 41", "pages 41 to 42", "p. 41", "p.41", "pp. 41-42", "p. 41 and 42",
 # "pages 41, 42 and 45". Only to/through/hyphen/en dash make a range; "and" and
 # commas list separate pages. The label needs a word boundary, so "7 p.m." and
@@ -647,25 +651,34 @@ _PAGE_TERM = re.compile(r"\s*(?:,|and)\s*", re.IGNORECASE)
 _PAGE_RANGE = re.compile(r"(\d+)\s*(?:to|through|[-–])\s*(\d+)", re.IGNORECASE)
 
 
+def _named_documents(source: str, pages: dict[str, Any]) -> list[str]:
+    """The ids of every page of the document a Source line names.
+
+    A printed address names one document exactly; a meeting can hold eight files of one kind.
+    Without one, the kind does: "agenda packet ... council minutes, page 24" counts the packet's
+    pages, the most specific kind the line names. Portals file a packet as an agenda and the
+    other way round, so each stands in for the other when the documents hold no such kind.
+    """
+    urls = {str(getattr(page, "url", "") or "") for page in pages.values()} - {""}
+    linked = {u for u in urls if re.search(re.escape(u) + r"(?![\w/&=-])", source)}
+    if linked:
+        return [pid for pid, page in pages.items() if page.url in linked]
+    named = {match.group(1).lower() for match in _KIND_WORD.finditer(source)}
+    held = {str(page.kind).lower() for page in pages.values()}
+    order = [kind for kind in ("packet", "minutes", "agenda", "document") if kind in named]
+    if named & {"packet", "agenda"}:
+        order += ["packet", "agenda"]
+    kind = next((kind for kind in order if kind in held), None)
+    return [pid for pid, page in pages.items() if str(page.kind).lower() == kind]
+
+
 def _source_pages(sources: Sequence[str], pages: dict[str, Any] | None) -> tuple[str, ...]:
     """The document page ids a skill Source line names: "packet ... pages 109 to 111"."""
     if not pages:
         return ()
     found: list[str] = []
     for source in sources:
-        kinds = {match.group(1).lower() for match in _KIND_WORD.finditer(source)}
-        if not kinds:
-            continue
-        # "Town of Superior agenda packet ... council minutes, page 24": the page numbers
-        # count the packet, the most specific document the line names. A line can name a
-        # kind the documents do not hold under that name ("meeting packet" for a packet the
-        # portal files as its agenda), so take the first kind the documents actually hold.
-        present = [k for k in ("packet", "minutes", "agenda") if k in kinds]
-        kind = next(
-            (k for k in present if any(str(page.kind).lower() == k for page in pages.values())),
-            present[0],
-        )
-        wanted = [pid for pid, page in pages.items() if str(page.kind).lower() == kind]
+        wanted = _named_documents(source, pages)
         for match in _PAGES_REF.finditer(source):
             for term in _PAGE_TERM.split(match.group(1)):
                 span = _PAGE_RANGE.fullmatch(term.strip())
