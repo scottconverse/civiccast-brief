@@ -53,6 +53,7 @@ from civiccast_brief.script.checker import (
 )
 from civiccast_brief.script.numbers import number_atoms
 from civiccast_brief.script.recap import Recap, named_bodies, named_meeting, seconds_of
+from civiccast_brief.site.model import DEK_MAX, HEADLINE_MAX
 from civiccast_brief.site.urls import timestamp_link
 
 if TYPE_CHECKING:
@@ -1562,6 +1563,13 @@ def check_article(
             grounding=grounding,
             context=part.context,
         )
+    for where, text, most in (
+        ("headline", article.headline, HEADLINE_MAX),
+        ("dek", article.dek, DEK_MAX),
+    ):
+        if len(text) > most:
+            message = f"is {len(text)} characters long; the site takes at most {most}"
+            issues.append(Issue(where, "too_long", message))
     for v_no, vote in enumerate(article.votes, 1):
         _check_vote(f"vote {v_no}", vote, recap, issues, windows, speakers, people, record)
     for q_no, quote in enumerate(article.quotes, 1):
@@ -1775,7 +1783,8 @@ def drop_unsupported(
         sections.append(Section(heading=heading, paragraphs=tuple(kept)))
     out = replace(article, sections=tuple(sections))
     top = next(parts).context
-    if out.dek and fails("dek", out.dek, out.cited, out.cited_pages, top):
+    too_long = len(out.dek) > DEK_MAX
+    if out.dek and (too_long or fails("dek", out.dek, out.cited, out.cited_pages, top)):
         dropped.texts.append(out.dek)
         out = replace(out, dek="")
     votes, quotes = [], []

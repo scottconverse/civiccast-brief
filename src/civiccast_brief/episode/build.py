@@ -36,7 +36,7 @@ from civiccast_brief.meeting.roster import load_roster
 from civiccast_brief.record.video.vimeo import watch_url_from_meeting_id
 from civiccast_brief.review.desk import stage_item
 from civiccast_brief.review.store import ReviewStore, compute_content_hash, published_by_person
-from civiccast_brief.script.checker import check_script
+from civiccast_brief.script.checker import check_script, states_a_fact
 from civiccast_brief.script.recap import (
     Recap,
     channel_place,
@@ -135,10 +135,8 @@ def stage(
         roster = load_roster(roster_path)
     report = check_script(recap, script, roster=roster)
     passed, note = report.passed, report.render()
-    # Boulder, Nov 15 2026: a recap with no facts gave a 24-second intro and sign-off, and it
-    # published by itself. An episode that tells nothing about the meeting waits for the editor.
-    facts = sum(1 for line in script if not line.is_chapter and line.claim_ids)
-    if not facts:
+    # An episode that tells nothing about the meeting waits for the editor.
+    if not states_a_fact(script):
         passed = False
         note = (
             f"HELD: the script states no fact from the meeting "

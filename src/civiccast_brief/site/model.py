@@ -31,6 +31,7 @@ STORIES_DIR = "stories"
 SLUG_MAX_LENGTH = 80
 #: The most characters of a claim's text and of its quote.
 CLAIM_TEXT_MAX, CLAIM_QUOTE_MAX = 1000, 2000
+HEADLINE_MAX, DEK_MAX = 200, 400
 SLUG_RE = re.compile(rf"^[a-z0-9][a-z0-9-]{{0,{SLUG_MAX_LENGTH - 1}}}$")
 SCRIPT_LINE_RE = re.compile(r"^\[([A-Za-z0-9_ -]{1,24})\]\s*(\S.*)$")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -396,8 +397,8 @@ def load_site_input(directory: Path) -> SiteInput:
     """Read ``city.json`` and every other ``*.json`` file in ``directory``.
 
     Raises InputError listing every problem. Episodes that are valid but not approved are returned
-    in ``excluded`` and are not in ``episodes``. A story file that cannot be used costs only that
-    story: ``excluded`` has it as "stories/<file>", with why.
+    in ``excluded`` and are not in ``episodes``. A story that cannot be used costs only that story:
+    ``excluded`` has it as "stories/<file>", or as "<file>" when it is in an episode's, with why.
     """
     if not directory.is_dir():
         raise InputError([f"{directory}: not a directory"])
@@ -410,10 +411,12 @@ def load_site_input(directory: Path) -> SiteInput:
     approved: list[Episode] = []
     excluded: list[tuple[str, str]] = []
     seen_ids: dict[str, str] = {}
+    #: Why the story in an episode's file cannot be used, by episode id.
+    bad_stories: dict[str, str] = {}
     for path in sorted(directory.glob("*.json")):
         if path.name in (CITY_FILE, ROSTER_FILE):
             continue
-        episode = _load_episode(path, problems)
+        episode = _load_episode(path, problems, bad_stories)
         if episode is None:
             continue
         if episode.id in seen_ids:
@@ -437,6 +440,9 @@ def load_site_input(directory: Path) -> SiteInput:
     stories = _load_stories(directory / STORIES_DIR, city, excluded)
     approved.sort(key=lambda item: (item.published, item.meeting_date, item.id), reverse=True)
     approved, alone, merged = _merge_stories(approved, stories)
+    # The story's own file, when it has a good one, takes the place of the copy in the episode.
+    lost = [e.id for e in approved if e.id in bad_stories and e.id not in merged]
+    excluded += [(seen_ids[episode_id], bad_stories[episode_id]) for episode_id in lost]
     return SiteInput(
         city=city,
         episodes=tuple(approved),
@@ -658,7 +664,7 @@ def _local_image(check: _Checker, data: dict[str, Any], key: str, directory: Pat
     return path
 
 
-def _load_episode(path: Path, problems: list[str]) -> Episode | None:
+def _load_episode(path: Path, problems: list[str], bad_stories: dict[str, str]) -> Episode | None:
     data = _read_object(path, problems)
     if data is None:
         return None
@@ -690,7 +696,11 @@ def _load_episode(path: Path, problems: list[str]) -> Episode | None:
     video_url = check.url(data, "video_url", required=False)
     media_url = check.url(data, "media_url", required=False)
     transcript = _transcript(check, data)
-    article = _article(check, data, len(claims))
+    story = _Checker(path.name, [])
+    article = _article(story, data, len(claims))
+    if story.problems:
+        said = (problem.removeprefix(f"{path.name}").lstrip(": ") for problem in story.problems)
+        bad_stories[episode_id] = "; ".join(said)
     name_fixes = _name_fixes(check, data)
 
     if len(problems) > before:
@@ -1046,8 +1056,8 @@ def _article(check: _Checker, data: dict[str, Any], claim_count: int) -> Article
         return None
     sub = _Checker(f"{check.where} article", check.problems)
     before = len(check.problems)
-    headline = sub.text(raw, "headline", limit=200)
-    dek = sub.text(raw, "dek", required=False, limit=400)
+    headline = sub.text(raw, "headline", limit=HEADLINE_MAX)
+    dek = sub.text(raw, "dek", required=False, limit=DEK_MAX)
     sections = _sections(sub, raw, claim_count)
     votes = _votes(sub, raw)
     quotes = _quotes(sub, raw)

@@ -568,7 +568,9 @@ against the same record, and the findings are in `script-check.json`. `script wr
 and `script repair` exit 4 when a line could not be checked; run `script check` again later. Proven
 lines are kept; `--ask-again` also reads the refused ones again. A short reaction or link made of a
 few plain words, and an intro or sign-off with only the meeting's name, date, hosts and where to
-watch, may state no fact. Every other line must be proven or it is cut. The story does not wait for
+watch, may state no fact. Every other line must be proven or it is cut; an intro or sign-off that
+fails is replaced by a plain one. **Redraft** on the desk runs these same checks on its new story or
+script. The story does not wait for
 the script: when the script fails, the story goes out without audio and the next run tries the
 script again.
 

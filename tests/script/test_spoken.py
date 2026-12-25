@@ -182,10 +182,45 @@ def test_a_note_to_the_writer_spoken_as_a_question_is_cut(studio) -> None:
     assert studio.repair() == (0, [INTRO, REZONING, REZONED, OUTRO])
 
 
-def test_a_false_intro_fails_the_script(studio) -> None:
-    facts = {**FACTS, INTRO.text: ("wrong", CAPTIONS[0][1], "another meeting")}
-    studio.write(Reader(facts), GOOD)
-    assert studio.repair()[0] == 1
+PLAIN_INTRO = ScriptLine(
+    "S1",
+    "Welcome to CivicCast Brief. I'm Pat. Today we're covering the City Council of Boulder "
+    "meeting of November twelfth, twenty twenty-six.",
+)
+PLAIN_OUTRO = ScriptLine(
+    "S2", "Alex here. You can find the meeting recording on the city's YouTube channel."
+)
+
+
+def test_an_intro_and_a_sign_off_that_stay_unproven_give_way_to_plain_ones(studio) -> None:
+    intro = ScriptLine("S1", f"{INTRO.text} The council voted down the rezoning.")
+    outro = ScriptLine("S2", f"The mayor stole the money. {OUTRO.text}")
+    # The reader knows neither plain line: code vouches for what it built from the header.
+    assert studio.write(Reader(), [intro, *GOOD[1:-1], outro]) == 1
+    assert studio.repair() == (0, [PLAIN_INTRO, *GOOD[1:-1], PLAIN_OUTRO])
+
+
+def test_a_plain_intro_the_reader_once_refused_still_stands_when_code_builds_it(studio) -> None:
+    assert studio.write(Reader(), [PLAIN_INTRO, *GOOD[1:]]) == 1
+    assert studio.repair() == (0, [PLAIN_INTRO, *GOOD[1:]])
+
+
+def test_an_intro_with_a_number_no_claim_has_gives_way_too(studio) -> None:
+    intro = ScriptLine("S1", f"{INTRO.text} Ninety people came.")
+    assert studio.write(Reader(), [intro, *GOOD[1:]]) == 1
+    assert studio.repair() == (0, [PLAIN_INTRO, *GOOD[1:]])
+
+
+def test_the_plain_lines_of_a_roundup_name_the_city_and_its_first_and_last_day() -> None:
+    from civiccast_brief.script.spoken import plain_frame
+
+    days = "December 21, 2026 and November 3, 2026 and November 12, 2026"
+    intro, outro = plain_frame(Recap("Boulder", "City Council and Board", days, "roundup", ()))
+    assert intro.text.endswith(
+        "covering public meetings for Boulder, from November third, twenty twenty-six through "
+        "December twenty-first, twenty twenty-six."
+    )
+    assert "recordings" in outro.text
 
 
 def test_a_line_that_cites_a_claim_cannot_be_waved_through_as_no_fact(studio) -> None:
@@ -288,6 +323,40 @@ def test_a_short_answer_to_a_question_about_the_meeting_must_be_proven(studio) -
     reader.facts = facts
     assert studio.write(reader, [INTRO, REZONING, REZONED, question, yes, *GOOD[4:]]) == 1
     assert "The line says: Yes." in studio.check()[1]
+
+
+@pytest.mark.parametrize(
+    ("said", "refused"),
+    [
+        (["No."], "No."),
+        (["Not yet."], "Not yet."),
+        (["So, did it pass? Let's see.", "No."], "No."),
+        (["Ready?", "Not yet."], None),
+    ],
+)
+def test_a_no_is_talk_only_as_the_answer_to_talk(studio, said, refused) -> None:
+    lines = [ScriptLine("S1", text) for text in said]
+    code = studio.write(Waving(*said), [*GOOD[:4], *lines, *GOOD[4:]])
+    if refused is None:
+        assert code == 0
+    else:
+        assert f"The line says: {refused}" in studio.check()[1]
+
+
+@pytest.mark.parametrize("extra", ["The public was not let in.", "This was no official meeting."])
+def test_an_intro_or_a_sign_off_never_denies_anything_unread(studio, extra) -> None:
+    intro = ScriptLine("S1", f"{INTRO.text} {extra}")
+    outro = ScriptLine("S2", f"{OUTRO.text} {extra}")
+    assert studio.write(Waving(intro.text), [intro, *GOOD[1:]]) == 1
+    assert studio.write(Waving(outro.text), [*GOOD[:-1], outro]) == 1
+
+
+def test_the_header_proves_an_intro_of_header_facts_however_the_reader_quotes_it(studio) -> None:
+    quoted = "City Council meeting on November 12, 2026"
+    for verdict, code in (("supported", 0), ("wrong", 1)):
+        facts = {**FACTS, INTRO.text: (verdict, quoted, "")}
+        (studio.folder / "script-check.json").unlink(missing_ok=True)
+        assert studio.write(Reader(facts), GOOD) == code
 
 
 FALSE_INTRO = f"{INTRO.text} The council voted down the rezoning."
@@ -417,6 +486,13 @@ def test_a_redraft_on_the_desk_gets_the_same_check(tmp_path, monkeypatch) -> Non
     assert REFUSED.text not in made["script"]
     assert TREES.text in made["script"]
     assert made["checks_passed"] is True
+
+
+def test_a_redraft_that_lost_all_its_facts_is_refused(tmp_path, monkeypatch) -> None:
+    from civiccast_brief.review.store import ReviewError
+
+    with pytest.raises(ReviewError, match="states no fact from the meeting"):
+        _redraft(tmp_path, Reader(), monkeypatch, [INTRO, REFUSED, OUTRO])
 
 
 def test_a_redraft_that_could_not_be_checked_never_says_checks_passed(

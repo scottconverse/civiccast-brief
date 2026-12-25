@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from importlib import resources
@@ -645,6 +645,12 @@ def header_text(recap: Recap) -> str:
         if count > 1:
             text += f", {count} meetings"
     return text
+
+
+def states_a_fact(lines: Sequence[ScriptLine]) -> bool:
+    """Whether the script tells anything about the meeting. Boulder, Nov 15 2026: a recap with no
+    facts gave a 24-second intro and sign-off, and it published by itself."""
+    return any(line.claim_ids for line in lines if not line.is_chapter)
 
 
 def misnamed_bodies(recap: Recap) -> list[str]:

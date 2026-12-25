@@ -11,8 +11,10 @@ fact or where to watch. The lists say what may pass, so a word nobody thought of
 of such words that does cite a claim is proven by the header.
 
 A line is read with every line before it in its chapter, a title with the line under it, and the
-intro and the outro alone. The findings are saved beside the script, so a later step of the same run
-asks only about lines in a new place. A new run keeps only what was proven.
+intro and the outro alone. One of these two that stays unproven gives way to a plain line that code
+builds from the header, so it never costs a meeting its script. The findings are saved beside the
+script, so a later step of the same run asks only about lines in a new place. A new run keeps only
+what was proven.
 """
 
 from __future__ import annotations
@@ -20,8 +22,9 @@ from __future__ import annotations
 import json
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 from civiccast_brief.article import ground
@@ -29,8 +32,10 @@ from civiccast_brief.article.meeting_files import meeting_record
 from civiccast_brief.article.writer import reading_context
 from civiccast_brief.meeting.roster import Roster
 from civiccast_brief.script.checker import (
+    _DROPPABLE,
     CheckReport,
     Issue,
+    _number_words,
     chapter_claims,
     check_script,
     cut_lines,
@@ -42,7 +47,7 @@ from civiccast_brief.script.numbers import (
     ORDINAL_UNIT_WORDS,
     spoken_to_digits,
 )
-from civiccast_brief.script.recap import Claim, Recap, seconds_of, video_destination
+from civiccast_brief.script.recap import Claim, Recap, named_meeting, seconds_of, video_destination
 from civiccast_brief.script.writer import ROUNDUP_ID, ScriptLine
 
 CHECK_NAME = "script-check.json"
@@ -70,13 +75,15 @@ _TALK = frozenset(
         "works would yes yet you your you're"
     )
 )
+#: These turn round what was said, so they are talk only in answer to a question that is talk.
+_DENIALS = frozenset({"no", "not", "never"})
 #: What the intro and the outro add to those and to the header's own words.
 _FRAME = frozenset(
     _WORD.findall(
         "alex am brief channel civiccast cover covering covers discussion episode every find full "
         "head hello held its join leave listen listeners look looking meeting meetings official "
-        "pat picture public recording saint session show today video visit watch website week "
-        "weekly where yourself youtube"
+        "pat picture public recording recordings saint session show today video visit watch "
+        "website week weekly where yourself youtube"
     )
 )
 
@@ -96,7 +103,7 @@ def _log(message: str) -> None:
     print(message, file=sys.stderr)
 
 
-def _meeting_numbers(claim_ids: tuple[str, ...]) -> tuple[int, ...]:
+def meeting_numbers(claim_ids: tuple[str, ...]) -> tuple[int, ...]:
     """The roundup meetings the claims are from: "m2-c01" is the second one's."""
     return tuple(sorted({int(i.split("-", 1)[0][1:]) for i in claim_ids}))
 
@@ -119,6 +126,30 @@ class Records:
             return ground.MeetingRecord(header=header, date=self.recap.meeting_date)
         records = [self._meeting(number) for number in meetings]
         return records[0] if len(records) == 1 else _together(records)
+
+    def check(
+        self, parts: Iterable[tuple[ground.Block, tuple[int, ...]]], *, guide: str = ""
+    ) -> list[ground.Line]:
+        """What the second reader finds in each part, read against the record of its meetings.
+        Every line stays unchecked when that record itself cannot be read."""
+        by_meeting: dict[tuple[int, ...], list[ground.Block]] = {}
+        for block, meetings in parts:
+            by_meeting.setdefault(meetings, []).append(block)
+        reader = ground.second_reader(self.recap.body)
+        found: list[ground.Line] = []
+        for meetings, blocks in by_meeting.items():
+            try:
+                record = self.of(meetings)
+            except (OSError, ValueError, TypeError, IndexError) as exc:
+                why = f"the meeting's own record could not be read: {exc}"
+                found += [
+                    ground.Line(b.where, text, ground.UNCHECKED, "", why, b.context)
+                    for b in blocks
+                    for text in b.lines
+                ]
+                continue
+            found += ground.check_claims(blocks, record, reader, log=_log, guide=guide)
+        return found
 
     def _meeting(self, number: int) -> ground.MeetingRecord:
         if number not in self._loaded:
@@ -153,11 +184,11 @@ def _together(records: list[ground.MeetingRecord]) -> ground.MeetingRecord:
     )
 
 
-def _source(claim: Claim, meetings: tuple[int, ...]) -> str:
+def source_in(claim: Claim, meetings: tuple[int, ...]) -> str:
     """Where the claim's words were said, in the record its line is read against."""
     if len(meetings) < 2:
         return claim.timestamp
-    [number] = _meeting_numbers((claim.id,))
+    [number] = meeting_numbers((claim.id,))
     start = meetings.index(number) * MEETING_SECONDS
     return ground.stamp(start + seconds_of(claim.timestamp))
 
@@ -181,21 +212,56 @@ def _header_words(recap: Recap) -> set[str]:
     return words | days | ({"twenty", "thirty"} if days else set())
 
 
+_DATE = re.compile(r"\b(\d{1,2}), (\d{4})\b")
+
+
+def _date_words(match: re.Match[str]) -> str:
+    day, year = int(match[1]), int(match[2])
+    ordinals = {n: word for word, n in (ORDINAL_UNIT_WORDS | ORDINAL_TENS_WORDS).items()}
+    said = ordinals.get(day) or f"{_number_words(day // 10 * 10)}-{ordinals[day % 10]}"
+    return f"{said}, {_number_words(year // 100)} {_number_words(year % 100)}"
+
+
+def plain_frame(recap: Recap) -> tuple[ScriptLine, ScriptLine]:
+    """An intro and a sign-off that say only what the header does, and where to watch. A roundup's
+    can have seven boards and seven days, so its intro says the city and the first and last day."""
+    roundup = recap.video_id == ROUNDUP_ID
+    if roundup:
+        days = recap.meeting_date.split(" and ")
+        days.sort(key=lambda day: datetime.strptime(day.strip(), "%B %d, %Y"))
+        when = f"from {days[0]} through {days[-1]}" if len(days) > 1 else f"of {days[0]}"
+        covered = f"public meetings for {recap.city}, {when}"
+    else:
+        covered = f"the {named_meeting(recap)} meeting of {recap.meeting_date}"
+    said = _DATE.sub(_date_words, covered)
+    where = f"meeting recording{'s' if roundup else ''} on {video_destination(recap.video_place)}"
+    return (
+        ScriptLine("S1", f"Welcome to CivicCast Brief. I'm Pat. Today we're covering {said}."),
+        ScriptLine("S2", f"Alex here. You can find the {where}."),
+    )
+
+
 def _is_talk(recap: Recap, lines: list[ScriptLine], index: int) -> bool:
     """Whether code finds nothing in a spoken line but talk. "Yes." after a question about the
-    meeting says what was asked, so it is not."""
+    meeting says what was asked, so it is not, and neither is "No." after a statement."""
     words = _words(lines[index].text)
     if index in (0, len(lines) - 1):
-        return words <= _TALK | _FRAME | _header_words(recap)
+        return words <= (_TALK | _FRAME | _header_words(recap)) - _DENIALS
     asked = lines[index - 1]
-    answers = not asked.is_chapter and asked.text.rstrip().endswith("?")
-    return words <= _TALK and not (answers and not _words(asked.text) <= _TALK)
+    if not asked.is_chapter and _asks(asked):
+        return words <= _TALK and _words(asked.text) <= _TALK
+    return words <= _TALK - _DENIALS
+
+
+def _asks(line: ScriptLine) -> bool:
+    """Whether the line asks something, also when it goes on: "Did it pass? Let's see."."""
+    return "?" in line.text
 
 
 def _leans_on(lines: list[ScriptLine], index: int) -> tuple[str, ...]:
     """The claims of the line an uncited one belongs to: a question's answer, else the line
     before. They say where in the record to look, and prove nothing."""
-    beside = index + 1 if lines[index].text.rstrip().endswith("?") else index - 1
+    beside = index + 1 if _asks(lines[index]) else index - 1
     return lines[beside].claim_ids if 0 < index < len(lines) - 1 else ()
 
 
@@ -217,13 +283,13 @@ def _parts(recap: Recap, lines: list[ScriptLine]) -> list[tuple[ground.Block, tu
             context = reading_context([] if frame else before, line.text)
             before.append(line.text)
         ids = tuple(claim.id for claim in cited)
-        meetings = _meeting_numbers(ids) if recap.video_id == ROUNDUP_ID else ()
+        meetings = meeting_numbers(ids) if recap.video_id == ROUNDUP_ID else ()
         may_be_talk = not line.is_chapter and (frame or not line.claim_ids)
         talk = may_be_talk and _is_talk(recap, lines, index)
         block = ground.Block(
             "title" if line.is_chapter else "talk" if talk else "line",
             (line.text,),
-            tuple(_source(claim, meetings) for claim in cited),
+            tuple(source_in(claim, meetings) for claim in cited),
             context=context,
             claim_ids=line.claim_ids,
             search=" ".join(claim.text for claim in cited),
@@ -239,8 +305,6 @@ class SpokenCheck:
     def __init__(self, recap: Recap, records: Records, path: Path):
         self.recap, self.records, self.path = recap, records, path
         self.found = ground.load_check(path)
-        #: Why no line could be read at all, when the record itself cannot be.
-        self.problem = ""
 
     def ask_again(self) -> None:
         """Start a new run: forget every finding but the proven ones. The reader can slip."""
@@ -249,21 +313,29 @@ class SpokenCheck:
 
     def read(self, lines: list[ScriptLine]) -> None:
         """Read every line not yet read where it stands, and save what was found."""
-        unread: dict[tuple[int, ...], list[ground.Block]] = {}
-        for block, meetings in _parts(self.recap, lines):
-            if not self.found.settled(block.lines[0], block.context):
-                unread.setdefault(meetings, []).append(block)
-        reader = ground.second_reader(self.recap.body)
-        for meetings, blocks in unread.items():
-            try:
-                record = self.records.of(meetings)
-            except (OSError, ValueError, TypeError, IndexError) as exc:
-                self.problem = f"the meeting's own record could not be read: {exc}"
-                return
-            found = ground.check_claims(blocks, record, reader, log=_log, guide=GUIDE)
-            self.found = ground.with_findings(self.found, found)
+        unread = [
+            (block, meetings)
+            for block, meetings in _parts(self.recap, lines)
+            if not self.found.settled(block.lines[0], block.context)
+        ]
         if unread:
+            found = self.records.check(unread, guide=GUIDE)
+            self.found = ground.with_findings(self.found, found)
             self.found.save(self.path)
+
+    def use_plain(self, lines: list[ScriptLine], places: set[int]) -> list[ScriptLine]:
+        """The script with a plain line for an intro or a sign-off among ``places``. The reader is
+        not asked about it: code built it from the header."""
+        out = list(lines)
+        for place, line in zip((0, len(lines) - 1), plain_frame(self.recap), strict=True):
+            if place not in places:
+                continue
+            out[place] = line
+            text, header = line.text, header_text(self.recap)
+            found = ground.Line("talk", text, ground.SUPPORTED, header, context=text)
+            others = tuple(old for old in self.found.lines if old.text != text)
+            self.found = replace(self.found, lines=(*others, found))
+        return out
 
     def _findings(self, lines: list[ScriptLine]) -> list[ground.Line | None]:
         """What was found for each line where it stands; None for one that was not read."""
@@ -296,7 +368,7 @@ class SpokenCheck:
             place = findings.index(None)
             block, _ = _parts(self.recap, lines)[place]
             asked = self.found.find(block.lines[0], block.context)
-            why = self.problem or (asked.problem if asked else "it has not been read yet")
+            why = asked.problem if asked else "it has not been read yet"
             message = (
                 "the script could not be checked against the meeting record; this does not mean "
                 f"it is wrong. {why}"
@@ -314,20 +386,22 @@ def cut_unbacked(
 ) -> tuple[list[ScriptLine], list[ScriptLine]]:
     """Cut the lines the record does not back until none is left, reading the rest in its new
     place each time. A title is given another name in the first round only, and is cut in a later
-    one, so this ends.
+    one, so this ends. The intro and the outro are never cut: a plain one takes their place.
 
-    Stops as it is when a line stays unread, when the pattern check fails, past ``CUT_READS``, and
-    when only the intro or the outro is left to blame: they are never cut, so the script fails.
+    Stops as it is when a line stays unread, when the pattern check fails, and past ``CUT_READS``.
     Returns (kept lines, dropped lines)."""
     dropped: list[ScriptLine] = []
     most = len(check.found.lines) + (CUT_READS + 1) * len(lines)
     retitle = True
     while passes(lines):
         check.read(lines)
-        bad = {place for place in check.unbacked(lines) if 0 < place < len(lines) - 1}
+        bad = check.unbacked(lines)
         if not bad or check.unread(lines) or len(check.found.lines) > most:
             break
-        lines, gone = cut_lines(recap, lines, bad, roster, retitle=retitle)
+        frame = bad & {0, len(lines) - 1}
+        dropped += [lines[place] for place in sorted(frame)]
+        lines = check.use_plain(lines, frame)
+        lines, gone = cut_lines(recap, lines, bad - frame, roster, retitle=retitle)
         dropped += gone
         retitle = False
     return lines, dropped
@@ -358,6 +432,10 @@ def cut_to_the_record(
     def passes(script: list[ScriptLine]) -> bool:
         return check_script(recap, script, roster=roster).passed
 
-    kept, dropped = drop_unsupported(recap, lines, roster)
+    issues = check_script(recap, lines, roster=roster).errors
+    # A first or last line that is no intro or sign-off at all is the story's, and is kept.
+    neither = {i.line - 1 for i in issues if i.code in ("intro", "outro")}
+    frame = {i.line - 1 for i in issues if i.code in _DROPPABLE} & {0, len(lines) - 1} - neither
+    kept, dropped = drop_unsupported(recap, check.use_plain(lines, frame), roster)
     kept, unbacked = cut_unbacked(recap, kept, check, passes, roster)
-    return kept, dropped + unbacked
+    return kept, [lines[place] for place in sorted(frame)] + dropped + unbacked

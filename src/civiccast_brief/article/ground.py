@@ -171,7 +171,7 @@ def _said_words(text: str) -> list[str]:
 _MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?"
 _EXACT = re.compile(
     rf"\b{_MONTH} \d{{1,2}}\b|\b\d{{1,3}}(?:-| to )\d{{1,3}}\b|\d+(?:,\d{{3}})*(?:\.\d+)?"
-    r"|\b[A-Z][\w'’-]+(?: [A-Z]\.)?(?: [A-Z][\w'’-]+)+"
+    r"|\b(?!The )[A-Z][\w'’-]+(?: [A-Z]\.)?(?: [A-Z][\w'’-]+)+"
 )
 
 
@@ -605,6 +605,9 @@ def _judged(row: _Row, text: str, answer: dict[str, Any], record: MeetingRecord)
     shown = [part for _, whole in row.evidence for part in whole.split(_CUT)]
     proven = record.proves(text, proof, shown, greeting=row.block.talk)
     if len(_said_words(proof)) < MIN_PROOF_WORDS or not proven:
+        if verdict == SUPPORTED and row.block.talk:
+            # Code found nothing in the line that the header does not hold.
+            return replace(line, verdict=SUPPORTED, proof=record.header)
         why = f'the words given as proof do not prove it or are not in the record ("{proof[:200]}")'
         return replace(line, verdict=UNPROVEN, problem=f"{problem}; {why}" if problem else why)
     if verdict == SUPPORTED:
@@ -744,14 +747,30 @@ def _states(text: str, term: str) -> bool:
     return _Said(_one_way(text)).holds(_one_way(term))
 
 
+#: Where a finding says the record has it. Its numbers are no part of what is disputed.
+_PLACE = re.compile(r"\b\d+:\d\d(?::\d\d)?\b|\b(?:page|item) \d+", re.IGNORECASE)
+
+
+def _kind(term: str) -> str:
+    if not term[0].isdigit():
+        return "date" if _MONTH_DAY.match(term) else "name"
+    return "tally" if _TALLY.fullmatch(term) else "number"
+
+
 def _disputed(wrong: Line, record: MeetingRecord) -> list[str]:
     """What a wrong finding is about: the numbers, tallies, dates and names it quotes from the
-    line. When it quotes none of the line's words, every number and date of the line that its own
-    proof and the header lack."""
+    line. When it says what the record has instead ("$300,000"), only the quoted ones of that kind:
+    a finding can quote the whole line. When it quotes none of the line's words, every number and
+    date of the line that its own proof and the header lack."""
     line = _Said(wrong.text)
     quoted = [words for words in _QUOTED.findall(wrong.problem) if line.holds(words)]
     if quoted:
-        return exact_terms(" . ".join(quoted))
+        terms = exact_terms(" . ".join(quoted))
+        rest = _QUOTED.sub(lambda q: " . " if line.holds(q[1]) else f" {q[1]} ", wrong.problem)
+        instead = _PLACE.sub(" . ", rest)
+        kinds = {_kind(term) for term in exact_terms(instead)}
+        about = [t for t in terms if _kind(t) in kinds and not _states(instead, t)]
+        return about or terms
     known = f"{record.header}\n{wrong.proof}"
     numbers = [term for term in exact_terms(wrong.text) if term[-1].isdigit()]
     return [term for term in numbers if not _states(known, term)]

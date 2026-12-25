@@ -1091,6 +1091,7 @@ def test_captions_that_hold_the_lines_number_are_shown_and_do_not_undo_a_wrong_a
         ("Edwardo Perea owns it.", ["Edwardo Perea"]),
         ("The vote on Nov. 12 cost $1,250.50.", ["Nov. 12", "1,250.50"]),
         ("The council met.", []),
+        ("The Frontier Avenue grant passed.", ["Frontier Avenue"]),
     ],
 )
 def test_the_exact_names_numbers_and_dates_of_a_line(line, wanted) -> None:
@@ -1142,6 +1143,26 @@ def test_a_second_look_undoes_a_wrong_only_with_the_disputed_words(
         "Item 6. Section 1 of the code. It carried six to one that night. The vote was 6-1 in favor.",
     )
     first = ("wrong", "grant to three hundred thousand dollars", wrong)
+    assert _two_looks(line, record, first, ("supported", proof, "")) == verdict
+
+
+@pytest.mark.parametrize(
+    ("problem", "proof", "verdict"),
+    [
+        # The finding is about the money: the proof need not name the street or the day too.
+        ("the record says $300,000", "library grant at $500,000", "supported"),
+        ("the record says $300,000", "library grant on Oct. 27", "wrong"),
+        # What the finding says instead names no kind of term, so all it quotes is disputed.
+        ("it failed", "library grant at $500,000", "wrong"),
+        ("page 3 at 1:20:00 says it failed", "library grant at $500,000", "wrong"),
+    ],
+)
+def test_a_proof_need_hold_only_what_the_finding_is_about(problem, proof, verdict) -> None:
+    line = "The Frontier Avenue library grant was approved at $500,000 on Oct. 27."
+    record = _library(
+        AMENDED, "Approved: library grant at $500,000. Heard: library grant on Oct. 27."
+    )
+    first = ("wrong", "grant to three hundred thousand dollars", f'"{line}": {problem}')
     assert _two_looks(line, record, first, ("supported", proof, "")) == verdict
 
 

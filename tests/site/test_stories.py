@@ -252,3 +252,27 @@ def test_one_bad_story_file_costs_that_story_and_never_the_site(tmp_path: Path, 
     assert f"stories/{STORY_ID}.json" not in said
     assert "is longer than 1000 characters" in said["stories/bad.json"]
     assert "left out stories/bad.json: " in capsys.readouterr().out
+
+
+def test_one_bad_story_inside_an_episode_costs_that_story_only(tmp_path: Path) -> None:
+    episodes = tmp_path / "episodes"
+    shutil.copytree(FIXTURES, episodes)
+    path = episodes / "ep-2026-10-20-example-council.json"
+    data = json.loads(path.read_text("utf-8"))
+    good = dict(data["article"])
+    data["article"]["dek"] = "x" * 401
+    path.write_text(json.dumps(data), "utf-8")
+    site = load_site_input(episodes)
+    [episode] = [e for e in site.episodes if e.id == data["id"]]
+    assert episode.article is None
+    assert dict(site.excluded)[path.name] == "article: dek is longer than 400 characters"
+
+    # The story's own file is newer than the copy in the episode: with a good one nothing is lost.
+    (episodes / "stories").mkdir()
+    keys = ("id", "city", "meeting_date", "published", "recap", "meeting_title")
+    story = {**{k: data[k] for k in keys}, "approved_by": "editor", "article": good}
+    (episodes / "stories" / "v.json").write_text(json.dumps(story), "utf-8")
+    site = load_site_input(episodes)
+    [episode] = [e for e in site.episodes if e.id == data["id"]]
+    assert episode.article is not None
+    assert path.name not in dict(site.excluded)

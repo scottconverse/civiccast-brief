@@ -1906,19 +1906,34 @@ def _drop_unpublished_stories(
         path = site.episodes / f"{name}.json"
         if meeting_id in published or not path.is_file():
             continue
-        episode = json.loads(path.read_text(encoding="utf-8"))
-        if not episode.pop("article", None):
+        if not _take_story_out(state, path, meeting_id):
             continue
-        text = json.dumps(episode, indent=2, ensure_ascii=False) + "\n"
-        path.write_text(text, encoding="utf-8", newline="\n")
-        state.data["story_from"].pop(meeting_id, None)
-        if meeting_id.startswith("roundup ") and meeting_id not in state.data["story_missing"]:
-            # A roundup's story has no file of its own, so publishing it again must add it here.
-            state.data["story_missing"].append(meeting_id)
         log.append((f"{meeting_id}: story is no longer published; taken out of {name}", False))
     if log:
         state.save()
     return log
+
+
+def _take_story_out(state: State, path: Path, meeting_id: str) -> bool:
+    """Remove the copy of its story from an episode's file. Whether it had one."""
+    episode = json.loads(path.read_text(encoding="utf-8"))
+    if not episode.pop("article", None):
+        return False
+    text = json.dumps(episode, indent=2, ensure_ascii=False) + "\n"
+    path.write_text(text, encoding="utf-8", newline="\n")
+    state.data["story_from"].pop(meeting_id, None)
+    if meeting_id.startswith("roundup ") and meeting_id not in state.data["story_missing"]:
+        # A roundup's story has no file of its own, so publishing it again must add it here.
+        state.data["story_missing"].append(meeting_id)
+    return True
+
+
+def _carries_story(path: Path) -> bool:
+    """Whether a built episode's file has a copy of its story."""
+    try:
+        return bool(json.loads(path.read_text(encoding="utf-8")).get("article"))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _roundup_story_changed(state: State, built_file: Path, story: dict[str, Any]) -> bool:
@@ -1949,16 +1964,23 @@ def _published_time(built_file: Path, otherwise: str) -> str:
 
 def in_build(state: State, site: Site, kind: str, meeting_id: str) -> str | None:
     """The hash of the desk text the last site build used for an item, or None when the item is
-    not in the build."""
+    not in the build. A story with no file of its own can still be on its episode's page: "" when
+    that copy is there and its text is not known."""
     data = state.data
-    if kind == "article" and not meeting_id.startswith("roundup "):
-        if not (site.episodes / STORIES_DIR / f"{slug(meeting_id)}.json").is_file():
-            return None
+    if (
+        kind == "article"
+        and not meeting_id.startswith("roundup ")
+        and (site.episodes / STORIES_DIR / f"{slug(meeting_id)}.json").is_file()
+    ):
         return data.get("stories_from", {}).get(meeting_id)
     name = data.get("built", {}).get(meeting_id)
     if name is None or not (site.episodes / f"{name}.json").is_file():
         return None
-    return data.get("built_from" if kind == "episode" else "story_from", {}).get(meeting_id)
+    if kind == "episode":
+        return data.get("built_from", {}).get(meeting_id)
+    if not _carries_story(site.episodes / f"{name}.json"):
+        return None
+    return data.get("story_from", {}).get(meeting_id) or ""
 
 
 def _keep_built(
@@ -2005,6 +2027,10 @@ def publish(
     story_from: dict[str, str | None] = state.data.setdefault("story_from", {})
     missing_why = (
         "the episode is on the site without its story, because the step that adds the story failed"
+    )
+    old_story_why = (
+        "the episode's page still shows the old version of its story, because the step that adds "
+        "the new one failed"
     )
     site.episodes.mkdir(parents=True, exist_ok=True)
     site.media.mkdir(parents=True, exist_ok=True)
@@ -2061,7 +2087,8 @@ def publish(
         entry = runs.get(meeting_id)
         if entry is None:
             if unchanged:
-                log.append((f"{meeting_id}: {missing_why}", True))
+                why = old_story_why if _carries_story(built_file) else missing_why
+                log.append((f"{meeting_id}: {why}", True))
                 log += _keep_built(steps, site, built_file, None, meeting_id)
             else:
                 why = "published, but no run of it is in this work folder"
@@ -2147,7 +2174,8 @@ def publish(
             # One item's bad audio or missing file is logged; the other items and the site
             # build still run.
             if unchanged:  # only the story was being tried again
-                log.append((f"{meeting_id}: {missing_why}", True))
+                why = old_story_why if _carries_story(built_file) else missing_why
+                log.append((f"{meeting_id}: {why}", True))
                 log += _keep_built(steps, site, built_file, entry, meeting_id)
             else:
                 log.append((f"{meeting_id}: {exc}", True))
@@ -2186,24 +2214,39 @@ def publish(
     argv += ["--base-url", site.base_url, "--publisher-db", str(settings.db)]
     _call(steps.site, [*argv, "--left-out", str(left_out)], "site build")
     log.append((f"site: built into {site.out}", False))
-    return log + _drop_left_out(site, items, left_out)
+    return log + _drop_left_out(site, state, items, left_out)
 
 
 def _drop_left_out(
-    site: Site, items: list[tuple[Path, dict[str, Any]]], left_out: Path
+    site: Site, state: State, items: list[tuple[Path, dict[str, Any]]], left_out: Path
 ) -> list[tuple[str, bool]]:
-    """Name each story the site build could not use, and remove its file: the state then says it
-    is not on the site, the desk says why, and the next publish builds it again."""
+    """Name each story the site build could not use, and remove its file, or its copy in the
+    episode's: the state then says it is not on the site, the desk says why, and the next publish
+    builds it again. When the episode's page still shows an older version, the line says that."""
     if not left_out.is_file():
         return []
     said: dict[str, str] = json.loads(left_out.read_text(encoding="utf-8"))
     log = []
     for _, meta in items:
-        name = f"{STORIES_DIR}/{slug(str(meta.get('meeting_id')))}.json"
-        if meta.get("kind") == "article" and name in said:
-            (site.episodes / name).unlink(missing_ok=True)
-            line = f"{meta['meeting_id']}: its story is not on the site: {said[name]}"
-            log.append((line, True))
+        meeting_id = str(meta.get("meeting_id"))
+        name = f"{STORIES_DIR}/{slug(meeting_id)}.json"
+        page = f"{state.data['built'].get(meeting_id)}.json"
+        why = said.get(name) or said.get(page)
+        if meta.get("kind") != "article" or why is None:
+            continue
+        (site.episodes / name).unlink(missing_ok=True)
+        if page in said:
+            _take_story_out(state, site.episodes / page, meeting_id)
+        if in_build(state, site, "article", meeting_id) is None:
+            line = f"its story is not on the site: {why}"
+        else:
+            line = (
+                "the episode's page still shows the old version of its story, because the site "
+                f"could not use the new one: {why}"
+            )
+        log.append((f"{meeting_id}: {line}", True))
+    if log:
+        state.save()
     return log
 
 

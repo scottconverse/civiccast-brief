@@ -4,8 +4,9 @@ A desk item keeps the published text, not the evidence it was written from. The 
 work folder has that evidence: one folder per meeting with ``recap.json`` (and, when the run
 had them, ``transcript.json`` and ``documents.json``). Redraft finds the item's folder there,
 asks the city's model pick for a new draft with the editor's note and the current draft, and
-runs the same checks as the weekly run: one rewrite with the check report, then anything still
-unsupported is cut.
+runs the same checks as the weekly run, the second reader's against the meeting's own record too:
+one rewrite with the check report, then anything still unsupported is cut. A draft that could not be
+checked never says that its checks passed.
 """
 
 from __future__ import annotations
@@ -13,11 +14,16 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from civiccast_brief import models
+from civiccast_brief.article import ground
+from civiccast_brief.article.__main__ import _Draft, _trim
 from civiccast_brief.article.writer import (
+    Article,
+    ArticleReport,
     article_to_dict,
     caption_windows,
     check_article,
@@ -27,6 +33,7 @@ from civiccast_brief.article.writer import (
 )
 from civiccast_brief.meeting import transcript as transcript_mod
 from civiccast_brief.review.store import DeskItem, ReviewError
+from civiccast_brief.script.checker import states_a_fact
 from civiccast_brief.script.recap import Recap, load_recap
 from civiccast_brief.script.spoken import (
     CHECK_NAME,
@@ -34,6 +41,8 @@ from civiccast_brief.script.spoken import (
     SpokenCheck,
     cut_to_the_record,
     judge,
+    meeting_numbers,
+    source_in,
     unchecked,
 )
 from civiccast_brief.script.writer import ROUNDUP_ID, render_txt, write_script
@@ -104,16 +113,35 @@ def desk_writer(
 
     def writer(item: DeskItem, note: str) -> Mapping[str, Any]:
         folder, recap = find_folder(work, item)
-        if item.kind == "article":
-            return _story(folder, recap, item, note, pick)
         records = Records(folder / "recap.json", recap, city, None)
+        if item.kind == "article":
+            return _story(folder, records, item, note, pick)
         check = SpokenCheck(recap, records, folder / CHECK_NAME)
         return _script(check, item, note, pick)
 
     return writer
 
 
-def _story(folder: Path, recap: Recap, item: DeskItem, note: str, pick: CompleteFor):
+def _story_parts(records: Records, draft: _Draft) -> list[tuple[ground.Block, tuple[int, ...]]]:
+    """The parts of a story not read yet, each with the roundup meetings its claims are from."""
+    known = {claim.id: claim for claim in records.recap.claims}
+    parts = []
+    for block in ground.unread_blocks(draft.article, known, draft.check):
+        ids = tuple(i for i in block.claim_ids if i in known)
+        meetings = meeting_numbers(ids) if records.roundup else ()
+        if len(meetings) > 1:
+            block = replace(block, sources=tuple(source_in(known[i], meetings) for i in ids))
+        parts.append((block, meetings))
+    return parts
+
+
+def _unread(report: ArticleReport) -> bool:
+    """Whether a line could not be read, which another draft would not change."""
+    return any(issue.code == "could_not_check" for issue in report.issues)
+
+
+def _story(folder: Path, records: Records, item: DeskItem, note: str, pick: CompleteFor):
+    recap = records.recap
     complete = pick("article", recap.body)
     windows = None
     if (folder / "transcript.json").exists():
@@ -123,16 +151,38 @@ def _story(folder: Path, recap: Recap, item: DeskItem, note: str, pick: Complete
         load_documents(folder / "documents.json") if (folder / "documents.json").exists() else None
     )
     editor = (note, json.dumps(item.article or {}, indent=1, ensure_ascii=False))
-    article = write_article(recap, complete, windows=windows, pages=pages, editor=editor)
-    report = check_article(recap, article, windows, pages)
-    if not report.passed:
-        article = write_article(
-            recap, complete, feedback=report.render(), windows=windows, pages=pages, editor=editor
+
+    def read(draft: _Draft) -> _Draft:
+        found = records.check(_story_parts(records, draft))
+        return replace(draft, check=ground.with_findings(draft.check, found))
+
+    def judged(draft: _Draft) -> tuple[_Draft, ArticleReport]:
+        """The pattern check, then, on a story that passes it, each line against the record."""
+        report = check_article(recap, draft.article, windows, pages)
+        if report.passed:
+            draft = read(draft)
+            report = check_article(recap, draft.article, windows, pages, grounding=draft.check)
+            draft.check.tell_once(report)
+        return draft, report
+
+    def drop(draft: _Draft):
+        return drop_unsupported(recap, draft.article, windows, pages, grounding=draft.check)
+
+    def written(feedback: str = "") -> Article:
+        return write_article(
+            recap, complete, feedback=feedback, windows=windows, pages=pages, editor=editor
         )
-        report = check_article(recap, article, windows, pages)
-    if not report.passed:
-        article, _dropped = drop_unsupported(recap, article, windows, pages)
-        report = check_article(recap, article, windows, pages)
+
+    draft, report = judged(_Draft(written(), ground.StoryCheck(), recap))
+    if not report.passed and not _unread(report):
+        draft, report = judged(replace(draft, article=written(report.render())))
+    if not report.passed and not _unread(report):
+        whole = read(draft)
+        draft, _dropped = _trim(whole, drop, read)
+        draft, report = judged(draft)
+        # A headline, dek or lead the record does not back is no small cut.
+        report.issues.extend(draft.check.top_issues(whole.article))
+    article = draft.article
     if not article.paragraphs:
         raise ReviewError("every paragraph of the new draft failed the check; nothing was changed")
     return {
@@ -156,6 +206,8 @@ def _script(check: SpokenCheck, item: DeskItem, note: str, pick: CompleteFor):
     if not report.passed and not unchecked(report):
         lines, _dropped = cut_to_the_record(check, recap, lines)
         report = judge(check, recap, lines)
+    if not states_a_fact(lines):
+        raise ReviewError("the new script states no fact from the meeting; nothing was changed")
     return {
         "script": render_txt(lines),
         "checks_passed": report.passed,
