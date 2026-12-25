@@ -52,6 +52,40 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Editor desk
 
+- Publish, Unpublish, Kill, and Save on a published item now update the public site about 30 seconds
+  later, for every city with a website. Before, a live city's site kept the page until its next
+  weekly run. A live city's settings are read from its own `weekly-<city>.ps1`; restart the desk
+  after updating.
+- The desk says "Taking it off the site now", then "Off the site" only after the deploy worked, or
+  "NOT off the site" with the reason. A failed update is tried again, also after a desk restart.
+- That line follows the site when the weekly run changes it too: a failure goes away once the site is
+  right, and "This version is on the site" goes away when it no longer is. While another run is using
+  the city, the line says it is waiting for that run.
+- Publish and Save refuse when the text changed after the page was opened, and show the new text.
+  Save also refuses when the item was published, unpublished or killed meanwhile. A refused Save keeps
+  all that was typed.
+- A story killed or unpublished while an update runs is left out of that update if its deploy has not
+  started.
+- An item killed before this version is no longer called off the site until a deploy shows it is.
+- Lists and bulk presses say which cities change only with their next weekly run. The Held lists show
+  a failed check beside Publish, also on a story a person set aside.
+- A press and the note that the site must follow it are saved together, so a crash cannot lose one.
+- Two meetings of one body on one day keep their own page names, also when one meeting's files cannot
+  be read. A killed video's shared page comes off before the other video's audio is made.
+- Killing or unpublishing an episode also removes its audio, chapters and transcript from the public
+  media storage. Publishing it again puts them back.
+- A killed page comes off the site before the audio of any new episode is made.
+- An episode whose page address changes no longer leaves its old page and audio on the site. "Off
+  the site" is now said only when no page of that meeting is left in the built site.
+- A desk updates a live city's site only on the computer that has an enabled scheduled task for that
+  city's weekly script, so an old copy of the folder cannot put old pages over the live site. When
+  it cannot update the site, the desk says why and keeps the press in sight.
+- An upload or deploy that hangs is stopped after 15 minutes and reported.
+- Killing only an episode's story now takes the story off the episode's page, and an edit to a
+  roundup's story now reaches the roundup's page.
+- A story an editor publishes goes out even when it failed its automatic check. The check still
+  decides for a story no person published.
+- The desk and the weekly run can no longer publish the same city at the same time.
 - Every decision is made on the list. Each row on Today, Held, Published, and a city's Items page
   has its own Publish, Hold, Kill, or Unpublish buttons, with tick boxes and "Select all shown"
   for doing many at once.

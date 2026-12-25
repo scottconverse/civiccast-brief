@@ -2,6 +2,7 @@
 
     python -m civiccast_brief.station serve --config station.json [--port 8765]
     python -m civiccast_brief.station deploy cloudflare|folder ...   (see station/deploy.py)
+    python -m civiccast_brief.station publish cloudflare|folder ...  (see station/live.py)
     python -m civiccast_brief.station worker --station URL           (see station/worker.py)
 
 ``station.json`` (paths are relative to its own folder; ``{python}`` is this Python)::
@@ -42,11 +43,13 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
+from civiccast_brief.city import CityError
 from civiccast_brief.review.store import ReviewError, ReviewStore
 from civiccast_brief.review.web import BIND_HOST, DEFAULT_PORT, make_desk_app, serve
-from civiccast_brief.station import deploy
+from civiccast_brief.station import deploy, live
 from civiccast_brief.station import worker as pc
 from civiccast_brief.station.runner import Schedule, Station, StationError
+from civiccast_brief.weekly.__main__ import publish_options, publish_settings
 from civiccast_brief.weekly.worker import WorkerFolder
 
 DESK_ROOT = "/desk"
@@ -152,13 +155,23 @@ def build_parser() -> argparse.ArgumentParser:
     for sub in (cloud, folder):
         sub.add_argument("--site", type=Path, required=True, help="the built site folder")
         sub.add_argument("--media", type=Path, required=True, help="the media folder")
-    cloud.add_argument("--project", required=True, help="the Pages project")
-    cloud.add_argument("--bucket", required=True, help="the R2 bucket")
-    cloud.add_argument("--prefix", default="", help="the key prefix in the bucket (longmont/)")
+    _cloudflare_options(cloud)
     cloud.add_argument("--media-url", required=True, help="the public address of that prefix")
-    cloud.add_argument("--account", help="the Cloudflare account id")
-    folder.add_argument("--out", type=Path, required=True, help="the web root")
-    folder.add_argument("--media-out", type=Path, required=True, help="the media folder")
+    _folder_options(folder)
+    out = commands.add_parser("publish", help="build the site from the desk and put it online")
+    where = out.add_subparsers(dest="target", required=True)
+    cloud = where.add_parser("cloudflare", help="media to R2, the site to Pages")
+    folder = where.add_parser("folder", help="copy into folders a web server serves")
+    publish_options(cloud)
+    _cloudflare_options(cloud)
+    cloud.add_argument(
+        "--live-script",
+        type=Path,
+        help="the live city's weekly script; without an enabled scheduled task here that runs it,"
+        " nothing is published",
+    )
+    publish_options(folder)
+    _folder_options(folder)
     work = commands.add_parser(
         "worker", help="on a Windows PC: fetch captions and make audio for a cloud station"
     )
@@ -174,6 +187,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     work.add_argument("--once", action="store_true", help="check once, do the jobs, then stop")
     return parser
+
+
+def _cloudflare_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--project", required=True, help="the Pages project")
+    parser.add_argument("--bucket", required=True, help="the R2 bucket")
+    parser.add_argument("--prefix", default="", help="the key prefix in the bucket (longmont/)")
+    parser.add_argument("--account", help="the Cloudflare account id")
+
+
+def _folder_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--out", type=Path, required=True, help="the web root")
+    parser.add_argument("--media-out", type=Path, required=True, help="the media folder")
 
 
 def _say(line: str) -> None:
@@ -193,6 +218,22 @@ def _deploy(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0
+
+
+def _publish(args: argparse.Namespace) -> int:
+    try:
+        settings = publish_settings(args)
+        if args.target == "cloudflare":
+            target: deploy.Cloudflare | live.Folder = deploy.Cloudflare(
+                args.project, args.bucket, args.prefix, args.media_base_url, args.account
+            )
+        else:
+            target = live.Folder(args.out, args.media_out)
+    except (CityError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    script = getattr(args, "live_script", None)
+    return live.put_live(settings, target, _say, live_script=script)
 
 
 def _worker(args: argparse.Namespace) -> int:
@@ -217,6 +258,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "deploy":
         return _deploy(args)
+    if args.command == "publish":
+        return _publish(args)
     if args.command == "worker":
         return _worker(args)
     try:

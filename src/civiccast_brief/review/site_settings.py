@@ -34,7 +34,7 @@ get it. A missing file means no website; a broken one means no website and a war
 Paths inside this module, exactly: the city's work folder is ``db.parent`` (the hub's
 ``DIR/<slug>/``, which holds ``desk.db``, ``city/`` and ``runs/weekly/``; a single-city desk's
 ``--db`` folder). The site builds into ``<db.parent>/site/episodes``, ``site/media`` and
-``site/out``.
+``site/out``; a live city's, into its weekly run's ``live`` folder.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ import re
 import shutil
 import sys
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PureWindowsPath
 from typing import Any, Final
 from urllib.parse import urlparse
@@ -71,9 +71,18 @@ class SiteSettings:
     bucket: str = ""
     prefix: str = ""
     account: str = ""
+    #: The voices a live city's weekly script asks for; empty means the city's voices.json.
+    audio_engine: str = ""
+    audio_fallback_engine: str = ""
+
+    #: A live city's weekly script. Only the computer whose Task Scheduler runs it may update the
+    #: site (review/live_tasks.py). Found by ``for_city``, never saved in ``site.json``.
+    live_script: str = ""
 
     def to_json(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        del data["live_script"]
+        return data
 
 
 DEFAULT: Final = SiteSettings()
@@ -110,6 +119,8 @@ def load(path: str | Path) -> tuple[SiteSettings, str]:
         bucket=_text(data, "bucket"),
         prefix=_text(data, "prefix"),
         account=_text(data, "account"),
+        audio_engine=_text(data, "audio_engine"),
+        audio_fallback_engine=_text(data, "audio_fallback_engine"),
     )
     return settings, ""
 
@@ -213,8 +224,81 @@ def city_slug(city_dir: str | Path) -> str:
     return city_dir.parent.name if city_dir.name == "city" else city_dir.name
 
 
+def for_city(db: str | Path, city_dir: str | Path) -> tuple[SiteSettings, str]:
+    """A city's website settings and, when they cannot be used, a warning.
+
+    ``site.json`` wins. A live city that has none is deployed by its own weekly script
+    (a copy of ops/weekly-city.ps1 in the city's folder), so its settings are read from there.
+    Either way a folder with such a script reaches Cloudflare only where that script is scheduled:
+    a copy of the folder may hold a ``site.json`` too."""
+    path = Path(db).parent / SETTINGS_NAME
+    city = Path(city_dir).name
+    try:
+        if not path.exists():
+            return _from_script(path.parent, city)
+        settings, warning = load(path)
+        if settings.target == "cloudflare" and (script := _weekly_script(path.parent, city)):
+            settings = replace(settings, live_script=str(script))
+        return settings, warning
+    except (OSError, ValueError) as exc:
+        return DEFAULT, f"{exc}. The desk does not update this city's website."
+
+
+def _weekly_script(folder: Path, city: str) -> Path | None:
+    folder = Path(os.path.abspath(folder))  # as a scheduled task names it
+    named = folder / f"weekly-{city}.ps1"
+    scripts = [named] if named.is_file() else sorted(folder.glob("weekly-*.ps1"))
+    if not scripts:
+        return None
+    if len(scripts) > 1:
+        names = ", ".join(script.name for script in scripts)
+        raise ValueError(f"{folder} has more than one weekly script ({names})")
+    return scripts[0]
+
+
+def _from_script(folder: Path, city: str) -> tuple[SiteSettings, str]:
+    script = _weekly_script(folder, city)
+    if script is None:
+        return DEFAULT, ""
+    text = script.read_text(encoding="utf-8-sig", errors="replace").replace("$City", city)
+
+    def variable(name: str) -> str:
+        found = re.search(rf"(?m)^\s*\${name}\s*=\s*['\"]([^'\"]*)['\"]", text)
+        return found[1] if found else ""
+
+    def option(name: str) -> str:
+        # Written on the command line, or as one word of a PowerShell list.
+        found = re.search(rf"(?<![\w-])--{name}['\"]?[\s,]+['\"]?([^\s'\",`]+)", text)
+        return found[1] if found else ""
+
+    settings = SiteSettings(
+        target="cloudflare",
+        base_url=option("base-url"),
+        media_base_url=option("media-base-url"),
+        project=variable("Project"),
+        bucket=variable("Bucket"),
+        prefix=variable("Prefix"),
+        account=variable("env:CLOUDFLARE_ACCOUNT_ID"),
+        audio_engine=option("audio-engine"),
+        audio_fallback_engine=option("audio-fallback-engine"),
+        live_script=str(script),
+    )
+    problems = [message for _, message in validate(settings)]
+    if settings.prefix != f"{city}/":
+        # Media is removed under this prefix, so it must be this city's own.
+        problems.append(f"The media prefix is {settings.prefix!r}, not {city}/.")
+    if problems:
+        raise ValueError(f"{script} cannot be used: {' '.join(problems).rstrip('.')}")
+    return settings, ""
+
+
 def build_folders(db: str | Path) -> tuple[Path, Path, Path]:
-    """The site build's episodes, media and out folders, all under the work folder."""
+    """The site build's episodes, media and out folders, all under the work folder.
+
+    A live city's weekly run builds into ``live``, and the desk must build the same site."""
+    live = Path(db).parent / "live"
+    if (live / "episodes").is_dir():
+        return live / "episodes", live / "media", live / "site"
     site = Path(db).parent / "site"
     return site / "episodes", site / "media", site / "out"
 
@@ -226,20 +310,21 @@ def publish_steps(
     weekly_work: str | Path,
     voices: str | Path | None = None,
 ) -> list[list[str]]:
-    """The commands that build the site from the desk and put it where readers get it.
+    """The command that builds the site from the desk and puts it where readers get it.
 
-    Empty for None. The first step is the desk's own site build; the second is the matching
-    deploy. The weekly run copies ``city.json`` into the episodes folder itself, so nothing
-    else has to be there.
+    Empty for None. It is one command (station/live.py), so one lock covers the build and the
+    deploy. The site build copies ``city.json`` into the episodes folder itself, so nothing else
+    has to be there.
     """
     if settings.target == "none":
         return []
     episodes, media, out = build_folders(db)
-    build = [
+    step = [
         sys.executable,
         "-m",
-        "civiccast_brief.weekly",
+        "civiccast_brief.station",
         "publish",
+        settings.target,
         "--city",
         str(city_dir),
         "--work",
@@ -258,35 +343,21 @@ def publish_steps(
         settings.media_base_url,
     ]
     voice_file = Path(voices) if voices is not None else Path(city_dir) / "voices.json"
-    if voice_file.is_file():
-        build += ["--voices", str(voice_file)]
-    deploy = [
-        sys.executable,
-        "-m",
-        "civiccast_brief.station",
-        "deploy",
-        settings.target,
-        "--site",
-        str(out),
-        "--media",
-        str(media),
-    ]
+    if settings.audio_engine:
+        step += ["--audio-engine", settings.audio_engine]
+        if settings.audio_fallback_engine:
+            step += ["--audio-fallback-engine", settings.audio_fallback_engine]
+    elif voice_file.is_file():
+        step += ["--voices", str(voice_file)]
     if settings.target == "folder":
-        deploy += ["--out", settings.out, "--media-out", settings.media_out]
-    else:
-        deploy += [
-            "--project",
-            settings.project,
-            "--bucket",
-            settings.bucket,
-            "--prefix",
-            settings.prefix,
-            "--media-url",
-            settings.media_base_url,
-        ]
-        if settings.account:
-            deploy += ["--account", settings.account]
-    return [build, deploy]
+        return [[*step, "--out", settings.out, "--media-out", settings.media_out]]
+    step += ["--project", settings.project, "--bucket", settings.bucket]
+    step += ["--prefix", settings.prefix]
+    if settings.account:
+        step += ["--account", settings.account]
+    if settings.live_script:
+        step += ["--live-script", settings.live_script]
+    return [step]
 
 
 # ----- the wizard's Check Cloudflare ---------------------------------------------------------

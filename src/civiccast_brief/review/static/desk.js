@@ -34,7 +34,9 @@ function ticksOf(strip) {
 }
 function countTicks(strip) {
   var ticks = ticksOf(strip);
-  var n = ticks.filter(function (box) { return box.checked; }).length;
+  var ticked = ticks.filter(function (box) { return box.checked; });
+  var n = ticked.length;
+  var failed = ticked.filter(function (box) { return box.hasAttribute("data-failed"); }).length;
   strip.querySelector("[data-count]").textContent = n + " selected";
   var all = strip.querySelector("[data-select-all]");
   all.checked = n > 0 && n === ticks.length;
@@ -45,6 +47,10 @@ function countTicks(strip) {
       button.dataset.confirm = button.dataset.confirmTemplate
         .replace("{n}", n)
         .replace("{stories}", n === 1 ? "story" : "stories");
+      if (failed && button.dataset.verb === "Publish") {
+        button.dataset.confirm += " Failed an automatic check: " + failed + " of " + n +
+          ". The reason is on each row.";
+      }
     } else {
       delete button.dataset.confirm;
     }
@@ -104,3 +110,14 @@ window.addEventListener("pageshow", function () {
   // Back restores the ticks, so count them again.
   document.querySelectorAll("form[data-bulk]").forEach(countTicks);
 });
+
+// A site update is under way: look again every 5 seconds until the page says how it ended. A page
+// with something typed or a Redraft panel open is left alone, so no text is lost. It opens the
+// item's own address: reloading a page that answered a press would send that press again.
+var followed = document.querySelector("[data-follow]");
+if (followed) {
+  setInterval(function () {
+    var typing = document.querySelector("details.redraft-panel[open], form[data-sent]");
+    if (!typing) window.location.replace(followed.dataset.follow);
+  }, 5000);
+}

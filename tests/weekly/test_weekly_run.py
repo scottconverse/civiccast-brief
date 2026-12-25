@@ -1857,7 +1857,10 @@ def test_a_partial_audio_folder_is_rendered_again_and_a_missing_file_is_one_item
     assert any(
         line.startswith("oWZpzjzjwnE:") and "transcript.vtt" in line for line in report.lines
     ), report.lines
-    assert fake.calls[-1][0] == "site"  # the missing file did not stop the run
+    # The missing file did not stop the run, and left no page without its audio: the site, which
+    # would have had only that page, is not built.
+    assert "site: not built: no episode is published yet" in report.lines[-1]
+    assert not list(site.episodes.glob("*council*.json"))
 
 
 def test_a_truncated_episode_mp3_is_rendered_again_not_reused(tmp_path, monkeypatch):

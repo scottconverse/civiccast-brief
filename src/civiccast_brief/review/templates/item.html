@@ -53,6 +53,7 @@
         <strong>State:</strong> {{ state_help[saved.status] }} &middot;
         <strong>Checks:</strong> {{ check_label(saved.checks_passed) }}{% if saved.status == "held" and latest_held_kind != "did_not_run" %} &middot; {{ saved|check_summary }}{% endif %}
       </p>
+      {% if site %}<p class="check-note site-line {{ site.state }}"{% if site.state == "waiting" and not edit_open and not notice_error %} data-follow="{{ root }}/items/{{ saved.id }}"{% endif %}{% if site.state == "failed" %} role="alert"{% endif %}><strong>{{ site.text }}</strong></p>{% endif %}
       {% if saved.published_at %}<p class="check-note"><strong>Published:</strong> {{ saved.published_at|localtime }}{% if saved.published_by %} by {{ saved.published_by }}{% endif %}</p>{% endif %}
     </section>
 
@@ -99,10 +100,19 @@
 
   <div class="story-main">
     {% if edit_open %}
+    {% if typed %}
+    <section class="edit-sheet" aria-label="Your text, not saved">
+      <label for="typed-text">Your text, not saved. The form below has the text the desk holds now. Copy what you still want into it.</label>
+      <textarea class="tall" id="typed-text" readonly>
+{{ typed }}</textarea>
+    </section>
+    {% endif %}
     <section class="edit-sheet" id="edit-text" aria-labelledby="edit-title">
       <h1 id="edit-title">Edit text</h1>
       <form method="post" action="{{ root }}/items/{{ saved.id }}/save">
         <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="hash" value="{{ saved.content_hash }}">
+        <input type="hidden" name="status" value="{{ saved.status }}">
         <div class="actions edit-actions edit-actions-top">
           <button type="submit" data-busy="Saving...">Save</button>
           <a class="button-link" href="{{ root }}/items/{{ saved.id }}">Cancel</a>
@@ -205,6 +215,7 @@
     {% else %}
     <form method="post" action="{{ root }}/items/{{ saved.id }}/publish">
       <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="hash" value="{{ saved.content_hash }}">
       {% if in_hub %}<input type="hidden" name="next" value="next">{% endif %}
       <button type="submit" class="primary" data-busy="Publishing...">Publish</button>
     </form>
@@ -224,8 +235,11 @@
     </form>
   </div>
   <p class="story-action-note">
-    {% if saved.status == "published" %}This item is live. Unpublish takes it off the site.
-    {% elif publishes_now %}Marks it published. This desk starts publishing the website about 30 seconds later, if a website is set up.
+    {% if saved.status == "killed" %}A killed item cannot be published. Edit or redraft it first; it then goes back to review.
+    {% elif site_problem %}This desk cannot update the site now: {{ site_problem }}.
+    {% elif saved.status == "published" and publishes_now %}Unpublish and Kill take it off the site. The desk starts about 30 seconds later and says here when it is off.
+    {% elif saved.status == "published" %}Unpublish and Kill take it off the site with the next weekly run for {{ city_name or "this city" }}.
+    {% elif publishes_now %}Publish puts it on the site. The desk starts about 30 seconds later and says here when it is on.
     {% else %}Marks it published. It goes out with the next weekly run for {{ city_name or "this city" }}.{% endif %}
   </p>
 </section>

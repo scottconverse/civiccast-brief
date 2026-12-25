@@ -39,7 +39,8 @@ import re
 import shutil
 import time
 import traceback
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -51,7 +52,13 @@ import httpx
 
 from civiccast_brief.audio.errors import ToolError
 from civiccast_brief.audio.ffmpeg import probe_duration
-from civiccast_brief.episode.build import fit_episode_id, meeting_slug, meeting_suffix
+from civiccast_brief.episode.build import (
+    fit_episode_id,
+    meeting_slug,
+    meeting_suffix,
+    meeting_video,
+)
+from civiccast_brief.file_lock import held
 from civiccast_brief.meeting.capture import CAPTIONS_NOT_YET_REASON, LIVE_NOT_STARTED_REASON
 from civiccast_brief.meeting.cli import (
     CAPTIONS_NOT_YET_EXIT,
@@ -97,12 +104,27 @@ from civiccast_brief.weekly.find import (
     Found,
     youtube_link,
 )
+from civiccast_brief.weekly.on_site import deployed
+from civiccast_brief.weekly.on_site import key as on_site_key
 from civiccast_brief.weekly.worker import AUDIO, CAPTIONS, WorkerFolder, audio_key
 
 Main = Callable[[Sequence[str]], int]
 STATE_NAME = "weekly-state.json"
 #: Redo runs live one level down, so nothing that lists the run folders takes one for the run.
 REDO_DIR = "redo"
+#: The parts of the state the site steps write; the rest belongs to the run of the meetings.
+PUBLISH_KEYS = (
+    "built",
+    "built_from",
+    "names",
+    "story_missing",
+    "story_from",
+    "stories_from",
+    "media_off",
+    "handed_over",
+    "handed_items",
+    "on_site",
+)
 ROUNDUP_RETRY_DAYS = 21
 ROUNDUP_MAX_ATTEMPTS = 3
 #: An unfinished meeting is tried for this long after the run that first left it unfinished, and
@@ -113,6 +135,7 @@ UNFINISHED = frozenset({"failed", "waiting", "running"})
 GAVE_UP = "gave up"
 NEVER_AIRED_REASON = "the live event never aired"
 NOT_TRIED_REASON = "the run ended before its turn"
+AUDIO_LATER = "its audio is made after this update"
 CUT_OFF_REASON = "the run was cut off while working on it"
 #: A source's answer about a video that can be different on the next run. It does not settle a
 #: meeting that is still unfinished.
@@ -208,6 +231,14 @@ class Settings:
     #: Video ids to run again: each is run even when the state says it is done, and the desk
     #: items it already has have their content replaced with this run's.
     redo: tuple[str, ...] = ()
+    #: The caller deploys the site itself and then removes a withdrawn episode's media, so no
+    #: page still online loses its audio (station/live.py).
+    media_after_deploy: bool = False
+    #: False leaves out an episode whose audio is still to be made, so a withdrawn page does not
+    #: wait for it. The caller publishes again for that episode (``Report.audio_waiting``).
+    make_audio: bool = True
+    #: Meetings whose episode was withdrawn on the desk: every page of theirs goes.
+    withdrawn: frozenset[str] = frozenset()
 
 
 def slug(text: str) -> str:
@@ -331,13 +362,27 @@ def _replace_file(temp: Path, path: Path) -> None:
 
 
 class State:
-    """``weekly-state.json``: one entry per meeting key."""
+    """``weekly-state.json``: one entry per meeting key, and what the site was built from.
 
-    def __init__(self, path: Path) -> None:
+    The desk can publish while the weekly run is writing meetings, so two processes save this
+    file. Each writes only its own part: with ``publishing`` the ``PUBLISH_KEYS``, else the
+    rest. The other part is taken from the file as it is now."""
+
+    def __init__(self, path: Path, *, publishing: bool = False) -> None:
         self.path = path
+        self.publishing = publishing
         self.data: dict[str, Any] = {"format": 1, "meetings": {}, "roundups": {}}
         if path.exists():
             self.data = _read_state(path)
+
+    def _locked(self) -> AbstractContextManager[None]:
+        return held(
+            self.path.with_suffix(".lock"),
+            who="state",
+            waiting=f"state: waiting for {self.path.name}",
+            say=lambda _: None,
+            poll_s=0.05,
+        )
 
     def meeting(self, key: str) -> dict[str, Any]:
         return self.data["meetings"].setdefault(key, {})
@@ -345,14 +390,25 @@ class State:
     def save(self) -> None:
         """Write a whole new file beside the state, then swap it in: a crash while writing
         leaves the last good state."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        text = json.dumps(self.data, indent=2, ensure_ascii=False) + "\n"
-        temp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
-        with temp.open("w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        _replace_file(temp, self.path)
+        with self._locked():
+            if self.path.exists():
+                self._take_the_other_part(_read_state(self.path))
+            text = json.dumps(self.data, indent=2, ensure_ascii=False) + "\n"
+            temp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
+            with temp.open("w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            _replace_file(temp, self.path)
+
+    def _take_the_other_part(self, saved: dict[str, Any]) -> None:
+        for key in {*self.data, *saved}:
+            if (key in PUBLISH_KEYS) == self.publishing:
+                continue
+            if key in saved:
+                self.data[key] = saved[key]
+            else:
+                self.data.pop(key, None)
 
 
 def _is_unfinished(entry: Mapping[str, Any]) -> bool:
@@ -1278,6 +1334,17 @@ def _needs_new_id(built: dict[str, str], ids: dict[str, str], meeting_id: str) -
     )
 
 
+def _story_ids(items: list[tuple[Path, dict[str, Any]]], site: Site) -> dict[str, str]:
+    """Meeting id -> the page id its published story has on the site now."""
+    ids: dict[str, str] = {}
+    for _path, meta in items:
+        meeting_id = str(meta.get("meeting_id") or "")
+        file = site.episodes / STORIES_DIR / f"{slug(meeting_id)}.json"
+        if meta.get("kind") == "article" and meta.get("status") == "published" and file.is_file():
+            ids[meeting_id] = _file_id(file)
+    return ids
+
+
 def _same_day_ids(
     items: list[tuple[Path, dict[str, Any]]],
     runs: dict[str, dict[str, Any]],
@@ -1297,8 +1364,17 @@ def _same_day_ids(
     The meeting that keeps the plain id is the one already built (the state's ``built`` map says
     which file each meeting's episode went to), else the first by video id: the same answer on
     every run, whatever order the desk lists them in. An id a meeting already has is kept, so a
-    later run does not move a page that is already on the site."""
+    later run does not move a page that is already on the site, also while the other meeting is
+    off the desk. A published meeting whose run cannot be read now keeps its page too: no other
+    meeting may take that id."""
     found: dict[str, list[tuple[str, str, str]]] = {}
+    #: The ids of published meetings that are not placed below.
+    unplaced = {
+        meeting_id: built[meeting_id]
+        for _path, meta in items
+        if meta.get("status") == "published"
+        and (meeting_id := str(meta.get("meeting_id") or "")) in built
+    }
     for _path, meta in items:
         if meta.get("kind") not in ("episode", "article") or meta.get("status") != "published":
             continue
@@ -1334,6 +1410,7 @@ def _same_day_ids(
             )
         except ValueError:
             continue
+        unplaced.pop(meeting_id, None)
         found.setdefault(base, []).append(
             (
                 meeting_id,
@@ -1343,17 +1420,15 @@ def _same_day_ids(
         )
 
     plan: dict[str, str] = {}
+    reserved = set(unplaced.values())
     for base, meetings in found.items():
-        if len(meetings) < 2:
-            continue
         meetings.sort(key=lambda m: m[0])
         # One title is one meeting, however many videos it was uploaded as.
         by_title: dict[str, list[tuple[str, str, str]]] = {}
         for meeting in meetings:
             key = " ".join(meeting[1].lower().split())
             by_title.setdefault(key, []).append(meeting)
-        if len(by_title) < 2:
-            continue
+        alone = len(by_title) < 2
         one_per_meeting = [members[0] for members in by_title.values()]
         one_per_meeting.sort(key=lambda m: m[0])
         wanted: dict[str, str] = {}
@@ -1365,26 +1440,31 @@ def _same_day_ids(
             if (
                 name is not None
                 and len(name) <= SLUG_MAX_LENGTH
-                and name in (base, f"{base}-{suffix}")
+                and name in _names_for(base, suffix, meeting_id)
                 and name not in wanted.values()
             ):
                 wanted[meeting_id] = name
         for meeting_id, _title, suffix in one_per_meeting:
             if meeting_id in wanted:
                 continue
-            candidate = fit_episode_id(
-                base if base not in wanted.values() else f"{base}-{suffix}", meeting_id
-            )
-            if candidate in wanted.values():  # two titles whose words came out the same
-                candidate = fit_episode_id(
-                    f"{base}-{meeting_suffix('', '', meeting_id)}", meeting_id
-                )
-            wanted[meeting_id] = candidate
+            # The last name is for two titles whose words came out the same.
+            taken = reserved | set(wanted.values())
+            names = _names_for(base, suffix, meeting_id)
+            wanted[meeting_id] = next((name for name in names if name not in taken), names[-1])
+        if alone and set(wanted.values()) == {base}:
+            continue  # the name it gets anyway
         for members in by_title.values():
             name = wanted[members[0][0]]
             for meeting_id, _title, _suffix in members:
                 plan[meeting_id] = name
     return plan
+
+
+def _names_for(base: str, suffix: str, meeting_id: str) -> list[str]:
+    """The page ids a meeting can have, the first choice first."""
+    by_video = meeting_suffix("", "", meeting_id)
+    names = (base, f"{base}-{suffix}", f"{base}-{by_video}")
+    return [fit_episode_id(name, meeting_id) for name in names]
 
 
 def _publish_stories(
@@ -1538,27 +1618,118 @@ def _story_video(data: dict[str, Any]) -> str:
     return str(data.get("video_url") or data.get("media_url") or "")
 
 
-def _drop_refused_names(
-    site: Site, old_names: set[str], in_use: set[str]
-) -> list[tuple[str, bool]]:
-    """Remove the files of an episode id the site refuses that no meeting uses any more.
+def media_names(name: str) -> tuple[str, str, str]:
+    """Every media file an episode called ``name`` has, and no other episode's."""
+    return f"{name}.mp3", f"{name}-chapters.json", f"{name}.vtt"
 
-    An already-written long id is built again under a fitted one, and the old file must go:
-    the site build reads every ``*.json`` in the episode folder and would still refuse it. A
-    valid old id is left alone (its page may still be live), so only names past the limit go."""
+
+def drop_media(media: Path, name: str) -> None:
+    """Remove one episode's files from the media folder. The run folder keeps its audio."""
+    for file in media_names(name):
+        (media / file).unlink(missing_ok=True)
+
+
+def _withdraw_page(site: Site, state: State, name: str, keep_media: bool) -> None:
+    """Remove one episode's page file, and put its media on the ``media_off`` list."""
+    (site.episodes / f"{name}.json").unlink(missing_ok=True)
+    if not keep_media:
+        drop_media(site.media, name)
+    if name not in state.data["media_off"]:
+        state.data["media_off"].append(name)
+
+
+def _drop_old_names(
+    site: Site, state: State, before: dict[str, str], keep_media: bool
+) -> list[tuple[str, bool]]:
+    """Remove the files under the name an episode had before this run built it under another.
+
+    Left there, the old page would stay online beside the new one, and a later kill would not
+    know it. An old name past the site's length limit would also fail the whole build. A name
+    another meeting uses now is that meeting's page and stays."""
     log: list[tuple[str, bool]] = []
-    for name in sorted(old_names - in_use):
-        if len(name) <= SLUG_MAX_LENGTH:
+    built: dict[str, str] = state.data["built"]
+    in_use = set(built.values())
+    for meeting_id, name in built.items():
+        old = before.get(meeting_id, name)
+        if old in in_use:
             continue
-        for path in (
-            site.episodes / f"{name}.json",
-            site.media / f"{name}.mp3",
-            site.media / f"{name}-chapters.json",
-            site.media / f"{name}.vtt",
-        ):
-            path.unlink(missing_ok=True)
-        log.append((f"episode id {name} is too long for the site; removed its old files", False))
+        _withdraw_page(site, state, old, keep_media)
+        if len(old) > SLUG_MAX_LENGTH:
+            log.append((f"episode id {old} is too long for the site; removed its old files", False))
+        else:
+            log.append((f"{meeting_id}: now called {name}; removed its old page {old}", False))
+    state.save()
     return log
+
+
+def _meeting_videos(state: State, meeting_ids: Iterable[str]) -> set[str]:
+    """The video addresses the pages of these meetings carry, read from their run folders."""
+    runs = _run_folders(state)
+    videos: set[str] = set()
+    for meeting_id in meeting_ids:
+        folder = (runs.get(meeting_id) or {}).get("folder")
+        if folder is None:
+            continue
+        try:
+            data = json.loads((Path(folder) / "transcript.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue  # a roundup, or a brief from documents: it has no video
+        if isinstance(data, dict):
+            videos.add(meeting_video(data))
+    return videos - {""}
+
+
+def pages_left(state: State, site: Site, kind: str, meeting_id: str) -> list[str]:
+    """The pages of the built site that still show an item the desk withdrew.
+
+    This looks at what was built, not at what the state says, and at every name the meeting ever
+    had. Another published meeting may use the same page name (two videos of one meeting): that
+    page is this meeting's only while it still holds this meeting's video."""
+    videos = _meeting_videos(state, [meeting_id])
+    if kind == "article":
+        section, sources = STORIES_DIR, site.episodes / STORIES_DIR
+        others = {file.stem: file for file in sources.glob("*.json")}
+        others.pop(slug(meeting_id), None)
+        taken = {_episode_id(file) for file in others.values()}
+    else:
+        section, sources = "episodes", site.episodes
+        built = state.data.get("built", {})
+        taken = {name for other, name in built.items() if other != meeting_id}
+        videos -= _meeting_videos(state, set(built) - {meeting_id})
+    names = set(state.data.get("names", {}).get(meeting_id, []))
+    left = []
+    for page in sorted((site.out / section).glob("*/index.html")):
+        name = page.parent.name
+        video = _episode_video(sources / f"{name}.json") if kind == "episode" else ""
+        if (video and video in videos) or (name in names and name not in taken):
+            left.append(f"{section}/{name}")
+    return left
+
+
+def site_items(state: State, site: Site, store: ReviewStore) -> dict[str, str]:
+    """Every item in the site as built now, with the hash of its desk text, or "" for a page that
+    is still there though its item was withdrawn (``weekly/on_site.py``)."""
+    built = state.data.get("built", {})
+    found = [("episode", meeting_id) for meeting_id in built]
+    found += [("article", m) for m in (*state.data.get("stories_from", {}), *built)]
+    texts = {on_site_key(*item): in_build(state, site, *item) for item in found}
+    items = {name: text for name, text in texts.items() if text is not None}
+    for change in store.open_site_changes():
+        item = store.get_item(change.item_id)
+        if (
+            item is not None
+            and item.status != "published"
+            and pages_left(state, site, item.kind, item.meeting_id)
+        ):
+            items.setdefault(on_site_key(item.kind, item.meeting_id), "")
+    return items
+
+
+def _episode_id(path: Path) -> str:
+    try:
+        return str(json.loads(path.read_text(encoding="utf-8"))["id"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
 
 
 def _drop_twice_published(
@@ -1612,11 +1783,20 @@ def _drop_twice_published(
 
 
 def _drop_unpublished_episodes(
-    site: Site, state: State, items: list[tuple[Path, dict[str, Any]]]
+    site: Site,
+    state: State,
+    items: list[tuple[Path, dict[str, Any]]],
+    *,
+    keep_media: bool = False,
+    withdrawn: frozenset[str] = frozenset(),
 ) -> list[tuple[str, bool]]:
     """Remove the files of each episode this run built whose item is no longer published
     (unpublished, held or killed on the desk), so it leaves the site on the next build. Files
-    the run did not build are left alone."""
+    the run did not build are left alone, except a page of a ``withdrawn`` meeting: that one goes
+    whatever its name, because an older version left the old page when an episode was renamed.
+
+    The episode's name goes on the state's ``media_off`` list, for the desk to remove its media
+    from where readers get it. ``keep_media`` leaves the local copies for that step too."""
     built: dict[str, str] = state.data.setdefault("built", {})
     built_from: dict[str, str | None] = state.data.setdefault("built_from", {})
     published = {
@@ -1624,6 +1804,7 @@ def _drop_unpublished_episodes(
         for _, meta in items
         if meta.get("kind") == "episode" and meta.get("status") == "published"
     }
+    state.data.setdefault("media_off", [])
     keep = {name for meeting_id, name in built.items() if meeting_id in published}
     log: list[tuple[str, bool]] = []
     for meeting_id in [m for m in built if m not in published]:
@@ -1631,22 +1812,97 @@ def _drop_unpublished_episodes(
         built_from.pop(meeting_id, None)
         if name in keep:
             # Two videos of one meeting share the name, and the file may hold the killed one's
-            # episode: build the published one again over it.
-            for other, other_name in built.items():
-                if other_name == name:
-                    built_from.pop(other, None)
+            # episode: build the published one again over it. Until that is done, which can wait
+            # for audio, the killed one's page and media must not stay up.
+            others = [other for other, other_name in built.items() if other_name == name]
+            for other in others:
+                built_from.pop(other, None)
+            shown = _episode_video(site.episodes / f"{name}.json")
+            if not shown or shown not in _meeting_videos(state, others):
+                _withdraw_page(site, state, name, keep_media)
             log.append((f"{meeting_id}: no longer published; episode {name} is built again", False))
             continue
-        for path in (
-            site.episodes / f"{name}.json",
-            site.media / f"{name}.mp3",
-            site.media / f"{name}-chapters.json",
-            site.media / f"{name}.vtt",
-        ):
-            path.unlink(missing_ok=True)
+        _withdraw_page(site, state, name, keep_media)
         log.append((f"{meeting_id}: no longer published; episode {name} removed", False))
+    gone = withdrawn - published
+    names = {
+        name for meeting_id in gone for name in state.data.get("names", {}).get(meeting_id, [])
+    }
+    videos = _meeting_videos(state, gone)
+    for page in sorted(site.episodes.glob("*.json")) if gone else []:
+        if page.stem not in keep and (page.stem in names or _episode_video(page) in videos):
+            _withdraw_page(site, state, page.stem, keep_media)
+            log.append((f"{page.stem}: another page of a withdrawn episode; removed", False))
     state.save()
     return log
+
+
+def _drop_unpublished_stories(
+    site: Site, state: State, published: set[str]
+) -> list[tuple[str, bool]]:
+    """Take a story that is no longer published out of its episode's file.
+
+    An episode file keeps the copy of the story it was built with, so a story killed on its own
+    stayed on the episode's page. ``published`` is the meeting ids of
+    the stories the desk has published."""
+    log: list[tuple[str, bool]] = []
+    for meeting_id, name in state.data["built"].items():
+        path = site.episodes / f"{name}.json"
+        if meeting_id in published or not path.is_file():
+            continue
+        episode = json.loads(path.read_text(encoding="utf-8"))
+        if not episode.pop("article", None):
+            continue
+        text = json.dumps(episode, indent=2, ensure_ascii=False) + "\n"
+        path.write_text(text, encoding="utf-8", newline="\n")
+        state.data["story_from"].pop(meeting_id, None)
+        if meeting_id.startswith("roundup ") and meeting_id not in state.data["story_missing"]:
+            # A roundup's story has no file of its own, so publishing it again must add it here.
+            state.data["story_missing"].append(meeting_id)
+        log.append((f"{meeting_id}: story is no longer published; taken out of {name}", False))
+    if log:
+        state.save()
+    return log
+
+
+def _roundup_story_changed(state: State, built_file: Path, story: dict[str, Any]) -> bool:
+    """True when a roundup's episode carries an older text of its story than the desk's.
+
+    A meeting's story reaches its page through its own file; a roundup's only through here. An
+    episode built before ``story_from`` was kept is compared by time instead."""
+    meeting_id = str(story["meeting_id"])
+    if not meeting_id.startswith("roundup "):
+        return False
+    carried = state.data["story_from"].get(meeting_id)
+    if carried is not None:
+        return carried != story.get("content_hash")
+    try:
+        built = json.loads(built_file.read_text(encoding="utf-8"))["published"]
+        return datetime.fromisoformat(story["published_at"]) > datetime.fromisoformat(built)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _published_time(built_file: Path, otherwise: str) -> str:
+    """When a built episode was first published, so giving it a new story does not re-date it."""
+    try:
+        return str(json.loads(built_file.read_text(encoding="utf-8"))["published"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return otherwise
+
+
+def in_build(state: State, site: Site, kind: str, meeting_id: str) -> str | None:
+    """The hash of the desk text the last site build used for an item, or None when the item is
+    not in the build."""
+    data = state.data
+    if kind == "article" and not meeting_id.startswith("roundup "):
+        if not (site.episodes / STORIES_DIR / f"{slug(meeting_id)}.json").is_file():
+            return None
+        return data.get("stories_from", {}).get(meeting_id)
+    name = data.get("built", {}).get(meeting_id)
+    if name is None or not (site.episodes / f"{name}.json").is_file():
+        return None
+    return data.get("built_from" if kind == "episode" else "story_from", {}).get(meeting_id)
 
 
 def _keep_built(
@@ -1675,11 +1931,13 @@ def publish(
     elif export_code:
         raise StepFailed("review export failed")
     items = _exported(exported)
-    articles = {
-        meta["meeting_id"]: path
+    published_stories = [
+        (path, meta)
         for path, meta in items
         if meta.get("kind") == "article" and meta.get("status") == "published"
-    }
+    ]
+    articles = {meta["meeting_id"]: path for path, meta in published_stories}
+    stories = {meta["meeting_id"]: meta for _, meta in published_stories}
     runs = _run_folders(state)
     built: dict[str, str] = state.data.setdefault("built", {})
     #: The desk content each built episode was built from, so a redraft is built again.
@@ -1687,6 +1945,8 @@ def publish(
     #: Meetings whose episode went on the site without its published story, because assemble
     #: failed with it. Every run tries the story again until one attaches it.
     story_missing: list[str] = state.data.setdefault("story_missing", [])
+    #: The desk text of the story each built episode carries.
+    story_from: dict[str, str | None] = state.data.setdefault("story_from", {})
     missing_why = (
         "the episode is on the site without its story, because the step that adds the story failed"
     )
@@ -1697,7 +1957,19 @@ def publish(
     city_file = settings.city / CITY_FILE
     if city_file.is_file():
         shutil.copyfile(city_file, site.episodes / CITY_FILE)
-    log += _drop_unpublished_episodes(site, state, items)
+    #: Every name each episode was ever built under, so no old page is forgotten.
+    names: dict[str, list[str]] = state.data.setdefault("names", {})
+    for meeting_id, name in built.items():
+        if name not in names.setdefault(meeting_id, []):
+            names[meeting_id].append(name)
+    log += _drop_unpublished_episodes(
+        site,
+        state,
+        items,
+        keep_media=settings.media_after_deploy,
+        withdrawn=settings.withdrawn,
+    )
+    log += _drop_unpublished_stories(site, state, set(stories))
     # The city's voices, when the run was given a voices.json: they fill in engine flags not
     # given, and their audio part is the file the audio command reads.
     spoken: voices.Voices | None = None
@@ -1708,7 +1980,7 @@ def publish(
             audio_config = voices.write_audio_config(settings.work / "audio-config.json", spoken)
         except (voices.VoicesError, OSError) as exc:
             raise StepFailed(f"voices: {exc}") from exc
-    ids = _same_day_ids(items, runs, built, site.slug)
+    ids = _same_day_ids(items, runs, {**_story_ids(items, site), **built}, site.slug)
     before = dict(built)
     for path, meta in items:
         meeting_id = str(meta.get("meeting_id"))
@@ -1723,7 +1995,11 @@ def publish(
             and not _needs_new_id(built, ids, meeting_id)
             and built_file.is_file()
         )
-        if unchanged and not (meeting_id in story_missing and meeting_id in articles):
+        story_wanted = meeting_id in articles and (
+            meeting_id in story_missing
+            or _roundup_story_changed(state, built_file, stories[meeting_id])
+        )
+        if unchanged and not story_wanted:
             log += _keep_built(steps, site, built_file, runs.get(meeting_id), meeting_id)
             continue
         entry = runs.get(meeting_id)
@@ -1751,6 +2027,9 @@ def publish(
                             (f"{meeting_id}: waiting for its audio from the PC worker", False)
                         )
                         continue
+                elif not settings.make_audio:
+                    log.append((f"{meeting_id}: {AUDIO_LATER}", False))
+                    continue
                 else:
                     engine_name = site.audio_engine or (spoken.engine if spoken else "")
                     fallback = site.audio_fallback_engine or (
@@ -1774,7 +2053,7 @@ def publish(
                 "--audio", str(audio),
                 "--media-base-url", site.media_base_url,
                 "--city", site.slug,
-                "--published", published,
+                "--published", _published_time(built_file, published) if unchanged else published,
                 "--out", str(out),
             ]  # fmt: skip
             if meeting_id in ids:
@@ -1790,18 +2069,24 @@ def publish(
                     raise
                 # Lafayette, Dec 24 2026: an editor published a roundup story that fails the
                 # check, assemble refused it, and the finished audio never reached the site.
-                # The check stands; the audio goes on without the story.
+                # A person's Publish now has the last word on that check, but a story can still be
+                # refused, so the audio goes on without it.
                 _call(steps.episode, argv, "episode assemble")
                 story_left_out = True
             episode = json.loads(out.read_text(encoding="utf-8"))
             name = episode["id"]
-            shutil.copyfile(out, site.episodes / f"{name}.json")
+            # Its name is saved and its media copied before the page file: a page is never on the
+            # site without its audio, or unknown to a later kill.
+            if name not in names.setdefault(meeting_id, []):
+                names[meeting_id].append(name)
+                state.save()
             for source, target in (
                 ("episode.mp3", f"{name}.mp3"),
                 ("chapters.json", f"{name}-chapters.json"),
                 ("transcript.vtt", f"{name}.vtt"),
             ):
                 shutil.copyfile(audio / source, site.media / target)
+            shutil.copyfile(out, site.episodes / f"{name}.json")
         except (StepFailed, OSError) as exc:
             # One item's bad audio or missing file is logged; the other items and the site
             # build still run.
@@ -1813,6 +2098,12 @@ def publish(
             continue
         built[meeting_id] = name
         built_from[meeting_id] = meta.get("content_hash")
+        if name in state.data["media_off"]:
+            state.data["media_off"].remove(name)
+        if story and not story_left_out:
+            story_from[meeting_id] = stories[meeting_id].get("content_hash")
+        else:
+            story_from.pop(meeting_id, None)
         if story_left_out and meeting_id not in story_missing:
             story_missing.append(meeting_id)
         elif story and not story_left_out and meeting_id in story_missing:
@@ -1821,16 +2112,7 @@ def publish(
         log.append((f"{meeting_id}: built episode {name}", False))
         if story_left_out:
             log.append((f"{meeting_id}: {missing_why}", True))
-    # An episode whose id is fitted to a shorter one leaves its old file behind. The old id is
-    # one the site refuses, so the stale file would fail the whole build: remove what it owned
-    # once no meeting's current file uses the name.
-    log.extend(
-        _drop_refused_names(
-            site,
-            {before[m] for m in built if before.get(m, built[m]) != built[m]},
-            set(built.values()),
-        )
-    )
+    log.extend(_drop_old_names(site, state, before, settings.media_after_deploy))
     log.extend(_publish_stories(steps, site, state, items, runs, published, ids))
     if (
         not is_site_output(site.out)
@@ -1856,10 +2138,21 @@ def publish(
 class Report:
     lines: list[str] = field(default_factory=list)
     failed: int = 0
+    #: The lines that are failures.
+    problems: list[str] = field(default_factory=list)
+    #: True when the site steps got to the end: the site folder holds what is published now.
+    site_built: bool = False
+
+    @property
+    def audio_waiting(self) -> bool:
+        """An episode was left out because its audio is still to be made."""
+        return any(line.endswith(AUDIO_LATER) for line in self.lines)
 
     def add(self, line: str, failed: bool = False) -> None:
         self.lines.append(line)
         self.failed += int(failed)
+        if failed:
+            self.problems.append(line)
 
 
 def _can_run(settings: Settings, meeting: Found) -> bool:
@@ -2108,7 +2401,8 @@ def run_week(
             report.add(STOPPED_LINE, failed=True)
             state.save()
             return report
-        _publish_into(report, steps, settings, state, published)
+        state.save()
+        locked_publish(report, steps, settings, published)
     return report
 
 
@@ -2126,16 +2420,44 @@ def _hold_stopped_stories(report: Report, settings: Settings) -> None:
                 report.add(f'"{held.title}" did not run: {held.note.removeprefix(DID_NOT_RUN)}')
 
 
+def publish_lock(db: Path) -> Path:
+    """The city's one publish lock, beside its desk. Whoever builds or deploys the site holds it."""
+    return db.with_name("publish.lock")
+
+
+def locked_publish(
+    report: Report, steps: Steps, settings: Settings, published: str | None = None
+) -> None:
+    """The site steps for a run whose caller uploads and deploys after this process ends.
+
+    The city scripts deploy in PowerShell, outside the lock. ``handed_over`` tells the desk's own
+    publish to wait for that too; it is written before the lock is freed. ``handed_items`` is
+    what readers get if that deploy works (weekly/on_site.py)."""
+    assert settings.site is not None
+    waiting = "site: waiting for the desk to finish publishing"
+    with held(publish_lock(settings.db), who="site", waiting=waiting):
+        state = State(settings.work / STATE_NAME, publishing=True)
+        _publish_into(report, steps, settings, state, published)
+        # What an earlier script deployed is kept before this hand-over takes its place.
+        state.data["on_site"] = deployed(state.data, settings.site.out.parent / "logs")
+        with ReviewStore(settings.db) as store:
+            state.data["handed_items"] = site_items(state, settings.site, store)
+        state.data["handed_over"] = datetime.now().astimezone().isoformat()
+        state.save()
+
+
 def publish_site(
     settings: Settings, steps: Steps | None = None, published: str | None = None
 ) -> Report:
     """Only the site steps: export the desk, build what is published, build the site.
 
-    The station runs this about half a minute after an editor publishes, edits or kills a
-    public item, so the site follows the desk without waiting for the weekly run."""
+    The desk runs this about half a minute after an editor publishes, edits or kills a public
+    item (station/live.py), so the site follows the desk without waiting for the weekly run.
+    The caller holds ``publish_lock``."""
     assert settings.site is not None, "publish_site needs the site settings"
     report = Report()
-    _publish_into(report, steps or Steps(), settings, State(settings.work / STATE_NAME), published)
+    state = State(settings.work / STATE_NAME, publishing=True)
+    _publish_into(report, steps or Steps(), settings, state, published)
     return report
 
 
@@ -2146,5 +2468,6 @@ def _publish_into(
     try:
         for line, failed in publish(steps, settings, state, when):
             report.add(line, failed=failed)
+        report.site_built = True
     except StepFailed as exc:
         report.add(f"site: {exc}", failed=True)

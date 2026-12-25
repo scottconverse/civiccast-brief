@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime
 
-from civiccast_brief.review.store import DeskItem, HistoryEntry
+from civiccast_brief.review.store import DeskItem, HistoryEntry, SiteChange
+from civiccast_brief.weekly.on_site import AUDIO_LEFT, OnSite
+from civiccast_brief.weekly.on_site import key as on_site_key
 
 _MONTHS = (
     "Jan",
@@ -186,6 +189,85 @@ def stop_reason(item: DeskItem) -> str:
     return _sentence(check_issue(item.checks_note))
 
 
+@dataclass(frozen=True)
+class SiteLine:
+    """Where an item's last press stands on the public site, in one sentence."""
+
+    text: str
+    state: str
+
+
+def site_line(
+    change: SiteChange, item: DeskItem, site: OnSite, going: str, problem: str = ""
+) -> SiteLine | None:
+    """Compare the item with what the site holds now. A press's own record only adds what is
+    being done about a difference, or why that failed: the weekly run changes the site too, so
+    "done" on an old press proves nothing today.
+
+    ``going`` is "now" when an update is working on this press or about to, "after" when it has
+    to wait for another run, "" when nothing is under way. While it is under way the last deploy
+    proves nothing either: the update that runs may be putting on what this press takes off.
+    ``problem`` is why this desk cannot update the site at all, when it cannot."""
+    off = item.status != "published"
+    finished = change.state == "done"
+    shown = None if site.items is None else site.items.get(on_site_key(item.kind, item.meeting_id))
+    under_way = bool(going) and not finished
+    if (
+        site.items is not None
+        and not under_way
+        and (
+            shown is None and (finished or not _audio_left(item, site))
+            if off
+            else shown == item.content_hash
+        )
+    ):
+        return SiteLine("Off the site." if off else "This version is on the site.", "done")
+    if finished and not (off and shown is not None and change.wanted == "off"):
+        return None  # nothing is known, or a program's change waits for its own update
+    if under_way and not problem:
+        if going == "after":
+            then = "it comes off" if off else "this version goes on"
+            return SiteLine(f"Waiting for the current run to finish, then {then}.", "waiting")
+        now = "Taking it off the site now." if off else "Putting this version on the site now."
+        return SiteLine(now, "waiting")
+    if finished:
+        reason = "a later update put it back. Press Kill to take it off"
+    else:
+        reason = _failure(change, item, site, shown)
+    start = "NOT off the site" if off else "This version is NOT on the site"
+    return SiteLine(f"{start}: {(problem or reason).rstrip('.')}.", "failed")
+
+
+def _audio_left(item: DeskItem, site: OnSite) -> bool:
+    return item.kind == "episode" and item.meeting_id in site.media_left
+
+
+def _failure(change: SiteChange, item: DeskItem, site: OnSite, shown: str | None) -> str:
+    """Why a press is not on the site now. A later run may have done half of it since."""
+    page_down = change.wanted == "off" and site.items is not None and shown is None
+    if page_down and _audio_left(item, site):
+        return change.reason if change.reason.startswith(AUDIO_LEFT) else AUDIO_LEFT
+    if shown is not None and change.reason.startswith(AUDIO_LEFT):
+        return "a later update put its page back"
+    return change.reason or "the site update did not finish. The Weekly job page has its output"
+
+
+def withdrawn_line(item: DeskItem, site: OnSite, when: str) -> SiteLine | None:
+    """For a killed or unpublished item with no press on record: a weekly-only city's, or one
+    from before the desk kept records, which may still be public. ``when`` is the "update" or
+    "weekly run" that takes it off."""
+    if item.status not in ("held", "killed"):
+        return None
+    items = site.items or {}
+    if on_site_key(item.kind, item.meeting_id) in items or _audio_left(item, site):
+        return SiteLine(f"Comes off with the next {when}.", "later")
+    if item.status == "held" and item.note != "unpublished":
+        return None
+    if site.items is not None:
+        return SiteLine("Off the site.", "done")
+    return SiteLine(f"If it is on the site, it comes off with the next {when}.", "later")
+
+
 def held_kind(entry: HistoryEntry | None) -> str:
     """Classify a held item for its label and section: did_not_run, old_story, or held."""
     note = _held_note(entry)
@@ -247,7 +329,7 @@ def held_reason(entry: HistoryEntry | None) -> str:
         return f"Held automatically after a redo{detail}. It stays off the site."
 
     if lower == "unpublished":
-        return f"You took it off the site{on}. It stays off the site until you publish it."
+        return f"You unpublished it{on}. It is held until you publish it."
 
     if not note:
         return f"You set it aside{on}, so it stays off the site until you publish it."
@@ -295,7 +377,7 @@ def history_sentence(entry: HistoryEntry) -> str:
         return "You asked for a redraft."
     if action == "held":
         if lower == "unpublished":
-            return "You took it off the site."
+            return "You unpublished it."
         if lower.startswith(("trimmed", "auto-", "auto ", "system ", "redo:")):
             return held_reason(entry)
         if not note:

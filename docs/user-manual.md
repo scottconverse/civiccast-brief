@@ -183,7 +183,8 @@ You do not need to know any code to edit. Everything here happens in the browser
 The front page is the control room:
 
 - **Problems**: what needs you. Items that failed their checks, items still waiting for review,
-  and (on a station) a weekly run that failed.
+  a decision the site does not show yet ("NOT off the site"), and (on a station) a weekly run
+  that failed.
 - **What went out**: everything published, each with **Edit**, **Unpublish** and **Kill**.
 - On a station, it also shows the last run, the next run and any publish waiting to go out,
   with **Run now**.
@@ -217,11 +218,59 @@ weekly command with `--review-only` to keep checked results in review for an edi
 | Button | What it does |
 |---|---|
 | **Save** | Keeps your edits. A published item stays published, so your change goes out. Any other item goes back to review. |
-| **Publish** | Puts the item out with its exact saved text. |
-| **Unpublish** | Takes a published item off the site and holds it. |
-| **Hold** / **Kill** | Keeps an item off the site. A killed item needs an edit or a redraft before it can be published. |
+| **Publish** | Puts the item out with its exact saved text, even when it failed its checks. The page shows what the check found before you press it. |
+| **Unpublish** | Holds a published item and takes it off the site. |
+| **Hold** | Sets an item aside before it is published. |
+| **Kill** | Stops an item. If it was published, takes it off the site. A killed item needs an edit or a redraft before it can be published. |
 | **Redraft** | Sends your note and the draft to the writing model. The new draft is checked and goes to review. It takes a few minutes. |
 | **Regenerate audio** | (episodes) Asks for new audio for the current script. |
+
+### When the site changes
+
+When the city has a website set up, Publish, Unpublish, Kill, and Save on a published item start a
+site update about 30 seconds after you press. Several quick presses go out together. The update
+builds the site from what is published and deploys it; it does not look for meetings or ask a
+writing model. An episode that has no audio yet gets it first, which takes several minutes. When
+something is to come off the site, that is done before any audio is made.
+
+The item says where it stands:
+
+| The desk says | Meaning |
+|---|---|
+| Taking it off the site now. / Putting this version on the site now. | The update has not finished. Readers may still see the old page. |
+| Waiting for the current run to finish, then it comes off. / then this version goes on. | A manual run or the weekly run is using the city. The update starts when that run ends. |
+| Off the site. / This version is on the site. | The deploy succeeded, and the last deploy that worked still left it so. |
+| NOT off the site: *reason* / This version is NOT on the site: *reason* | It did not work. Today and the city's Problems list show it too. |
+
+The line follows the site, also when the weekly run changes it. A NOT off or NOT on line goes away
+once a later deploy put the site right. If a later update puts a killed item back, the line says so.
+
+An item that was killed or unpublished before the desk kept these records says "If it is on the site,
+it comes off with the next update" (or weekly run) until a recorded deploy shows it is off. Press Kill
+again on its page to take it off now.
+
+When you kill or unpublish a story while an update is running and its deploy has not started, that
+update leaves the story out. Once the deploy has started, the next update takes it off.
+
+Publish and Save put out the text you read. If the text changed after you opened the page, for
+example in another tab, the desk publishes or saves nothing, says so, and shows the new text. After a
+Save, all you typed is in a box of its own to copy from. Save also stops when the item was published,
+unpublished or killed meanwhile, because Save would then do something else than the page said.
+
+The desk tries a failed update again after 30 minutes, up to three times, and again when it
+restarts. Pressing any of these buttons also starts a new try.
+
+Once the site without the episode is deployed, the desk also removes that episode's audio, chapters
+and transcript from where readers get them. It keeps its own copy, so publishing the episode again
+puts everything back. Someone who has the audio file's direct address may still be able to play a
+cached copy for some hours, and a podcast app keeps what it already downloaded.
+
+A city with no website set up changes with its next weekly run, and the desk says that instead. When
+you tick stories of several cities, the question and the answer name the cities that wait.
+When a website is set up but this desk cannot update it now, the item page says so with the reason,
+and a press stays in sight as NOT off the site or NOT on the site. One reason is that this computer has
+no enabled weekly task for the city. If the task was turned off, turn it on in Task Scheduler and
+press again. If the folder is an old copy, use the desk on the computer that runs the city now.
 
 Every button shows that it is working, and every page says what happened. The item's history
 lists every action.
@@ -290,7 +339,14 @@ where the desk puts the city's site:
 
 The build lives in the city's work folder: `site\episodes`, `site\media` and `site\out`, next to
 `desk.db`. The desk rebuilds the site after every weekly run and about half a minute after you
-publish, edit or kill a public item, then deploys it to the place you chose.
+publish, unpublish, edit or kill a public item, then deploys it to the place you chose.
+
+A live city run by its own `weekly-<city>.ps1` needs no `site.json`: the desk reads the addresses,
+bucket, prefix, project and voices from that script when it starts, and uses the same `live`
+folder. It updates the site only when this computer has an enabled scheduled task that runs that very
+script, so an old copy of a city's folder cannot change the live site. The desk asks Task Scheduler
+again every few minutes, and each update asks before it starts. If Task Scheduler does not answer,
+nothing is changed and the desk says so.
 
 ### Test and Every week
 
@@ -379,6 +435,7 @@ Each command takes `--help`.
 | `python -m civiccast_brief.weekly publish` | rebuild the site from what is published now |
 | `python -m civiccast_brief.station serve` | the desk at `/desk` plus the weekly job on a schedule |
 | `python -m civiccast_brief.station deploy cloudflare` / `folder` | put the site and media online |
+| `python -m civiccast_brief.station publish cloudflare` / `folder` | what a press on the desk runs: build the site, deploy it, remove withdrawn media |
 | `python -m civiccast_brief.station worker` | on a Windows PC: fetch captions and make audio for a cloud station |
 | `python -m civiccast_brief.speech transcribe` / `diarize` | the local speech program, run as a child process |
 
@@ -912,6 +969,8 @@ flowchart LR
 
 The live scripts in `ops/` do this upload-and-deploy step. `station deploy cloudflare` does the
 same from the station, and `station deploy folder` copies the files to a web server instead.
+`station publish` builds, deploys and then removes the media of withdrawn episodes. It and the
+weekly run's publish step take turns through `publish.lock`, next to the city's `desk.db`.
 
 ### A cloud station with a Windows PC worker
 

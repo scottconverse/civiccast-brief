@@ -26,7 +26,8 @@ PASSWORD = "desk-test-password"
 
 class FakeStation:
     def __init__(self, *args, **kwargs) -> None:
-        pass
+        self.publish_steps = []
+        self.publish_problem = lambda: ""
 
     def status(self):
         return None
@@ -43,7 +44,7 @@ class FakeStation:
     def stop(self, timeout: float = 5.0) -> None:
         pass
 
-    def set_publish(self, steps) -> None:
+    def set_publish(self, steps, problem=None) -> None:
         pass
 
 
@@ -55,7 +56,7 @@ class RecordingStation(FakeStation):
         self.publish = [list(step) for step in kwargs.get("publish", [])]
         self.set_calls: list[list[list[str]]] = []
 
-    def set_publish(self, steps) -> None:
+    def set_publish(self, steps, problem=None) -> None:
         self.publish = [list(step) for step in steps]
         self.set_calls.append(self.publish)
 
@@ -771,16 +772,15 @@ def test_saving_the_website_updates_the_running_station(hub_app, monkeypatch):
         ),
     )
     assert station.set_calls
-    build, deploy = station.publish
-    assert build[:4] == [sys.executable, "-m", "civiccast_brief.weekly", "publish"]
-    assert deploy[:5] == [
+    [step] = station.publish  # build and deploy are one command under one lock
+    assert step[:5] == [
         sys.executable,
         "-m",
         "civiccast_brief.station",
-        "deploy",
+        "publish",
         "cloudflare",
     ]
-    assert "--project" in deploy and "civiccast-brief-alpha" in deploy
+    assert "--project" in step and "civiccast-brief-alpha" in step
 
 
 # ----- the step list and its gates -----------------------------------------------------------

@@ -82,7 +82,7 @@ def test_withdrawing_the_only_story_rebuilds_a_previously_published_site(tmp_pat
     with ReviewStore(db) as store:
         client = signed_in(make_desk_app(store))
         action = f"/items/{item.id}"
-        data = {"token": client.app.state.desk.token}
+        data = {"token": client.app.state.desk.token, "hash": item.content_hash}
         assert client.post(f"{action}/publish", data=data).status_code == 200
         published = publish_site(settings)
         assert published.failed == 0, published.lines

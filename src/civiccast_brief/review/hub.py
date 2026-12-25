@@ -36,7 +36,7 @@ import sqlite3
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, closing, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -75,6 +75,7 @@ from civiccast_brief.review.web import (
     is_open_path,
     local_time,
     short_time,
+    site_problem,
 )
 from civiccast_brief.station.runner import WEEKDAYS, Station, StationError
 
@@ -121,6 +122,9 @@ class CityScan:
     published: list[DeskItem] = field(default_factory=list)
     killed: list[DeskItem] = field(default_factory=list)
     held_history: dict[int, HistoryEntry] = field(default_factory=dict)
+    site_lines: dict[int, plain.SiteLine] = field(default_factory=dict)
+    #: How a press reaches this city's readers (``DeskApp.reach``).
+    reach: str = "weekly"
     failed: bool = False
     error: str = ""
 
@@ -133,6 +137,8 @@ class HubItem:
     city: str
     item: DeskItem
     held_entry: HistoryEntry | None = None
+    site: plain.SiteLine | None = None
+    reach: str = "weekly"
 
     @property
     def headline(self) -> str:
@@ -528,6 +534,10 @@ class Hub:
                 reverse=True,
             )
             scan.held_history = held_history
+            desk = self.desks.get(layout.slug)
+            if desk is not None:
+                scan.site_lines = desk.app.state.desk.item_lines()
+                scan.reach = desk.app.state.desk.reach
         except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
             logger.warning("could not read desk for city %s: %s", layout.slug, exc)
             scan.review = []
@@ -595,7 +605,7 @@ class Hub:
     def waiting(self, scans: list[CityScan] | None = None) -> list[HubItem]:
         """Every waiting story in every city, newest ``updated_at`` first."""
         rows = [
-            HubItem(scan.slug, scan.name, item)
+            HubItem(scan.slug, scan.name, item, reach=scan.reach)
             for scan in (scans if scans is not None else self.snapshot())
             for item in scan.review
         ]
@@ -604,6 +614,15 @@ class Hub:
             key=lambda row: (_timestamp(row.item.updated_at), row.item.id, row.slug),
             reverse=True,
         )
+
+    def site_problems(self, scans: list[CityScan]) -> list[HubItem]:
+        """Every story the public site does not show as the desk last asked."""
+        return [
+            HubItem(scan.slug, scan.name, item, site=line)
+            for scan in scans
+            for item in (*scan.review, *scan.held, *scan.published, *scan.killed)
+            if (line := scan.site_lines.get(item.id)) is not None and line.state == "failed"
+        ]
 
     def queue(
         self,
@@ -620,7 +639,14 @@ class Hub:
                 continue
             items = {"held": scan.held, "published": scan.published, "killed": scan.killed}[status]
             rows.extend(
-                HubItem(scan.slug, scan.name, item, scan.held_history.get(item.id))
+                HubItem(
+                    scan.slug,
+                    scan.name,
+                    item,
+                    scan.held_history.get(item.id),
+                    scan.site_lines.get(item.id),
+                    scan.reach,
+                )
                 for item in items
             )
         return sorted(
@@ -646,7 +672,9 @@ class Hub:
                 for row in found
                 if plain.held_kind(row.held_entry) == key
             ]
-        return [listing.ListRow(r.slug, r.city, r.item, r.held_entry) for r in found]
+        return [
+            listing.ListRow(r.slug, r.city, r.item, r.held_entry, r.site, r.reach) for r in found
+        ]
 
     def press_rows(self, view: str, city: str, tab: str) -> list[listing.ListRow]:
         """The rows of the list a press was made on, to find where to land afterwards."""
@@ -656,7 +684,7 @@ class Hub:
         if desk is None:
             return []
         name = dict(self.switcher()).get(city, city)
-        sections = listing.city_rows(city, name, desk.store)
+        sections = listing.city_rows(city, name, desk.app.state.desk)
         return [row for rows in sections.values() for row in rows]
 
     def desk_app(self, slug: str) -> Any | None:
@@ -672,7 +700,13 @@ class Hub:
         scan = self._scan_layout(layout)
         for item in (*scan.review, *scan.held, *scan.published, *scan.killed):
             if item.id == item_id:
-                return HubItem(scan.slug, scan.name, item, scan.held_history.get(item.id))
+                return HubItem(
+                    scan.slug,
+                    scan.name,
+                    item,
+                    scan.held_history.get(item.id),
+                    scan.site_lines.get(item.id),
+                )
         return None
 
     def action_notice(self, code: str, from_city: str, from_item: str) -> dict[str, str] | None:
@@ -688,7 +722,7 @@ class Hub:
         if ref is None:
             return None
         return {
-            "text": f"{labels[code]}: {ref.headline}.",
+            "text": f"{labels[code]}: {ref.headline}." + (f" {ref.site.text}" if ref.site else ""),
             "href": f"/c/{ref.slug}/items/{ref.item.id}",
         }
 
@@ -1163,6 +1197,7 @@ def make_hub_app(
             today_label=_today_label(),
             city_count=len(scans),
             waiting=waiting,
+            site_problems=hub.site_problems(scans),
             failed_cities=[scan.name for scan in scans if scan.failed],
             hub_notice=hub.action_notice(notice, from_city, from_item),
             flash=hub.flashes.get(done),
@@ -1612,7 +1647,7 @@ def make_hub_app(
         specs = city_specs()
         if specs:
             first = specs[0]
-            settings, _ = site_settings.load(first.folder / site_settings.SETTINGS_NAME)
+            settings, _ = site_settings.for_city(first.folder / "desk.db", first.city_dir)
             if settings.target != "none":
 
                 def back(text: str) -> str:
@@ -1712,14 +1747,24 @@ def make_hub_app(
         resolved = [(spec, site_settings.resolve(values, spec.slug)) for spec in specs]
         if any(site_settings.validate(settings) for _, settings in resolved):
             return website_step(values, status=400)
-        for spec, settings in resolved:
+        for spec, typed in resolved:
+            # The form does not ask for a live city's voices, so what it has now is kept.
+            now, _ = site_settings.for_city(spec.folder / "desk.db", spec.city_dir)
+            settings = replace(
+                typed,
+                audio_engine=now.audio_engine,
+                audio_fallback_engine=now.audio_fallback_engine,
+            )
             site_settings.save(spec.folder / site_settings.SETTINGS_NAME, settings)
+            # Read back: a folder with a weekly script updates the site only where that runs.
+            settings, warning = site_settings.for_city(spec.folder / "desk.db", spec.city_dir)
             desk = hub.desks.get(spec.slug)
             if desk is not None:
                 desk.station.set_publish(
                     site_settings.publish_steps(
                         settings, spec.city_dir, desk.store.path, desk.weekly_work
-                    )
+                    ),
+                    site_problem(settings, warning),
                 )
         return _redirect("/setup/website?notice=saved")
 
@@ -2018,7 +2063,7 @@ def make_hub_app(
         )
 
     def website_row(spec: setup_wizard.CitySpec) -> dict[str, Any]:
-        settings, warning = site_settings.load(spec.folder / site_settings.SETTINGS_NAME)
+        settings, warning = site_settings.for_city(spec.folder / "desk.db", spec.city_dir)
         if warning:
             return done_row("Website", False, warning, "/setup/website", "Website")
         if settings.target == "none":

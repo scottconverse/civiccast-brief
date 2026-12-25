@@ -34,9 +34,13 @@ class RecordingStation:
         self.db = Path(db)
         self.scheduled = bool(kwargs.get("scheduled", False))
         self.publish_steps = [list(step) for step in kwargs.get("publish", [])]
+        self.publish_problem = lambda: ""
         self.started = 0
         self.stopped = 0
         self.reconfigured: list[dict] = []
+
+    def request_publish(self) -> None:
+        pass
 
     def status(self):
         return None
@@ -56,7 +60,7 @@ class RecordingStation:
     def run_now(self):
         return 1
 
-    def set_publish(self, steps) -> None:
+    def set_publish(self, steps, problem=None) -> None:
         self.publish_steps = [list(step) for step in steps]
 
     def reconfigure(self, **kwargs) -> None:
@@ -293,7 +297,7 @@ def test_weekly_layout_keeps_editor_publish_working_and_its_schedule_off(tmp_pat
         item = desk.store.list_items("review")[0]
         reply = client.post(
             f"/c/longmont/items/{item.id}/publish",
-            data={"token": desk.app.state.desk.token},
+            data={"token": desk.app.state.desk.token, "hash": item.content_hash},
             follow_redirects=False,
         )
         assert reply.status_code == 303, reply.text

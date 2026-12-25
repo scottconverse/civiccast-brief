@@ -33,7 +33,7 @@ from civiccast_brief.meeting import transcript as transcript_mod
 from civiccast_brief.meeting.roster import load_roster
 from civiccast_brief.record.video.vimeo import watch_url_from_meeting_id
 from civiccast_brief.review.desk import stage_item
-from civiccast_brief.review.store import ReviewStore, compute_content_hash
+from civiccast_brief.review.store import ReviewStore, compute_content_hash, published_by_person
 from civiccast_brief.script.checker import check_script
 from civiccast_brief.script.recap import (
     Recap,
@@ -282,8 +282,10 @@ def _article(
         if checked is None:
             # Earlier desk exports recorded this approval in the publisher field.
             checked = meta.get("published_by") == "auto-publish (checks passed)"
-        if not (content_hash and checked):
-            # Legacy and explicitly unchecked editorial approvals still need a factual check.
+        # A person who read the story and pressed Publish has the last word on this exact text.
+        decided = checked or published_by_person(meta.get("published_by"))
+        if not (content_hash and decided):
+            # A story with no person or no hash on record still needs a factual check.
             article, _ = merge_announcements(article)
             found_roster = _roster_of(documents.parent if documents else None)
             roster = found_roster[0] if found_roster else None
@@ -748,6 +750,11 @@ def _video_url(data: dict[str, Any]) -> str | None:
     if source.get("platform") == "youtube" or _YOUTUBE_ID.match(video_id):
         return f"https://www.youtube.com/watch?v={video_id}"
     return None
+
+
+def meeting_video(data: dict[str, Any]) -> str:
+    """The address an episode or story file of this meeting carries, "" when it has no video."""
+    return _video_url(data) or _media_url(data) or ""
 
 
 def _media_url(data: dict[str, Any]) -> str | None:

@@ -2,25 +2,32 @@
    Import with context. ``list`` names the list so a row's tick box reaches its strip. #}
 {% set verbs = {"publish": "Publish", "hold": "Hold", "kill": "Kill", "unpublish": "Unpublish"} %}
 {% set busy = {"publish": "Publishing...", "hold": "Holding...", "kill": "Killing...", "unpublish": "Unpublishing..."} %}
-{% set consequences = {
-  "publish": "Each one is published for readers.",
-  "kill": "Each one will not run and stays off the site.",
-  "unpublish": "Each one comes off the site and is held.",
-} %}
+{# What a press on these rows does for readers, true for every city that has a row here. #}
+{% macro consequence(action, rows) -%}
+  {%- set weekly = rows|selectattr("reach", "equalto", "weekly")|map(attribute="city")|unique|list -%}
+  {%- set stuck = rows|selectattr("reach", "equalto", "stuck")|map(attribute="city")|unique|list -%}
+  {%- set now = rows|selectattr("reach", "equalto", "now")|list|length > 0 -%}
+  {%- if action == "publish" %}Each one is published for readers.{% set change = "it goes on the site" %}
+  {%- elif action == "kill" %}Each one will not run.{% set change = "if it was on the site, it comes off" %}
+  {%- else %}Each one is held.{% set change = "it comes off the site" %}{% endif -%}
+  {%- if now %} {{ change[0]|upper }}{{ change[1:] }} in a minute or so{% if weekly or stuck %}, except in the cities named next{% endif %}.{% endif -%}
+  {%- if weekly %} In {{ weekly|join(", ") }}, {{ change }} with the next weekly run.{% endif -%}
+  {%- if stuck %} In {{ stuck|join(", ") }} the desk cannot update the site now, so readers see no change yet.{% endif -%}
+{%- endmacro %}
 
 {% macro hidden(where) -%}
   <input type="hidden" name="token" value="{{ token }}">
   {% for name, value in where.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
 {%- endmacro %}
 
-{% macro strip(list, actions, where) %}
+{% macro strip(list, actions, where, rows) %}
 <form id="bulk-{{ list }}" class="bulk-strip" method="post" data-bulk>
   {{ hidden(where) }}
   <label class="bulk-all"><input type="checkbox" data-select-all> Select all shown</label>
   <span class="bulk-count" data-count aria-live="polite">0 selected</span>
   {% for action in actions %}
   <button type="submit" formaction="/stories/{{ action }}" class="{% if action == "publish" %}primary{% elif action == "kill" %}danger{% endif %}" data-verb="{{ verbs[action] }}"
-    {% if action in consequences %}data-confirm-template="{{ verbs[action] }} {n} {stories}? {{ consequences[action] }}"{% endif %}
+    {% if action != "hold" %}data-confirm-template="{{ verbs[action] }} {n} {stories}? {{ consequence(action, rows) }}"{% endif %}
     data-busy="{{ busy[action] }}">{{ verbs[action] }} selected</button>
   {% endfor %}
 </form>
@@ -45,7 +52,7 @@
 {% else %}{% set tag = status|capitalize %}{% set tag_class = status %}{% endif %}
 <li class="story-row{% if is_next %} is-next{% endif %}{% if row.open %} is-open{% endif %}" id="{{ row.anchor }}">
   <div class="row-line">
-    <span class="row-tick">{% if row.actions %}<input type="checkbox" name="pick" value="{{ row.pick }}" form="bulk-{{ list }}" aria-label="Select {{ row.headline }}">{% endif %}</span>
+    <span class="row-tick">{% if row.actions %}<input type="checkbox" name="pick" value="{{ row.pick }}" form="bulk-{{ list }}"{% if row.item.checks_passed == false %} data-failed{% endif %} aria-label="Select {{ row.headline }}">{% endif %}</span>
     <div class="row-text">
       <p class="row-meta">
         {% if is_next %}<span class="next-tag">Next</span>{% endif %}
@@ -59,9 +66,11 @@
         {%- if status == "review" -%}<strong>Stopped because:</strong> {{ row.item|stop_reason }}
         {%- elif status == "held" -%}{{ row.held_entry|held_reason }}
         {%- elif status == "published" -%}Published {{ (row.item.published_at or row.item.updated_at)|short_time }}{% if show_by and row.item.published_by %} by {{ row.item.published_by }}{% endif %}
-        {%- else -%}Killed {{ row.item.updated_at|short_time }}. It stays off the site.
+        {%- else -%}Killed {{ row.item.updated_at|short_time }}.
         {%- endif -%}
       </p>
+      {% if status == "held" and tag_class != "did_not_run" and row.item.checks_passed == false %}<p class="row-check"><strong>Failed an automatic check:</strong> {{ row.item|check_summary }}</p>{% endif %}
+      {% if row.site %}<p class="row-site site-line {{ row.site.state }}">{{ row.site.text }}</p>{% endif %}
     </div>
     {% if not row.open %}
     <div class="row-buttons">
@@ -87,7 +96,10 @@
 {% if flash and (flash.message or flash.failed or flash.nothing_ticked) %}
 <div class="desk-flash">
   {% if flash.nothing_ticked %}<p role="status">Tick at least one story first.</p>{% endif %}
-  {% if flash.message %}<p role="status"><strong>{{ flash.message }}</strong></p>{% endif %}
+  {% if flash.message %}<p role="status"><strong>{{ flash.message }}</strong>{% if flash.updating %} The desk is updating the site. The Published, Held and Killed lists say when each story is on or off it.{% endif %}
+  {%- set change = {"publish": "it goes on the site", "kill": "if it was on the site, it comes off", "unpublish": "it comes off the site"}.get(flash.action) %}
+  {%- if flash.weekly and change %} In {{ flash.weekly|join(", ") }}, {{ change }} with the next weekly run.{% endif %}
+  {%- if flash.stuck %} In {{ flash.stuck|join(", ") }} the desk cannot update the site now; each story says why.{% endif %}</p>{% endif %}
   {% if flash.failed %}
   <div role="alert">
     <p><strong>Not done:</strong></p>
