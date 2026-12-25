@@ -1186,3 +1186,34 @@ def test_a_name_with_an_apostrophe_is_read_whole(name):
     other = _fact_recap("Trustee Walker asked about rates.")
     said = ScriptLine("S1", "A trustee asked about rates.", ("c1",))
     assert _middle_errors(other, ScriptLine("CHAPTER", f"{name} on rates"), said) == [(1, "name")]
+
+
+@pytest.mark.parametrize(
+    ("claim", "line"),
+    [
+        ("Council approved 9-1-1 dispatch.", "Council approved nine one one dispatch."),
+        ("Council backed House Bill 26-1005.", "Council backed House Bill twenty-six ten oh five."),
+        ("Council backed House Bill 26-1005.", "Council backed House Bill two six one zero zero five."),
+        ("Council backed House Bill 26-1005.", "Council backed House Bill twenty-six dash ten oh five."),
+        ("Council backed House Bill 1005.", "Council backed House Bill ten oh five."),
+    ],
+)  # fmt: skip
+def test_a_printed_code_said_digit_by_digit_passes(claim, line):
+    assert _middle_errors(_fact_recap(claim), ScriptLine("S1", line, ("c1",))) == []
+
+
+@pytest.mark.parametrize(
+    ("claim", "line"),
+    [
+        ("Council backed House Bill 26-1005.", "Council backed House Bill twenty-six ten oh six."),
+        ("Council backed House Bill 26-1005.", "Council backed House Bill ten oh five twenty-six."),
+        ("Council approved 9-1-1 dispatch.", "Council approved nine one two dispatch."),
+        ("Council approved $1,005.", "Council approved ten oh five."),
+        ("The vote was 5-2.", "The vote was five two."),
+    ],
+)  # fmt: skip
+def test_another_code_or_an_amount_said_digit_by_digit_fails(claim, line):
+    codes = {
+        code for _, code in _middle_errors(_fact_recap(claim), ScriptLine("S1", line, ("c1",)))
+    }
+    assert "number" in codes

@@ -14,8 +14,10 @@ from test_weekly_run import (
     PZ,
     PZ_MEETING,
     Fake,
+    _failed_roundup,
     _positional,
     _settings,
+    _site,
 )
 
 from civiccast_brief.weekly import __main__ as cli
@@ -322,3 +324,32 @@ def test_a_redo_killed_midway_keeps_the_done_record(tmp_path):
     with pytest.raises(KeyboardInterrupt):
         run_week(redo, [COUNCIL_MEETING], LAST, BrokenFake(KeyboardInterrupt()).steps())
     assert State(settings.work / STATE_NAME).data["meetings"] == before
+
+
+class BrokenRoundupFake(Fake):
+    def script(self, argv):
+        if argv[0] == "roundup":
+            raise KeyError("claims")
+        return super().script(argv)
+
+
+def _roundup_failure_reaches_the_site(settings, meetings, last, key, capsys):
+    fake = BrokenRoundupFake()
+    report = run_week(settings, meetings, last, fake.steps())
+    entry = State(settings.work / STATE_NAME).data["roundups"][key]
+    assert (entry["status"], entry["error"]) == ("failed", "unexpected error: KeyError: 'claims'")
+    assert report.failed == 1
+    assert ("review", "export") in fake.names()  # the site steps still ran
+    assert "Traceback (most recent call last)" in capsys.readouterr().err
+
+
+def test_an_unexpected_error_in_this_weeks_roundup_is_its_failure(tmp_path, capsys):
+    settings = _settings(tmp_path, rosters=(COUNCIL, PZ), site=_site(tmp_path))
+    meetings = [COUNCIL_MEETING, PZ_MEETING]
+    _roundup_failure_reaches_the_site(settings, meetings, LAST, LAST.isoformat(), capsys)
+
+
+def test_an_unexpected_error_in_a_retried_roundup_is_its_failure(tmp_path, capsys):
+    settings, _, _ = _failed_roundup(tmp_path)
+    settings = replace(settings, site=_site(tmp_path))
+    _roundup_failure_reaches_the_site(settings, [], date(2026, 11, 17), LAST.isoformat(), capsys)

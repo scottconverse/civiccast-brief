@@ -469,25 +469,31 @@ class StepFailed(Exception):
     """A step returned non-zero; the message names it."""
 
 
-def _work(state: State, meeting: Found, entry: dict[str, Any], steps: Callable[[], None]) -> None:
-    """Do one meeting's steps. An error nobody foresaw is this meeting's failure, with its
-    traceback in the log, so the other meetings still run.
+#: The ways a meeting's or a roundup's steps end that the software foresaw.
+_FORESEEN = (StateError, Waiting, NotStarted, StepFailed, BriefSkipped, DocumentsUnreadable)
 
-    A redo's ``entry`` is saved in place of the old one only here, when the redo has ended: one
-    killed midway leaves the "done" record."""
-    ended: Exception | None = None
+
+def _run_steps(steps: Callable[[], None]) -> None:
+    """Do the steps. An error nobody foresaw becomes a failed step, with its traceback in the log,
+    so one meeting or roundup cannot end the run."""
     try:
         steps()
-    except StateError:
+    except _FORESEEN:
         raise
-    except (Waiting, NotStarted, StepFailed, BriefSkipped, DocumentsUnreadable) as exc:
-        ended = exc
-    except Exception as exc:  # noqa: BLE001 - one meeting must not stop the others
+    except Exception as exc:
         traceback.print_exc()
-        ended = StepFailed(f"unexpected error: {type(exc).__name__}: {exc}")
+        raise StepFailed(f"unexpected error: {type(exc).__name__}: {exc}") from exc
+
+
+def _work(state: State, meeting: Found, entry: dict[str, Any], steps: Callable[[], None]) -> None:
+    """Do one meeting's steps, however they end. A redo's ``entry`` is saved in place of the old one
+    only here, when the redo has ended: one killed midway leaves the "done" record."""
+    try:
+        _run_steps(steps)
+    except Exception:
+        state.data["meetings"][meeting.key] = entry
+        raise
     state.data["meetings"][meeting.key] = entry
-    if ended is not None:
-        raise ended
 
 
 def _call(main: Main, argv: list[str], what: str) -> None:
@@ -1099,7 +1105,7 @@ def _attempt_roundup(
     state.save()
     label = f"roundup {key} (retry {entry['attempts']})" if retry else "roundup"
     try:
-        _roundup_stages(steps, settings, entry, meetings)
+        _run_steps(partial(_roundup_stages, steps, settings, entry, meetings))
     except StepFailed as exc:
         entry.update(status="failed", error=str(exc))
         state.save()

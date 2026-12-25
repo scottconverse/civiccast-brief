@@ -14,8 +14,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   dropped with one plain line instead, and is not a failure.
 - A meeting posted as several videos is run once, also when the videos turn up in different weeks. A
   failed video or document brief is settled when a video of the same meeting is done.
-- An unexpected error in one meeting is that meeting's failure, with its details in the log. The run
-  goes on with the other meetings, the roundup and the site.
+- An unexpected error in one meeting or roundup is that meeting's or roundup's failure, with its
+  details in the log. The run goes on with the other meetings, the roundup and the site.
 - A meeting done late goes in the roundup of the week it was done, or in the next one if that week
   made none. A roundup leaves out a second video of a body and day an earlier roundup covered.
 - A `--redo` that is cut off midway keeps the meeting's "done" record.
@@ -35,6 +35,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - The script check now reads questions: one that carries a name, a number or a fact needs a claim.
 - A name or number in a chapter title must be in that chapter's claims. A title that fails is
   replaced with the topic of one of those claims.
+- A code said digit by digit ("nine one one", "House Bill twenty-six ten oh five") passes the check
+  when a cited claim prints it (9-1-1, 26-1005).
 - A vote count said in the wrong order, in a line or a chapter title, fails the check.
 
 ### Writer models

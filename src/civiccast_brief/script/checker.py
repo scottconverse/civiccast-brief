@@ -37,7 +37,12 @@ from civiccast_brief.article.names import (
     spans,
 )
 from civiccast_brief.meeting.roster import Roster
-from civiccast_brief.script.numbers import NUMBER_WORDS, number_atoms, spoken_to_digits
+from civiccast_brief.script.numbers import (
+    NUMBER_WORDS,
+    codes_as_printed,
+    number_atoms,
+    spoken_to_digits,
+)
 from civiccast_brief.script.recap import (
     DEFAULT_VIDEO_PLACE,
     DISTRICT_VIDEO_PLACE,
@@ -1105,7 +1110,7 @@ def _check_line(
         return
     cited_texts = [c.text for c in cited] + ([header_text(recap)] if frame else [])
     topics = [c.topic for c in cited]
-    number_text = line.text
+    number_text = codes_as_printed(line.text, [*cited_texts, *topics])
     allowed_numbers = set()
     for text in cited_texts:
         allowed_numbers |= number_atoms(text)
