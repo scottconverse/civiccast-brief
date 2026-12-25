@@ -416,3 +416,27 @@ def test_the_records_words_do_not_change_how_a_story_claim_ranks_as_news() -> No
     said = Claim("s01", skill.STORY_CLAIM, "A resident opposed a trail.", "0:01:00", "")
     voted = replace(said, quote="before the council voted to approve the $5 million contract")
     assert news_value(said) == news_value(voted)
+
+
+def test_a_proof_is_found_in_a_page_whose_words_the_pdf_broke_apart() -> None:
+    line = "The board backs the route."
+    record = MeetingRecord(
+        pages={
+            "d1p7": DocPage("d1p7", "packet", "u", 7, "1) O\nSBT supports the ro\nute by 17 to 0")
+        }
+    )
+    for proof, verdict in (
+        ("OSBT supports the route", ground.SUPPORTED),
+        ("OSBT opposes the route", ground.UNPROVEN),
+        ("7 to 0", ground.UNPROVEN),
+    ):
+        reader = Reader({line: ("supported", proof, "")})
+        assert _verdicts(reader, line, record=record) == [verdict]
+
+
+def test_a_search_finds_the_same_word_in_another_form() -> None:
+    record = MeetingRecord(
+        captions=((0.0, "good evening everyone"), (5000.0, "passes six to zero, i recuse myself")),
+    )
+    [(_, found)] = record.best_passages("One member recused; it passed 6 to 0.", 1)
+    assert "recuse myself" in found

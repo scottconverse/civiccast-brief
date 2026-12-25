@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cached_property
+from itertools import accumulate
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -36,6 +37,7 @@ from civiccast_brief.article.terms import split_sentences
 from civiccast_brief.article.writer import Article, DocPage, Issue, has_video_moment
 from civiccast_brief.meeting.judge import parse_rows
 from civiccast_brief.script import llm
+from civiccast_brief.script.numbers import UNIT_WORDS
 from civiccast_brief.script.recap import Claim, seconds_of
 
 CHECK_NAME = "story-check.json"
@@ -50,6 +52,8 @@ PARALLEL = 4
 CALL_BLOCKS = 4
 CALL_CHARS = 64_000
 MIN_PROOF_WORDS = 3
+#: A meeting votes several times; a second look at an outcome is shown this many of its votes.
+VOTE_PASSAGES = 8
 SHARED_CHARS = 8_000
 #: Stands in the evidence for the proof of a claim no one could check yet.
 NOT_CHECKED_QUOTE = "Not checked against the meeting record yet."
@@ -62,10 +66,13 @@ _RANGE = re.compile(r"(\d{1,2}:\d{2}:\d{2})(?:\s*(?:to|through|[-–])\s*(\d{1,2
 _TOKEN = re.compile(r"[a-z0-9]+(?:[.,:-][0-9]+)*")
 
 _OUTCOME = re.compile(r"\b(?:approv|adopt|pass|accept|authoriz|vote)", re.IGNORECASE)
-_VOTE_WORDS = (
-    "consent agenda entertain a motion to approve second roll call all in favor aye motion "
-    "carries passes unanimously recuse"
+#: What a vote sounds like in captions: the call for one, the answers, the result.
+_VOTE_SAID = re.compile(
+    r"\b(?:motion|second(?:ed)?|all in favor|roll call|yes|aye|nay|pass(?:es|ed)|carrie[sd]"
+    r"|unanimous(?:ly)?|abstain(?:ed)?|recuse)\b",
+    re.IGNORECASE,
 )
+_DIGITS = {word: str(number) for word, number in UNIT_WORDS.items()}
 
 PROMPT = """You check a local news story against the public record before it is published. You did not write it. Each row is one part of the story: its numbered LINES, and the RECORD for it: meeting captions (automatic, so names and words can be misspelled), document pages, and other passages. The SHARED RECORD applies to every row.
 Decide, for each line, whether the record supports it.
@@ -79,6 +86,7 @@ These are not faults:
 - A person's role or official name that the official names list, a document or a caption gives. A line may call someone "a council member", "a staff member", "a speaker" or "a resident" when what they say or how they are addressed fits that.
 - Leaving out the town, body or date when the meeting header gives it, or naming them as the header does.
 - A true statement that something is absent ("no motion was made", "the record does not say when"), when the passages about that matter are shown and nothing in them goes against it. The record shown is an excerpt chosen for this line. For the proof, copy words from the passage about that matter.
+- A tally that comes from counting the yes and no answers of a roll call in the captions.
 - Fair paraphrase that keeps the meaning.
 A line that says someone did something (voted, was fired, was arrested, stole) is never supported by silence.
 
@@ -97,8 +105,34 @@ def _norm(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
 
 
+class _Said:
+    """Record text to look for a proof in, blind to spacing.
+
+    A PDF page breaks words apart ("O SBT supports", "STAFF" as "ST AFF") and a reader copies them
+    whole. The letters and digits must match in order, from the start of a word to the end of
+    one, so "7 to 0" is not found in "17 to 0".
+    """
+
+    def __init__(self, text: str) -> None:
+        words = _norm(text).split()
+        self.run = "".join(words)
+        ends = list(accumulate(map(len, words)))
+        self.starts, self.ends = {0, *ends}, set(ends)
+
+    def holds(self, proof: str) -> bool:
+        wanted = _norm(proof).replace(" ", "")
+        at = self.run.find(wanted) if wanted else -1
+        while at != -1:
+            if at in self.starts and at + len(wanted) in self.ends:
+                return True
+            at = self.run.find(wanted, at + 1)
+        return False
+
+
 def _tokens(text: str) -> set[str]:
-    return {w for w in _TOKEN.findall(text.lower()) if len(w) > 2 or w[0].isdigit()}
+    """The words a search goes by, cut to their stem: "recused" finds "recuse", and "6" "six"."""
+    words = (_DIGITS.get(w, w) for w in _TOKEN.findall(text.lower()))
+    return {w if w[0].isdigit() else w[:5] for w in words if len(w) > 2 or w[0].isdigit()}
 
 
 def second_reader(body: str = "") -> models.Complete:
@@ -139,26 +173,39 @@ class MeetingRecord:
         seen = Counter(word for _, _, words in self.passages for word in words)
         return {word: math.log(1 + len(self.passages) / n) for word, n in seen.items()}
 
+    def weight(self, words: Iterable[str]) -> float:
+        """How telling these words are here: a word most passages hold says little."""
+        return sum(self._rarity.get(word, 0.0) for word in words)
+
     @cached_property
-    def _plain(self) -> list[str]:
-        return [f" {_norm(text)} " for _, text, _ in self.passages]
+    def _said(self) -> list[_Said]:
+        return [_Said(text) for _, text, _ in self.passages]
 
     def around(self, proofs: Iterable[str]) -> list[tuple[str, str]]:
         """The passages that hold words already found in the record."""
         out = []
         for proof in proofs:
-            wanted = f" {_norm(proof)} "
-            at = next((i for i, text in enumerate(self._plain) if wanted in text), None)
+            at = next((i for i, said in enumerate(self._said) if said.holds(proof)), None)
             if at is not None:
                 out.append(self.passages[at][:2])
         return out
+
+    def votes_said(self, limit: int) -> list[tuple[str, str]]:
+        """The caption passages that sound most like a vote being taken, in meeting order."""
+        heard = [(len(_VOTE_SAID.findall(text)), i) for i, text in enumerate(self._spoken)]
+        best = sorted((row for row in heard if row[0]), key=lambda row: -row[0])[:limit]
+        return [self.passages[i][:2] for i in sorted(i for _, i in best)]
+
+    @cached_property
+    def _spoken(self) -> list[str]:
+        """The caption passages: they come first in ``passages``."""
+        return [text for label, text, _ in self.passages if label.startswith("captions")]
 
     def best_passages(self, text: str, limit: int) -> list[tuple[str, str]]:
         """The passages sharing the most telling words with ``text``."""
         wanted = _tokens(text)
         scored = [
-            (sum(self._rarity[w] for w in wanted & words), label, passage)
-            for label, passage, words in self.passages
+            (self.weight(wanted & words), label, passage) for label, passage, words in self.passages
         ]
         scored.sort(key=lambda row: -row[0])
         return [(label, passage) for score, label, passage in scored[:limit] if score > 0]
@@ -176,7 +223,8 @@ class MeetingRecord:
             f"MEETING: {self.header}{_weekday(self.date)}\n"
             f"RECORDS HELD: {files}\n"
             f"OFFICIAL NAMES AND ROLES:\n{_head(self.names)}\n"
-            f"RECORDED VOTES:\n{_head(self.votes)}\n"
+            "RECORDED VOTES (from the minutes and roll calls code could read; when there are "
+            f"none, the captions can still hold the vote):\n{_head(self.votes)}\n"
         )
 
 
@@ -280,17 +328,16 @@ def evidence_for(
     whole record. ``hint`` (what the first reader could not find) only steers that search.
     ``proofs`` are record words that proved related lines; the passages holding them are shown.
     """
-    budget, each = (48_000, 5) if wide else (18_000, 2)
+    budget, each = (60_000, 5) if wide else (18_000, 2)
     places = _cited_places(block, record, wide=wide)
     seen = {_norm(text) for _, text in places}
     extra: dict[str, str] = {}
-    searches = [(f"{line} {hint}", each) for line in block.lines]
-    if wide and any(_OUTCOME.search(line) for line in block.lines):
-        # An item passed on the consent agenda is named in one place and voted on in another.
-        searches.append((_VOTE_WORDS, each))
     matches = record.around(proofs)
-    for search, limit in searches:
-        matches += record.best_passages(search, limit)
+    if wide and any(_OUTCOME.search(line) for line in block.lines):
+        # An item is named in one place and voted on in another, by a number or not at all.
+        matches += record.votes_said(VOTE_PASSAGES)
+    for line in block.lines:
+        matches += record.best_passages(f"{line} {hint}", each)
     for label, text in matches:
         if not any(_norm(text) in whole for whole in seen):
             extra.setdefault(text, label)
@@ -361,15 +408,15 @@ def _prompt(shared: str, call: list[_Row]) -> str:
     return f"{PROMPT}{shared}\nROWS\n{json.dumps(shown, ensure_ascii=False)}\n"
 
 
-def _judged(where: str, text: str, answer: dict[str, Any], shown: list[str]) -> Line:
+def _judged(where: str, text: str, answer: dict[str, Any], shown: list[_Said]) -> Line:
     """The answer for one line. Its proof counts only when it is in the record shown."""
     verdict = str(answer.get("verdict", "")).strip().lower()
     proof = " ".join(str(answer.get("proof") or "").split())
     problem = " ".join(str(answer.get("problem") or "").split())[:300]
     if verdict == MISSING:
         return Line(where, text, MISSING, "", problem or "the record shown does not state this")
-    words = _norm(proof)
-    real = len(words.split()) >= MIN_PROOF_WORDS and any(f" {words} " in s for s in shown)
+    long_enough = len(_norm(proof).split()) >= MIN_PROOF_WORDS
+    real = long_enough and any(said.holds(proof) for said in shown)
     if not real:
         why = f'the words given as proof are not in the record ("{proof[:200]}")'
         return Line(where, text, UNPROVEN, "", f"{problem}; {why}" if problem else why)
@@ -421,7 +468,7 @@ def _ask(
         cited = [part for _, whole in row.evidence for part in whole.split(_CUT)]
         # A label the code printed ("RECORDED VOTES:") is not the record.
         common = [part for part in shared.split("\n") if not part.endswith(":")]
-        shown = [f" {_norm(part)} " for part in (*cited, *common)]
+        shown = [_Said(part) for part in (*cited, *common)]
         out.append(_judged(row.block.where, text, answers[number], shown))
     return out
 
@@ -435,13 +482,15 @@ def _read(
         return [line for lines in done for line in lines]
 
 
-def _related_proofs(lines: Iterable[str], found: Iterable[Line]) -> list[str]:
-    """The proofs of the three supported lines that share the most words with each line."""
+def _related_proofs(
+    lines: Iterable[str], found: Iterable[Line], record: MeetingRecord
+) -> list[str]:
+    """The proofs of the five supported lines nearest to each line in telling words."""
     proven = [(_tokens(line.text), line.proof) for line in found if line.verdict == SUPPORTED]
     out: dict[str, None] = {}
     for text in lines:
         wanted = _tokens(text)
-        near = sorted(proven, key=lambda row: -len(wanted & row[0]))[:3]
+        near = sorted(proven, key=lambda row: -record.weight(wanted & row[0]))[:5]
         out.update(dict.fromkeys(proof for _, proof in near))
     return list(out)
 
@@ -474,7 +523,7 @@ def check_claims(
             )
             hint = " ".join(found[i].problem for i in doubt)
             # A dek repeats a fact the body tells: look again where the body's line was proven.
-            proofs = _related_proofs(part.lines, first)
+            proofs = _related_proofs(part.lines, first, record)
             shown = evidence_for(part, record, wide=True, hint=hint, proofs=proofs)
             again.append(_Row(part, shown))
             places += [position + i for i in doubt]
