@@ -14,6 +14,8 @@ from civiccast_brief.review.hub import make_hub_app
 from civiccast_brief.review.site_settings import SiteSettings
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.station.runner import PUBLISH_DELAY_SECONDS, PUBLISH_RETRIES_MAX, Station
+from civiccast_brief.weekly.on_site import key
+from civiccast_brief.weekly.run import STATE_NAME, State
 
 LATER = timedelta(seconds=PUBLISH_DELAY_SECONDS)
 
@@ -63,7 +65,23 @@ class City:
     def desk(self):
         return self.app.state.hub.ensure("alpha")
 
+    def record(self, *items: int, **data) -> None:
+        """What the last deploy put online: these items with the text they have now."""
+        path = self.db.parent / "runs" / "weekly" / STATE_NAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        state = State(path, publishing=True)
+        with ReviewStore(self.db) as store:
+            found = [store.get_item(item) for item in items]
+        texts = {key(item.kind, item.meeting_id): item.content_hash for item in found}
+        now = datetime.now().astimezone().isoformat()
+        state.data.update({"on_site": {"at": now, "items": texts}, **data})
+        state.save()
+
     def settle(self, state: str, reason: str = "") -> None:
+        """What the publish command does at its end; "done" means the site follows the desk."""
+        if state == "done":
+            with ReviewStore(self.db) as store:
+                self.record(*(item.id for item in store.list_items("published")))
         with ReviewStore(self.db) as store:
             for change in store.open_site_changes():
                 store.settle_site_change(change, state, reason)
@@ -87,6 +105,8 @@ def client(city):
 
 
 def act(client, city, item_id: int, action: str, **form) -> str:
+    with ReviewStore(city.db) as store:
+        form.setdefault("hash", store.get_item(item_id).content_hash)
     reply = client.post(
         f"/c/alpha/items/{item_id}/{action}", data={"token": city.app.state.hub.token, **form}
     )
@@ -99,7 +119,8 @@ def test_a_kill_starts_the_site_update_and_the_page_says_each_step(client, city)
     page = act(client, city, item, "kill")
     assert "Taking it off the site now." in page
     assert "Off the site." not in page and "stays off the site" not in page
-    assert "data-follow>" in page  # it follows the update by itself
+    # It follows the update by itself, at the item's own address: never by sending a press again.
+    assert f'data-follow="/c/alpha/items/{item}"' in page
 
     city.during = lambda: city.settle("done")
     city.tick()
@@ -327,3 +348,188 @@ def test_an_open_change_stays_visible_after_the_website_is_turned_off(client, ci
     city.desk.station.set_publish([])
     page = client.get(f"/c/alpha/items/{item}").text
     assert "NOT off the site: this desk has no website set up for the city" in page
+
+
+# ----- the text a person read is the text that goes out --------------------------------------
+
+
+def _change_text(city, item: int, words: str) -> None:
+    with ReviewStore(city.db) as store:
+        article = _article()
+        article["headline"] = words
+        store.update_content(item, article=article)
+
+
+def test_publish_refuses_a_text_that_changed_after_the_page_was_opened(client, city):
+    item = add_item(city.db, "Story", meeting_id="m1", article=_article())
+    page = client.get(f"/c/alpha/items/{item}").text
+    read = page.split('name="hash" value="', 1)[1].split('"', 1)[0]
+    _change_text(city, item, "Words nobody read")
+    form = {"token": city.app.state.hub.token, "hash": read}
+    reply = client.post(f"/c/alpha/items/{item}/publish", data=form)
+    assert reply.status_code == 409
+    assert "The text changed after you opened this page, so nothing was published" in reply.text
+    assert "Words nobody read" in reply.text
+    assert city.desk.store.get_item(item).status == "review"
+    # The page now shows the new text, so its own Publish button publishes that.
+    shown = reply.text.split('name="hash" value="', 1)[1].split('"', 1)[0]
+    assert client.post(f"/c/alpha/items/{item}/publish", data={**form, "hash": shown}).is_success
+    assert city.desk.store.get_item(item).status == "published"
+
+
+def test_a_page_that_does_not_say_what_it_showed_publishes_nothing(client, city):
+    item = add_item(city.db, "Story", meeting_id="m1")
+    for action in ("publish", "save"):
+        reply = client.post(
+            f"/c/alpha/items/{item}/{action}", data={"token": city.app.state.hub.token}
+        )
+        assert reply.status_code == 400 and "did not say which text" in reply.text
+    assert city.desk.store.get_item(item).status == "review"
+
+
+def test_a_save_from_a_second_tab_loses_neither_text(client, city):
+    item = add_item(city.db, "Story", meeting_id="m1", article=_article(), status="published")
+    page = client.get(f"/c/alpha/items/{item}?edit=1").text
+    read = page.split('name="hash" value="', 1)[1].split('"', 1)[0]
+    act(client, city, item, "save", headline="From tab one", dek="d")
+    reply = client.post(
+        f"/c/alpha/items/{item}/save",
+        data={"token": city.app.state.hub.token, "hash": read, "headline": "From tab two"},
+    )
+    assert reply.status_code == 409 and "nothing was saved" in reply.text
+    assert "From tab one" in reply.text and 'value="From tab two"' in reply.text
+    assert city.desk.store.get_item(item).headline == "From tab one"
+
+
+def test_an_error_page_never_follows_the_update(client, city):
+    """Reloading it would send the refused press again."""
+    item = add_item(city.db, "Story", meeting_id="m1", status="published")
+    act(client, city, item, "unpublish")
+    reply = client.post(
+        f"/c/alpha/items/{item}/unpublish", data={"token": city.app.state.hub.token}
+    )
+    assert reply.status_code == 400 and "Taking it off the site now." in reply.text
+    assert "data-follow" not in reply.text
+
+
+# ----- the line says what the site holds now --------------------------------------------------
+
+
+def _line(client, item: int) -> str:
+    page = client.get(f"/c/alpha/items/{item}").text
+    _, found, rest = page.partition("check-note site-line")
+    return rest.split("</p>", 1)[0] if found else ""
+
+
+def test_a_failure_clears_when_the_weekly_run_put_the_site_right(client, city):
+    item = add_item(city.db, "S1", meeting_id="m1", status="published")
+    city.record(item)
+    act(client, city, item, "kill")
+    city.code, city.during = 1, lambda: city.settle("failed", "Pages deploy failed")
+    city.tick()
+    assert "NOT off the site: Pages deploy failed" in _line(client, item)
+    city.record()  # the weekly run deployed a site without it
+    assert "Off the site." in _line(client, item)
+    assert "NOT off" not in client.get("/").text
+
+
+def test_on_the_site_is_not_said_when_the_weekly_run_left_it_out(client, city):
+    item = add_item(city.db, "S1", meeting_id="m1", status="published")
+    act(client, city, item, "publish")
+    city.during = lambda: city.settle("done")
+    city.tick()
+    assert "This version is on the site." in _line(client, item)
+    city.record()
+    assert _line(client, item) == ""
+
+
+def test_a_killed_item_that_came_back_says_so_and_kill_takes_it_off_again(client, city):
+    item = add_item(city.db, "S1", meeting_id="m1", status="published")
+    act(client, city, item, "kill")
+    city.during = lambda: city.settle("done")
+    city.tick()
+    city.record(item)
+    assert "NOT off the site: a later update put it back" in _line(client, item)
+    act(client, city, item, "kill")
+    assert "Taking it off the site now." in _line(client, item)
+
+
+def test_a_page_that_is_down_with_its_audio_still_up_is_not_off(client, city):
+    item = add_item(city.db, "S1", meeting_id="m1", status="published")
+    act(client, city, item, "kill")
+    city.during = lambda: city.settle("failed", "the page is down, but its audio is still online")
+    city.code = 1
+    city.tick()
+    city.record(names={"m1": ["ep1"]}, media_off=["ep1"])
+    assert "its audio is still online" in _line(client, item)
+    city.record(media_off=[])
+    assert "Off the site." in _line(client, item)
+
+
+def test_a_press_waits_for_the_run_that_is_going(client, city):
+    item = add_item(city.db, "S1", meeting_id="m1", status="published")
+    act(client, city, item, "kill")
+    seen = []
+
+    def during() -> None:
+        seen.append(_line(client, item))  # the update has not begun: something else holds it
+        with ReviewStore(city.db) as store:
+            store.start_site_changes(store.open_site_changes())
+        seen.append(_line(client, item))
+
+    city.during = during
+    city.tick()
+    assert "Waiting for the current run to finish, then it comes off." in seen[0]
+    assert "Taking it off the site now." in seen[1]
+
+
+# ----- lists ----------------------------------------------------------------------------------
+
+
+def test_the_lists_say_when_each_city_s_site_follows(client, city):
+    """Alpha updates its own site; Beta has none here and waits for its weekly run."""
+    beta = make_city(city.tmp_path / "cities", "beta", "Beta City") / "desk.db"
+    with ReviewStore(beta):
+        pass
+    city.app.state.hub.ensure("beta")
+    ours = add_item(city.db, "A", meeting_id="a", status="published")
+    theirs = add_item(beta, "B", meeting_id="b", status="published")
+    page = client.get("/published").text
+    confirm = page.split('data-verb="Kill"', 1)[1].split("data-busy", 1)[0]
+    assert "In Beta City, if it was on the site, it comes off with the next weekly run." in confirm
+    assert "in a minute or so" in confirm
+    assert "minute" not in client.get("/published?city=beta").text.split('data-verb="Kill"', 1)[1]
+
+    picks = [f"alpha:{ours}:published"]
+    with ReviewStore(beta) as store:
+        picks.append(f"beta:{theirs}:published:{store.get_item(theirs).content_hash[:16]}")
+    reply = press(client, city.app, "unpublish", picks, "published")
+    said = client.get(reply.headers["location"]).text.split('class="desk-flash"', 1)[1]
+    assert "The desk is updating the site." in said
+    assert "In Beta City, it comes off the site with the next weekly run." in said
+    held = client.get("/held").text
+    assert "Taking it off the site now." in row(held, "alpha", ours)
+    assert "comes off with the next weekly run" in row(held, "beta", theirs)
+    press(client, city.app, "kill", [picks[1].replace("published", "held")], "held")
+    killed = row(client.get("/killed").text, "beta", theirs)
+    assert "comes off with the next weekly run" in killed and "stays off" not in killed
+
+
+def test_the_held_list_shows_the_failed_check_beside_publish(client, city):
+    failed = {
+        "checks_passed": False,
+        "checks_note": "CHECK RESULT: FAIL\nheadline name: name 'X' is not in the cited claims",
+        "article": _article(),
+    }
+    item = add_item(city.db, "H", meeting_id="h", status="held", note="", **failed)
+    shown = row(client.get("/held").text, "alpha", item)
+    assert "You set it aside" in shown
+    assert "Failed an automatic check:" in shown and "X" in shown
+    assert "data-failed" in shown  # the question over a bulk Publish counts these
+
+
+def test_a_killed_item_is_not_told_that_publish_puts_it_on_the_site(client, city):
+    item = add_item(city.db, "K", meeting_id="k", status="killed")
+    page = client.get(f"/c/alpha/items/{item}").text
+    assert "Publish puts it on the site" not in page
+    assert "A killed item cannot be published" in page

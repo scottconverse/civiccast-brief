@@ -123,6 +123,8 @@ class CityScan:
     killed: list[DeskItem] = field(default_factory=list)
     held_history: dict[int, HistoryEntry] = field(default_factory=dict)
     site_lines: dict[int, plain.SiteLine] = field(default_factory=dict)
+    #: How a press reaches this city's readers (``DeskApp.reach``).
+    reach: str = "weekly"
     failed: bool = False
     error: str = ""
 
@@ -136,6 +138,7 @@ class HubItem:
     item: DeskItem
     held_entry: HistoryEntry | None = None
     site: plain.SiteLine | None = None
+    reach: str = "weekly"
 
     @property
     def headline(self) -> str:
@@ -534,6 +537,7 @@ class Hub:
             desk = self.desks.get(layout.slug)
             if desk is not None:
                 scan.site_lines = desk.app.state.desk.site_lines()
+                scan.reach = desk.app.state.desk.reach
         except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
             logger.warning("could not read desk for city %s: %s", layout.slug, exc)
             scan.review = []
@@ -601,7 +605,7 @@ class Hub:
     def waiting(self, scans: list[CityScan] | None = None) -> list[HubItem]:
         """Every waiting story in every city, newest ``updated_at`` first."""
         rows = [
-            HubItem(scan.slug, scan.name, item)
+            HubItem(scan.slug, scan.name, item, reach=scan.reach)
             for scan in (scans if scans is not None else self.snapshot())
             for item in scan.review
         ]
@@ -641,6 +645,7 @@ class Hub:
                     item,
                     scan.held_history.get(item.id),
                     scan.site_lines.get(item.id),
+                    scan.reach,
                 )
                 for item in items
             )
@@ -667,7 +672,9 @@ class Hub:
                 for row in found
                 if plain.held_kind(row.held_entry) == key
             ]
-        return [listing.ListRow(r.slug, r.city, r.item, r.held_entry, r.site) for r in found]
+        return [
+            listing.ListRow(r.slug, r.city, r.item, r.held_entry, r.site, r.reach) for r in found
+        ]
 
     def press_rows(self, view: str, city: str, tab: str) -> list[listing.ListRow]:
         """The rows of the list a press was made on, to find where to land afterwards."""

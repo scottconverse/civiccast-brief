@@ -364,12 +364,13 @@ class Station:
         self._set_retry_count(0)
         self._wake.set()
 
-    def updating(self) -> bool:
-        """A run is going, or a publish is about to start. A failed one waiting for its next try
-        does not count."""
+    def about_to_publish(self) -> bool:
+        """A publish is due within its short delay. A failed one waiting for its next try does
+        not count."""
         queued = self._publish_requested()
-        if queued is not None and queued <= self.clock():
-            return True
+        return queued is not None and queued <= self.clock()
+
+    def running(self) -> bool:
         with self._connect() as conn:
             row = conn.execute("SELECT 1 FROM station_runs WHERE status = 'running'").fetchone()
         return row is not None

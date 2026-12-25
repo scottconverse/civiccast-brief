@@ -58,6 +58,9 @@ def test_an_enabled_task_that_runs_this_very_script_makes_the_folder_live(action
 def test_any_other_folder_is_a_copy_and_the_reason_says_so(tasks):
     said = live_tasks.problem(SCRIPT, answers(*tasks))
     assert "no enabled scheduled task" in said and "weekly-boulder.ps1" in said
+    # Both ways this can happen, and what to do about each.
+    assert "turn it on in Task Scheduler" in said
+    assert "use the desk on that computer" in said
 
 
 @pytest.mark.parametrize(

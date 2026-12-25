@@ -238,21 +238,31 @@ The item says where it stands:
 | The desk says | Meaning |
 |---|---|
 | Taking it off the site now. / Putting this version on the site now. | The update has not finished. Readers may still see the old page. |
-| Off the site. / This version is on the site. | The deploy succeeded. |
+| Waiting for the current run to finish, then it comes off. / then this version goes on. | A manual run or the weekly run is using the city. The update starts when that run ends. |
+| Off the site. / This version is on the site. | The deploy succeeded, and the last deploy that worked still left it so. |
 | NOT off the site: *reason* / This version is NOT on the site: *reason* | It did not work. Today and the city's Problems list show it too. |
 
+The line follows the site, also when the weekly run changes it. A NOT off or NOT on line goes away
+once a later deploy put the site right. If a later update puts a killed item back, the line says so.
+
+Publish and Save put out the text you read. If the text changed after you opened the page, for
+example in another tab, the desk publishes or saves nothing, says so, and shows the new text. After a
+Save it also keeps what you typed.
+
 The desk tries a failed update again after 30 minutes, up to three times, and again when it
-restarts. Pressing any of these buttons also starts a new try. If the weekly run is publishing at
-that moment, the update waits for it to finish.
+restarts. Pressing any of these buttons also starts a new try.
 
 Once the site without the episode is deployed, the desk also removes that episode's audio, chapters
 and transcript from where readers get them. It keeps its own copy, so publishing the episode again
 puts everything back. Someone who has the audio file's direct address may still be able to play a
 cached copy for some hours, and a podcast app keeps what it already downloaded.
 
-A city with no website set up changes with its next weekly run, and the desk says that instead.
+A city with no website set up changes with its next weekly run, and the desk says that instead. When
+you tick stories of several cities, the question and the answer name the cities that wait.
 When a website is set up but this desk cannot update it now, the item page says so with the reason,
-and a press stays in sight as NOT off the site or NOT on the site.
+and a press stays in sight as NOT off the site or NOT on the site. One reason is that this computer has
+no enabled weekly task for the city. If the task was turned off, turn it on in Task Scheduler and
+press again. If the folder is an old copy, use the desk on the computer that runs the city now.
 
 Every button shows that it is working, and every page says what happened. The item's history
 lists every action.

@@ -32,7 +32,7 @@
 </div>
 {% set where = {"view": kind, "tab": tab, "city": city, "show": shown} %}
 {% set bulk = {"held": ["publish", "kill"], "published": ["unpublish", "kill"]}.get(kind) %}
-{% if rows and bulk %}{{ strip(kind, bulk, where) }}{% endif %}
+{% if rows and bulk %}{{ strip(kind, bulk, where, rows) }}{% endif %}
 {% if kind == "held" %}
   {% for section in held_sections %}
   <section class="held-section" aria-labelledby="held-{{ section.key }}-title">

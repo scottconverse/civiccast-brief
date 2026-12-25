@@ -61,8 +61,11 @@ def stage_item(
         )
 
 
-def redraft(store: ReviewStore, item_id: int, note: str, writer: Writer) -> ContentUpdate:
-    """Ask the writer for a new draft with the editor's note, and put it back in review."""
+def redraft(
+    store: ReviewStore, item_id: int, note: str, writer: Writer, *, site: str = ""
+) -> ContentUpdate:
+    """Ask the writer for a new draft with the editor's note, and put it back in review.
+    ``site`` is ``ReviewStore.update_content``'s."""
     note = str(note).strip()
     if not note:
         raise ReviewError("write a note for the writer: what should change?")
@@ -97,6 +100,7 @@ def redraft(store: ReviewStore, item_id: int, note: str, writer: Writer) -> Cont
         checks_passed=None if checks is None else bool(checks),
         checks_note=checks_note,
         expected_hash=item.content_hash,
+        site=site,
         **result,
     )
     if not update.changed:

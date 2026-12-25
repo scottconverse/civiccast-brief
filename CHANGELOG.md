@@ -58,6 +58,15 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   after updating.
 - The desk says "Taking it off the site now", then "Off the site" only after the deploy worked, or
   "NOT off the site" with the reason. A failed update is tried again, also after a desk restart.
+- That line follows the site when the weekly run changes it too: a failure goes away once the site is
+  right, and "This version is on the site" goes away when it no longer is. While another run is using
+  the city, the line says it is waiting for that run.
+- Publish and Save refuse when the text changed after the page was opened, and show the new text.
+- Lists and bulk presses say which cities change only with their next weekly run. The Held lists show
+  a failed check beside Publish, also on a story a person set aside.
+- A press and the note that the site must follow it are saved together, so a crash cannot lose one.
+- Two meetings of one body on one day keep their own page names, also when one meeting's files cannot
+  be read. A killed video's shared page comes off before the other video's audio is made.
 - Killing or unpublishing an episode also removes its audio, chapters and transcript from the public
   media storage. Publishing it again puts them back.
 - A killed page comes off the site before the audio of any new episode is made.

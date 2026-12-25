@@ -13,8 +13,9 @@ from pathlib import Path
 import pytest
 
 from civiccast_brief.file_lock import held
-from civiccast_brief.review.store import ReviewStore
+from civiccast_brief.review.store import ALWAYS, ReviewStore
 from civiccast_brief.station import app, deploy, live
+from civiccast_brief.weekly import on_site
 from civiccast_brief.weekly import run as W
 
 SECRET = "cfat_not_a_real_token_0123456789"
@@ -116,8 +117,7 @@ class City:
 
     def press(self, action: str, item=None) -> None:
         item = item or self.item
-        getattr(self.store, action)(item.id)
-        self.store.want_on_site(item.id)
+        getattr(self.store, action)(item.id, site=ALWAYS)
 
     def publish(self, target=TARGET, **kw) -> int:
         options = {
@@ -266,7 +266,7 @@ def test_media_an_episode_on_the_site_uses_is_never_removed(city):
 def _needs_audio(city, meeting_id: str):
     item = city.add(meeting_id)
     shutil.rmtree(city.work / meeting_id / "audio")
-    city.store.want_on_site(item.id)
+    city.store.publish(item.id, site=ALWAYS)
     return item
 
 
@@ -407,6 +407,186 @@ def test_a_copy_of_a_live_city_changes_nothing_and_says_why(city):
     assert city.publish(live_script=script, task_runner=enabled) == 0
 
 
+# ----- what the site holds now ----------------------------------------------------------------
+
+
+def _held_by_site(city) -> dict[str, str] | None:
+    return on_site.read(W.State(city.work / W.STATE_NAME).data, city.logs).items
+
+
+def _weekly_hand_over(city) -> None:
+    """The weekly run's own site step: it builds, and its script deploys later."""
+    steps = W.Steps(review=city._review, episode=city._episode, audio=city._audio, site=city._build)
+    W.locked_publish(W.Report(), steps, city.settings)
+
+
+def test_each_deploy_that_worked_is_what_the_site_holds(city):
+    assert _held_by_site(city) is None
+    city.publish()
+    text = city.item.content_hash
+    assert _held_by_site(city) == {"episode:council": text}
+    city.press("kill")
+    city.wrangler.fail = {"pages"}
+    city.publish()
+    assert _held_by_site(city) == {"episode:council": text}
+    city.wrangler.fail = set()
+    city.publish()
+    assert _held_by_site(city) == {}
+
+
+def test_a_weekly_script_counts_only_once_its_log_says_it_deployed(city):
+    city.publish()
+    first = _held_by_site(city)
+    city.press("hold")
+    log = _log(city, 3, "weekly run exit code 0")
+    _weekly_hand_over(city)
+    assert _held_by_site(city) == first
+    log.write_text("weekly run exit code 0\ndeploy exit code 1\n", encoding="utf-8")
+    assert _held_by_site(city) == first
+    log.write_text("weekly run exit code 0\ndeploy exit code 0\n", encoding="utf-8")
+    assert _held_by_site(city) == {}
+    # The next hand-over fails to deploy: what the last good one put online still counts.
+    city.press("publish")
+    _weekly_hand_over(city)
+    _log(city, 0.05, "weekly run exit code 0", "deploy exit code 1")
+    assert _held_by_site(city) == {}
+
+
+def test_a_windows_error_is_said_in_plain_words_and_kept_in_the_output(city, monkeypatch):
+    city.publish()
+    city.press("kill")
+
+    def in_use(*args):
+        raise PermissionError(13, "The process cannot access the file", "C:/x/index.html")
+
+    monkeypatch.setattr(live, "_deploy", in_use)
+    city.publish()
+    assert "another program may be using it" in city.change()[2]
+    assert "Errno" not in city.change()[2]
+    assert any("[Errno 13]" in line for line in city.said)
+
+
+# ----- meetings that share a day --------------------------------------------------------------
+
+BASE = "2026-11-11-longmont-board-of-education"
+
+
+@pytest.fixture
+def two_meetings(city):
+    """One board, one day: a Regular Meeting and a Study Session, both published."""
+    other = city.add("zstudy")
+    state = W.State(city.work / W.STATE_NAME)
+    for meeting, title in (("council", "Regular Meeting"), ("zstudy", "Study Session")):
+        _recap(city, meeting)
+        state.data["meetings"][meeting]["title"] = title
+    state.save()
+    assemble = city._episode
+
+    def named(argv) -> int:
+        argv = list(argv)
+        if argv[0] == "names":
+            return 0
+        item = json.loads((Path(argv[argv.index("--item") + 1]) / "item.json").read_text("utf-8"))
+        slug = argv[argv.index("--slug") + 1] if "--slug" in argv else BASE
+        city.names[item["meeting_id"]] = slug
+        return assemble(argv)
+
+    city._episode = named
+    assert city.publish() == 0
+    assert _pages(city) == {BASE: "council", f"{BASE}-study-session": "zstudy"}
+    return other
+
+
+def _recap(city, meeting: str) -> None:
+    recap = {"meeting_date": "November 11, 2026", "body": "Board of Education"}
+    (city.work / meeting / "recap.json").write_text(
+        json.dumps({**recap, "video_id": meeting}), encoding="utf-8"
+    )
+
+
+def _pages(city) -> dict[str, str]:
+    """Page name -> the meeting whose video it shows."""
+    files = city.site.episodes.glob("*.json")
+    return {f.stem: json.loads(f.read_text("utf-8"))["video_url"].rsplit("/", 1)[1] for f in files}
+
+
+def _edited(city, meeting: str) -> None:
+    state = W.State(city.work / W.STATE_NAME, publishing=True)
+    state.data["built_from"][meeting] = "older text"
+    state.save()
+
+
+@pytest.mark.parametrize("recap", ["missing", "unreadable"])
+def test_a_meeting_never_takes_the_page_of_one_whose_run_cannot_be_read(city, two_meetings, recap):
+    file = city.work / "council" / "recap.json"
+    file.unlink() if recap == "missing" else file.write_text("{half", encoding="utf-8")
+    _edited(city, "zstudy")
+    city.publish()
+    assert _pages(city) == {BASE: "council", f"{BASE}-study-session": "zstudy"}
+    # Not built before either: the first page of a second meeting stays off the other's name.
+    state = W.State(city.work / W.STATE_NAME, publishing=True)
+    state.data["built"].pop("zstudy")
+    state.save()
+    (city.site.episodes / f"{BASE}-study-session.json").unlink()
+    city.publish()
+    assert _pages(city) == {BASE: "council", f"{BASE}-study-session": "zstudy"}
+
+
+def test_a_meeting_keeps_its_page_name_while_the_other_is_off_the_desk(city, two_meetings):
+    city.press("hold")
+    city.publish()
+    _edited(city, "zstudy")
+    city.publish()
+    assert _pages(city) == {f"{BASE}-study-session": "zstudy"}
+    city.press("publish")
+    city.publish()
+    assert _pages(city) == {BASE: "council", f"{BASE}-study-session": "zstudy"}
+
+
+@pytest.fixture
+def two_videos(city):
+    """Two videos of one meeting share one page; the page holds the one returned first."""
+    other = city.add("second")
+    city.names = {"council": NAME, "second": NAME}
+    city.publish()
+    shown = _pages(city)[NAME]
+    return (other, "council") if shown == "second" else (city.item, "second")
+
+
+def test_a_killed_video_s_shared_page_is_down_before_the_other_s_audio_is_made(city, two_videos):
+    killed, stays = two_videos
+    shutil.rmtree(city.work / stays / "audio")
+    city.press("kill", killed)
+    assert city.publish() == 0
+    assert city.audio_starts == [set()]
+    assert city.change(killed) == ("off", "done", "")
+    assert _pages(city) == {NAME: stays}
+    assert city.wrangler.online == {NAME} and city.keys() == set(city.wrangler.media)
+
+
+def test_a_killed_video_s_shared_page_is_down_when_the_other_cannot_be_built(city, two_videos):
+    killed, stays = two_videos
+    shutil.rmtree(city.work / stays / "audio")
+    city._audio = lambda argv: 1
+    city.press("kill", killed)
+    assert city.publish() == 1  # the other video's failure is said
+    assert city.wrangler.online == set() and city.wrangler.media == {}
+    assert city.change(killed) == ("off", "done", "")
+
+
+def test_a_shared_page_that_still_shows_the_killed_video_is_never_called_off(
+    city, two_videos, monkeypatch
+):
+    killed, stays = two_videos
+    shutil.rmtree(city.work / stays / "audio")
+    city._audio = lambda argv: 1
+    monkeypatch.setattr(W, "_withdraw_page", lambda *args: None)
+    city.press("kill", killed)
+    city.publish()
+    assert city.change(killed) == ("off", "failed", f"the site still has its page episodes/{NAME}")
+    assert _held_by_site(city)[f"episode:{killed.meeting_id}"] == ""
+
+
 # ----- failures are said, never hidden -------------------------------------------------------
 
 
@@ -456,7 +636,7 @@ def test_a_failed_build_deploys_nothing_and_says_so(city):
 def test_another_item_s_failure_does_not_keep_a_killed_one_online(city):
     city.publish()
     bad = city.add("broken")
-    city.store.want_on_site(bad.id)
+    city.store.publish(bad.id, site=ALWAYS)
     city.broken = {"broken"}
     city.press("kill")
     assert city.publish() == 1  # the run says something failed

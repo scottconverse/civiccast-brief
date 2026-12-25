@@ -72,6 +72,8 @@ class ListRow:
     held_entry: HistoryEntry | None = None
     #: Where the story's last press stands on the public site, when it has one.
     site: SiteLine | None = None
+    #: How a press on it reaches readers (``DeskApp.reach``).
+    reach: str = "weekly"
     open: bool = False
     read_url: str = ""
     close_url: str = ""
@@ -125,7 +127,7 @@ def city_rows(slug: str, city: str, desk: Any) -> dict[str, list[ListRow]]:
                 continue
             history = store.history(item.id) if status == "held" else []
             entry = history[0] if history else None
-            out[status].append(ListRow(slug, city, item, entry, lines.get(item.id)))
+            out[status].append(ListRow(slug, city, item, entry, lines.get(item.id), desk.reach))
     return out
 
 
@@ -153,6 +155,9 @@ class Outcome:
     nothing_ticked: bool = False
     #: The press started a site update.
     updating: bool = False
+    #: Cities whose site follows with their next weekly run, and those it cannot follow for now.
+    weekly: list[str] = field(default_factory=list)
+    stuck: list[str] = field(default_factory=list)
 
     @property
     def message(self) -> str:
@@ -208,7 +213,7 @@ def run_batch(desk_for: Callable[[str], Any | None], action: str, picks: Sequenc
                     f"{PAST[action].lower()}. Nothing was changed."
                 )
                 continue
-            desk.run_action(action, item, {})
+            desk.run_action(action, item, {"hash": item.content_hash})
             if desk.changes_site(item):
                 changed[slug] = desk
             outcome.done.append(name)
@@ -218,11 +223,14 @@ def run_batch(desk_for: Callable[[str], Any | None], action: str, picks: Sequenc
             logger.exception("%s failed for %s", action, pick)
             outcome.failed.append(f"{name}: the desk could not do this. The server log has why.")
     for slug, desk in changed.items():
-        if desk.on_public_change is None:
-            continue
         try:
-            desk.on_public_change()
-            outcome.updating = outcome.updating or desk.goes_out_now
+            if desk.on_public_change is not None:
+                desk.on_public_change()
+            reach = desk.reach
+            if reach == "now":
+                outcome.updating = True
+            else:
+                (outcome.weekly if reach == "weekly" else outcome.stuck).append(desk.city_name)
         except Exception:
             logger.exception("could not queue the website update for %s", slug)
             outcome.failed.append(f"The website update for {slug} could not be queued.")

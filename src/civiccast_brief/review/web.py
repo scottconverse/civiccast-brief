@@ -73,9 +73,18 @@ from civiccast_brief.review import (
     weekly_summary,
 )
 from civiccast_brief.review.auth import SESSION_COOKIE, SESSION_SECONDS, AuthError, DeskAuth
-from civiccast_brief.review.store import STATUSES, DeskItem, ReviewError, ReviewStore
+from civiccast_brief.review.store import (
+    ALWAYS,
+    IF_PUBLIC,
+    STATUSES,
+    DeskItem,
+    ReviewError,
+    ReviewStore,
+    TextChanged,
+)
 from civiccast_brief.station.runner import WEEKDAYS, Station
-from civiccast_brief.weekly import rosterfill
+from civiccast_brief.weekly import on_site, rosterfill
+from civiccast_brief.weekly.on_site import OnSite
 
 logger = logging.getLogger(__name__)
 
@@ -191,6 +200,10 @@ def short_time(value: str | None) -> str:
 #: One answer for every city's desk in this program.
 LIVE_TASKS: Final = live_tasks.LiveTasks()
 NO_WEBSITE: Final = "this desk has no website set up for the city"
+TEXT_CHANGED: Final = (
+    "The text changed after you opened this page, so nothing was {what}. The new text is below. "
+    "Read it, then press again."
+)
 #: What a notice says about the site when this desk does not update it itself.
 WEEKLY_ONLY: Final = {
     "published": " It goes on the site with the next weekly run.",
@@ -350,16 +363,7 @@ class DeskApp:
             context.setdefault("hub_current", "cities")
             context.setdefault("sidebar", self.hub.menu())
         # The item's publish note names the city, without adding another lookup route.
-        city_name = ""
-        cities = context.get("cities")
-        if cities and self.current:
-            city_name = next((name for slug, name in cities if slug == self.current), "")
-        if not city_name and self.city_dir is not None:
-            try:
-                city_name = city_file.read_identity(self.city_dir).get("name", "")
-            except (OSError, ValueError):
-                city_name = ""
-        context.setdefault("city_name", city_name)
+        context.setdefault("city_name", self.city_name)
         html = self.templates.get_template(name).render(
             token=self.token,
             city_dir=self.city_dir,
@@ -368,6 +372,18 @@ class DeskApp:
             **context,
         )
         return HTMLResponse(html, status_code=status)
+
+    @property
+    def city_name(self) -> str:
+        cities = self.cities() if self.cities is not None else []
+        if name := next((name for slug, name in cities if slug == self.current), ""):
+            return name
+        if self.city_dir is None:
+            return ""
+        try:
+            return city_file.read_identity(self.city_dir).get("name", "")
+        except (OSError, ValueError):
+            return ""
 
     @property
     def goes_out_now(self) -> bool:
@@ -396,16 +412,48 @@ class DeskApp:
         if not self.tracks_site or self.station is None:
             return {}
         changes = self.store.site_changes()
+        if not changes:
+            return {}
         problem = self.site_problem
         if not problem and not self.station.publish_steps:
             problem = NO_WEBSITE
         if problem:
             changes = {key: change for key, change in changes.items() if change.state != "done"}
-        updating = (
-            any(change.state == "waiting" for change in changes.values())
-            and self.station.updating()
-        )
-        return {key: plain.site_line(change, updating, problem) for key, change in changes.items()}
+        running, about_to = self.station.running(), self.station.about_to_publish()
+        site = self.on_site()
+        lines: dict[int, plain.SiteLine] = {}
+        for key, change in changes.items():
+            going = ""
+            if running and change.state in ("waiting", "updating"):
+                going = "now" if change.state == "updating" else "after"
+            elif about_to and change.state in ("waiting", "updating"):
+                going = "now"
+            item = self.store.get_item(key)
+            if item and (line := plain.site_line(change, item, site, going, problem)):
+                lines[key] = line
+        return lines
+
+    def on_site(self) -> OnSite:
+        """What the city's public site holds now, as far as this computer knows."""
+        from civiccast_brief.weekly.run import STATE_NAME, State, StateError
+
+        if self.weekly_work is None:
+            return OnSite()
+        _, _, out = site_settings.build_folders(self.store.path)
+        try:
+            data = State(self.weekly_work / STATE_NAME).data
+            return on_site.read(data, out.parent / "logs")
+        except (StateError, OSError, ValueError, KeyError):
+            logger.exception("could not read what the site holds for %s", self.store.path)
+            return OnSite()
+
+    @property
+    def reach(self) -> str:
+        """How a press reaches readers: "now", with the next "weekly" run, or "stuck" while this
+        desk cannot update the site."""
+        if self.site_problem:
+            return "stuck"
+        return "now" if self.goes_out_now else "weekly"
 
     def site_sentence(self, item: DeskItem) -> str | None:
         """``item_notice``'s ``site`` for this item."""
@@ -432,6 +480,7 @@ class DeskApp:
         status: int = 200,
         shown: DeskItem | None = None,
         edit_open: bool = False,
+        text_changed: bool = False,
     ) -> HTMLResponse:
         hub_story: dict[str, Any] | None = None
         hub_current = {
@@ -487,6 +536,7 @@ class DeskApp:
             hub_current=hub_current,
             hide_city_context=True,
             has_writer=self.writer is not None,
+            text_changed=text_changed,
             publishes_now=self.goes_out_now,
             site_problem=self.site_problem.rstrip("."),
             site=self.site_lines().get(item.id),
@@ -536,12 +586,13 @@ class DeskApp:
         )
 
     def run_action(self, action: str, item: DeskItem, form: Mapping[str, str]) -> str:
-        """Do one press. When it changes what readers should see, record that for the site
-        update, which the caller then starts with ``on_public_change``."""
-        code = self._act(action, item, form)
-        if self.records_presses and self.changes_site(item):
-            self.store.want_on_site(item.id)
-        return code
+        """Do one press. When it changes what readers should see, that is recorded with it for
+        the site update, which the caller then starts with ``on_public_change``."""
+        site = ""
+        if self.records_presses:
+            line = self.site_lines().get(item.id)
+            site = ALWAYS if line is not None and line.state != "done" else IF_PUBLIC
+        return self._act(action, item, form, site)
 
     def changes_site(self, before: DeskItem) -> bool:
         """True when a press on an item leaves the public site to be updated: readers saw it, or
@@ -552,12 +603,16 @@ class DeskApp:
         change = self.store.site_change(before.id) if self.tracks_site else None
         return change is not None and change.state != "done"
 
-    def _act(self, action: str, item: DeskItem, form: Mapping[str, str]) -> str:
+    def _act(self, action: str, item: DeskItem, form: Mapping[str, str], site: str) -> str:
         note = str(form.get("note", "")).strip()
+        read = str(form.get("hash", ""))
+        if action in ("save", "publish") and not read:
+            raise ReviewError("the page did not say which text it showed; read it here first")
         if action == "save":
+            saving = {"expected_hash": read, "republish": True, "site": site}
             if item.kind == "article":
                 update = self.store.update_content(
-                    item.id, article=article_from_form(item.article or {}, form)
+                    item.id, article=article_from_form(item.article or {}, form), **saving
                 )
             else:
                 speakers = {
@@ -571,34 +626,35 @@ class DeskApp:
                     speakers=speakers,
                     recap=item.recap,
                     script=form.get("script", item.script),
+                    **saving,
                 )
             if not update.changed:
                 return "saved_unchanged"
             if update.previous_status == "published":
                 # Publish is immediate: an edit to what went out goes out too.
-                self.store.publish(item.id, by="editor (edited)")
                 return "saved_published"
             return "saved_review" if update.previous_status == "review" else "saved_reset"
         if action == "publish":
-            return "published" if self.store.publish(item.id) else "already_published"
+            done = self.store.publish(item.id, expected_hash=read, site=site)
+            return "published" if done else "already_published"
         if action == "unpublish":
             if item.status != "published":
                 raise ReviewError(
                     f"only a published item can be unpublished; this one is {item.status}"
                 )
-            self.store.hold(item.id, note or "unpublished")
+            self.store.hold(item.id, note or "unpublished", site=site)
             return "unpublished"
         if action == "hold":
-            return "held" if self.store.hold(item.id, note) else "already_held"
+            return "held" if self.store.hold(item.id, note, site=site) else "already_held"
         if action == "kill":
-            return "killed" if self.store.kill(item.id, note) else "already_killed"
+            return "killed" if self.store.kill(item.id, note, site=site) else "already_killed"
         if action == "redraft":
             if self.writer is None:
                 raise ReviewError(
                     "Redraft is not available on this desk. Edit the text by hand instead."
                 )
             try:
-                desk.redraft(self.store, item.id, note, self.writer)
+                desk.redraft(self.store, item.id, note, self.writer, site=site)
             except ReviewError:
                 raise
             except Exception as exc:
@@ -1462,6 +1518,17 @@ def make_desk_app(
             before_waiting = state.hub.waiting()
         try:
             code = state.run_action(action, item, form)
+        except TextChanged:
+            fresh = store.get_item(item_id) or item
+            what = "saved" if action == "save" else "published"
+            return state.item_page(
+                fresh,
+                notice=(TEXT_CHANGED.format(what=what), True),
+                status=409,
+                shown=state.shown_after_error(action, fresh, form),
+                edit_open=action == "save",
+                text_changed=True,
+            )
         except ReviewError as exc:
             fresh = store.get_item(item_id) or item
             return state.item_page(

@@ -362,7 +362,9 @@ def test_publishing_or_killing_a_public_item_queues_a_publish_and_the_page_says_
     client.post(f"/desk/items/{draft.id}/hold", data={"token": token, "note": "later"})
     assert s.status().publish_at is None
 
-    client.post(f"/desk/items/{draft.id}/publish", data={"token": token})
+    client.post(
+        f"/desk/items/{draft.id}/publish", data={"token": token, "hash": draft.content_hash}
+    )
     assert s.status().publish_at == WED_NOON + DELAY
     page = client.get("/desk/runs").text
     assert "Queued" in page
@@ -416,6 +418,7 @@ def test_the_control_room_shows_a_failed_run_and_an_edit_queues_a_publish(desk):
         f"/desk/items/{item.id}/save",
         data={
             "token": token,
+            "hash": item.content_hash,
             "recap": "Recap, fixed.",
             "script": "[S1] Script, fixed.",
             "speaker:voice 01": "unknown",

@@ -104,6 +104,8 @@ from civiccast_brief.weekly.find import (
     Found,
     youtube_link,
 )
+from civiccast_brief.weekly.on_site import deployed
+from civiccast_brief.weekly.on_site import key as on_site_key
 from civiccast_brief.weekly.worker import AUDIO, CAPTIONS, WorkerFolder, audio_key
 
 Main = Callable[[Sequence[str]], int]
@@ -120,6 +122,8 @@ PUBLISH_KEYS = (
     "stories_from",
     "media_off",
     "handed_over",
+    "handed_items",
+    "on_site",
 )
 ROUNDUP_RETRY_DAYS = 21
 ROUNDUP_MAX_ATTEMPTS = 3
@@ -1330,6 +1334,17 @@ def _needs_new_id(built: dict[str, str], ids: dict[str, str], meeting_id: str) -
     )
 
 
+def _story_ids(items: list[tuple[Path, dict[str, Any]]], site: Site) -> dict[str, str]:
+    """Meeting id -> the page id its published story has on the site now."""
+    ids: dict[str, str] = {}
+    for _path, meta in items:
+        meeting_id = str(meta.get("meeting_id") or "")
+        file = site.episodes / STORIES_DIR / f"{slug(meeting_id)}.json"
+        if meta.get("kind") == "article" and meta.get("status") == "published" and file.is_file():
+            ids[meeting_id] = _file_id(file)
+    return ids
+
+
 def _same_day_ids(
     items: list[tuple[Path, dict[str, Any]]],
     runs: dict[str, dict[str, Any]],
@@ -1349,8 +1364,17 @@ def _same_day_ids(
     The meeting that keeps the plain id is the one already built (the state's ``built`` map says
     which file each meeting's episode went to), else the first by video id: the same answer on
     every run, whatever order the desk lists them in. An id a meeting already has is kept, so a
-    later run does not move a page that is already on the site."""
+    later run does not move a page that is already on the site, also while the other meeting is
+    off the desk. A published meeting whose run cannot be read now keeps its page too: no other
+    meeting may take that id."""
     found: dict[str, list[tuple[str, str, str]]] = {}
+    #: The ids of published meetings that are not placed below.
+    unplaced = {
+        meeting_id: built[meeting_id]
+        for _path, meta in items
+        if meta.get("status") == "published"
+        and (meeting_id := str(meta.get("meeting_id") or "")) in built
+    }
     for _path, meta in items:
         if meta.get("kind") not in ("episode", "article") or meta.get("status") != "published":
             continue
@@ -1386,6 +1410,7 @@ def _same_day_ids(
             )
         except ValueError:
             continue
+        unplaced.pop(meeting_id, None)
         found.setdefault(base, []).append(
             (
                 meeting_id,
@@ -1395,17 +1420,15 @@ def _same_day_ids(
         )
 
     plan: dict[str, str] = {}
+    reserved = set(unplaced.values())
     for base, meetings in found.items():
-        if len(meetings) < 2:
-            continue
         meetings.sort(key=lambda m: m[0])
         # One title is one meeting, however many videos it was uploaded as.
         by_title: dict[str, list[tuple[str, str, str]]] = {}
         for meeting in meetings:
             key = " ".join(meeting[1].lower().split())
             by_title.setdefault(key, []).append(meeting)
-        if len(by_title) < 2:
-            continue
+        alone = len(by_title) < 2
         one_per_meeting = [members[0] for members in by_title.values()]
         one_per_meeting.sort(key=lambda m: m[0])
         wanted: dict[str, str] = {}
@@ -1417,26 +1440,31 @@ def _same_day_ids(
             if (
                 name is not None
                 and len(name) <= SLUG_MAX_LENGTH
-                and name in (base, f"{base}-{suffix}")
+                and name in _names_for(base, suffix, meeting_id)
                 and name not in wanted.values()
             ):
                 wanted[meeting_id] = name
         for meeting_id, _title, suffix in one_per_meeting:
             if meeting_id in wanted:
                 continue
-            candidate = fit_episode_id(
-                base if base not in wanted.values() else f"{base}-{suffix}", meeting_id
-            )
-            if candidate in wanted.values():  # two titles whose words came out the same
-                candidate = fit_episode_id(
-                    f"{base}-{meeting_suffix('', '', meeting_id)}", meeting_id
-                )
-            wanted[meeting_id] = candidate
+            # The last name is for two titles whose words came out the same.
+            taken = reserved | set(wanted.values())
+            names = _names_for(base, suffix, meeting_id)
+            wanted[meeting_id] = next((name for name in names if name not in taken), names[-1])
+        if alone and set(wanted.values()) == {base}:
+            continue  # the name it gets anyway
         for members in by_title.values():
             name = wanted[members[0][0]]
             for meeting_id, _title, _suffix in members:
                 plan[meeting_id] = name
     return plan
+
+
+def _names_for(base: str, suffix: str, meeting_id: str) -> list[str]:
+    """The page ids a meeting can have, the first choice first."""
+    by_video = meeting_suffix("", "", meeting_id)
+    names = (base, f"{base}-{suffix}", f"{base}-{by_video}")
+    return [fit_episode_id(name, meeting_id) for name in names]
 
 
 def _publish_stories(
@@ -1655,7 +1683,8 @@ def pages_left(state: State, site: Site, kind: str, meeting_id: str) -> list[str
     """The pages of the built site that still show an item the desk withdrew.
 
     This looks at what was built, not at what the state says, and at every name the meeting ever
-    had. A page that another published meeting uses is that meeting's."""
+    had. Another published meeting may use the same page name (two videos of one meeting): that
+    page is this meeting's only while it still holds this meeting's video."""
     videos = _meeting_videos(state, [meeting_id])
     if kind == "article":
         section, sources = STORIES_DIR, site.episodes / STORIES_DIR
@@ -1666,14 +1695,34 @@ def pages_left(state: State, site: Site, kind: str, meeting_id: str) -> list[str
         section, sources = "episodes", site.episodes
         built = state.data.get("built", {})
         taken = {name for other, name in built.items() if other != meeting_id}
+        videos -= _meeting_videos(state, set(built) - {meeting_id})
     names = set(state.data.get("names", {}).get(meeting_id, []))
     left = []
     for page in sorted((site.out / section).glob("*/index.html")):
         name = page.parent.name
         video = _episode_video(sources / f"{name}.json") if kind == "episode" else ""
-        if name not in taken and (name in names or (video and video in videos)):
+        if (video and video in videos) or (name in names and name not in taken):
             left.append(f"{section}/{name}")
     return left
+
+
+def site_items(state: State, site: Site, store: ReviewStore) -> dict[str, str]:
+    """Every item in the site as built now, with the hash of its desk text, or "" for a page that
+    is still there though its item was withdrawn (``weekly/on_site.py``)."""
+    built = state.data.get("built", {})
+    found = [("episode", meeting_id) for meeting_id in built]
+    found += [("article", m) for m in (*state.data.get("stories_from", {}), *built)]
+    texts = {on_site_key(*item): in_build(state, site, *item) for item in found}
+    items = {name: text for name, text in texts.items() if text is not None}
+    for change in store.open_site_changes():
+        item = store.get_item(change.item_id)
+        if (
+            item is not None
+            and item.status != "published"
+            and pages_left(state, site, item.kind, item.meeting_id)
+        ):
+            items.setdefault(on_site_key(item.kind, item.meeting_id), "")
+    return items
 
 
 def _episode_id(path: Path) -> str:
@@ -1763,10 +1812,14 @@ def _drop_unpublished_episodes(
         built_from.pop(meeting_id, None)
         if name in keep:
             # Two videos of one meeting share the name, and the file may hold the killed one's
-            # episode: build the published one again over it.
-            for other, other_name in built.items():
-                if other_name == name:
-                    built_from.pop(other, None)
+            # episode: build the published one again over it. Until that is done, which can wait
+            # for audio, the killed one's page and media must not stay up.
+            others = [other for other, other_name in built.items() if other_name == name]
+            for other in others:
+                built_from.pop(other, None)
+            shown = _episode_video(site.episodes / f"{name}.json")
+            if not shown or shown not in _meeting_videos(state, others):
+                _withdraw_page(site, state, name, keep_media)
             log.append((f"{meeting_id}: no longer published; episode {name} is built again", False))
             continue
         _withdraw_page(site, state, name, keep_media)
@@ -1927,7 +1980,7 @@ def publish(
             audio_config = voices.write_audio_config(settings.work / "audio-config.json", spoken)
         except (voices.VoicesError, OSError) as exc:
             raise StepFailed(f"voices: {exc}") from exc
-    ids = _same_day_ids(items, runs, built, site.slug)
+    ids = _same_day_ids(items, runs, {**_story_ids(items, site), **built}, site.slug)
     before = dict(built)
     for path, meta in items:
         meeting_id = str(meta.get("meeting_id"))
@@ -2016,7 +2069,8 @@ def publish(
                     raise
                 # Lafayette, Dec 24 2026: an editor published a roundup story that fails the
                 # check, assemble refused it, and the finished audio never reached the site.
-                # The check stands; the audio goes on without the story.
+                # A person's Publish now has the last word on that check, but a story can still be
+                # refused, so the audio goes on without it.
                 _call(steps.episode, argv, "episode assemble")
                 story_left_out = True
             episode = json.loads(out.read_text(encoding="utf-8"))
@@ -2377,11 +2431,17 @@ def locked_publish(
     """The site steps for a run whose caller uploads and deploys after this process ends.
 
     The city scripts deploy in PowerShell, outside the lock. ``handed_over`` tells the desk's own
-    publish to wait for that too; it is written before the lock is freed."""
+    publish to wait for that too; it is written before the lock is freed. ``handed_items`` is
+    what readers get if that deploy works (weekly/on_site.py)."""
+    assert settings.site is not None
     waiting = "site: waiting for the desk to finish publishing"
     with held(publish_lock(settings.db), who="site", waiting=waiting):
         state = State(settings.work / STATE_NAME, publishing=True)
         _publish_into(report, steps, settings, state, published)
+        # What an earlier script deployed is kept before this hand-over takes its place.
+        state.data["on_site"] = deployed(state.data, settings.site.out.parent / "logs")
+        with ReviewStore(settings.db) as store:
+            state.data["handed_items"] = site_items(state, settings.site, store)
         state.data["handed_over"] = datetime.now().astimezone().isoformat()
         state.save()
 

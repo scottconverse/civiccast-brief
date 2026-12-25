@@ -58,8 +58,9 @@ def _verdict(script: Path, actions: list[str]) -> str:
     if any(whole_path.search(_plain(action)) for action in actions):
         return ""
     return (
-        f"this computer has no enabled scheduled task that runs {script}, "
-        "so this folder looks like a copy of a city that runs elsewhere"
+        f"this computer has no enabled scheduled task that runs {script}. If the city's weekly "
+        "task was turned off here, turn it on in Task Scheduler and press again. If this folder "
+        "is an old copy of a city that now runs on another computer, use the desk on that computer"
     )
 
 

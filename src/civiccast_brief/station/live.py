@@ -19,6 +19,7 @@ any new episode's audio is made after it, in a second update.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -47,6 +48,7 @@ from civiccast_brief.weekly.run import (
     pages_left,
     publish_lock,
     publish_site,
+    site_items,
     slug,
 )
 
@@ -55,7 +57,12 @@ SILENT: Final = timedelta(minutes=60)
 #: How soon after its Python part frees the lock a city script has written its exit line.
 HAND_OVER: Final = timedelta(seconds=30)
 POLL_S: Final = 10.0
-MAX_REASON_CHARS: Final = 300
+SYSTEM_ERROR: Final = re.compile(r"(?:\w*Error: )?\[(?:WinError|Errno) -?\d+\].*")
+FILE_TROUBLE: Final = (
+    "a file could not be read or written; another program may be using it. "
+    "The Weekly job page has the details"
+)
+MAX_REASON_CHARS: Final = 500
 
 Say = Callable[[str], None]
 
@@ -114,6 +121,7 @@ def _update(
     withdrawn or no audio is to be made."""
     # Read before the export: a press made after this stays open for the next run.
     changes = store.open_site_changes()
+    store.start_site_changes(changes)
     withdrawn = [change for change in changes if change.wanted == "off"]
     items = [store.get_item(change.item_id) for change in withdrawn]
     settings = replace(
@@ -161,6 +169,9 @@ def _publish(
         _fail(store, changes, str(exc))
         return 1, False
     state = State(settings.work / STATE_NAME, publishing=True)
+    now = datetime.now(UTC).isoformat()
+    state.data["on_site"] = {"at": now, "items": site_items(state, settings.site, store)}
+    state.save()
     media_problem = _remove_media(settings.site, state, target, say, wrangler)
     failed = report.failed
     for change in changes:
@@ -226,7 +237,11 @@ def _remove_media(
 
     A name leaves ``media_off`` only when its files are gone, so a failed removal is tried again
     by the next run. A name that is on the site again is only taken off the list."""
-    in_use = set(state.data.get("built", {}).values())
+    in_use = {
+        name
+        for name in state.data.get("built", {}).values()
+        if (site.episodes / f"{name}.json").is_file()
+    }
     names: list[str] = state.data.get("media_off", [])
     tools = {key: value for key, value in wrangler.items() if key != "head"}
     try:
@@ -291,4 +306,6 @@ def _fail(store: ReviewStore, changes: list[SiteChange], reason: str) -> None:
 
 
 def _short(reason: str) -> str:
-    return " ".join(reason.split())[:MAX_REASON_CHARS]
+    """The reason in one line, with plain words in place of a raw Windows error. The raw one is
+    in the run's output."""
+    return SYSTEM_ERROR.sub(FILE_TROUBLE, " ".join(reason.split()))[:MAX_REASON_CHARS]

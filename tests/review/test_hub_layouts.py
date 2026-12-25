@@ -297,7 +297,7 @@ def test_weekly_layout_keeps_editor_publish_working_and_its_schedule_off(tmp_pat
         item = desk.store.list_items("review")[0]
         reply = client.post(
             f"/c/longmont/items/{item.id}/publish",
-            data={"token": desk.app.state.desk.token},
+            data={"token": desk.app.state.desk.token, "hash": item.content_hash},
             follow_redirects=False,
         )
         assert reply.status_code == 303, reply.text

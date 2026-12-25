@@ -37,9 +37,15 @@ KINDS: Final = ("episode", "article")
 STATUSES: Final = ("review", "held", "killed", "published")
 UNKNOWN_SPEAKER: Final = "unknown"
 SCHEMA_VERSION: Final = 2
-#: ``published_by`` values the software writes itself; any other name is a person's press.
-AUTO_PUBLISHER: Final = "auto-publish"
 PRODUCER_SCREEN: Final = "producer screen (approved before the desk)"
+#: The ``published_by`` values the desk writes for a person's press: Publish, and Save on a
+#: published item. Live databases also hold names that programs and repairs wrote.
+EDITOR: Final = "editor"
+EDITOR_EDITED: Final = "editor (edited)"
+#: When a press is recorded for the public site: if readers saw the item or should now, or always
+#: (an earlier press on it has not reached the site yet).
+IF_PUBLIC: Final = "if public"
+ALWAYS: Final = "always"
 #: Old producer-screen status -> desk status.
 MIGRATED_STATUS: Final = {"draft": "review", "approved": "published", "rejected": "killed"}
 
@@ -86,7 +92,7 @@ CREATE TABLE IF NOT EXISTS site_changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     item_id INTEGER NOT NULL UNIQUE REFERENCES items(id),
     wanted TEXT NOT NULL CHECK (wanted IN ('on', 'off')),
-    state TEXT NOT NULL CHECK (state IN ('waiting', 'done', 'failed')),
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'updating', 'done', 'failed')),
     reason TEXT NOT NULL DEFAULT ''
 );
 """
@@ -140,6 +146,10 @@ def _system_held(conn: sqlite3.Connection, item: DeskItem) -> bool:
         (item.id,),
     ).fetchone()
     return item.status == "held" and row is not None and row["note"].startswith(DID_NOT_RUN)
+
+
+class TextChanged(ReviewError):
+    """The item no longer has the text the person read."""
 
 
 def _text(value: str) -> str:
@@ -204,9 +214,8 @@ def _canonical(payload: Mapping[str, Any]) -> str:
 
 
 def published_by_person(published_by: str | None) -> bool:
-    """True when the publish record names a person, not the weekly run or the old screen."""
-    by = str(published_by or "").strip()
-    return bool(by) and by != PRODUCER_SCREEN and not by.startswith(AUTO_PUBLISHER)
+    """True when a person pressed Publish or Save on the desk for this text."""
+    return published_by in (EDITOR, EDITOR_EDITED)
 
 
 def compute_content_hash(
@@ -610,8 +619,13 @@ class ReviewStore:
         checks_passed: bool | None = None,
         checks_note: str = "",
         expected_hash: str | None = None,
+        republish: bool = False,
+        site: str = "",
     ) -> ContentUpdate:
         """Save new content. Any change sends the item back to review and clears publishing.
+
+        With ``republish``, a change to a published item is published again in the same step, as
+        a person's edit. ``site`` records the press for the public site (``IF_PUBLIC``, ``ALWAYS``).
 
         The check result and its report are replaced too: a new text has not been through the
         old text's check. Fields left as None keep their value. ``expected_hash`` refuses the save if the item
@@ -620,7 +634,7 @@ class ReviewStore:
         with self._connect(write=True) as conn:
             old = self._load(conn, item_id)
             if expected_hash is not None and expected_hash != old.content_hash:
-                raise ReviewError("the item changed while this ran; open it again and retry")
+                raise TextChanged("the item changed while this ran; open it again and retry")
             if old.kind == "article":
                 if speakers is not None or recap is not None or script is not None:
                     raise ReviewError("an article has no speakers, recap or script")
@@ -644,6 +658,7 @@ class ReviewStore:
                 **new_values,
             )
             if new_hash == old.content_hash:
+                self._record_for_site(conn, old, site)
                 return ContentUpdate(changed=False, previous_status=old.status, status=old.status)
             conn.execute(
                 "UPDATE items SET speakers = ?, recap = ?, script = ?, article = ?,"
@@ -663,7 +678,12 @@ class ReviewStore:
                 ),
             )
             self._log(conn, item_id, action, "review", str(note))
-        return ContentUpdate(changed=True, previous_status=old.status, status="review")
+            status = "review"
+            if republish and old.status == "published":
+                self._publish(conn, self._load(conn, item_id), by=EDITOR_EDITED)
+                status = "published"
+            self._record_for_site(conn, old, site)
+        return ContentUpdate(changed=True, previous_status=old.status, status=status)
 
     # ----- state changes --------------------------------------------------------------------
 
@@ -865,27 +885,37 @@ class ReviewStore:
         self._log(conn, item.id, "published", "published", by)
 
     def publish(
-        self, item_id: int, *, by: str = "editor", expected_hash: str | None = None
+        self,
+        item_id: int,
+        *,
+        by: str = EDITOR,
+        expected_hash: str | None = None,
+        site: str = "",
     ) -> bool:
         """Publish the content, optionally requiring a match with the reviewed hash."""
         with self._connect(write=True) as conn:
             item = self._load(conn, item_id)
             if expected_hash is not None and item.content_hash != expected_hash:
-                raise ReviewError("the item changed before publication; review it again")
+                raise TextChanged("the item changed before publication; review it again")
             if item.status == "killed":
                 raise ReviewError("a killed item cannot be published; edit or redraft it first")
             if item.status == "published" and item.published_hash == item.content_hash:
+                self._record_for_site(conn, item, site)
                 return False
             self._publish(conn, item, by=by)
+            self._record_for_site(conn, item, site)
         return True
 
-    def _set_status(self, item_id: int, status: str, action: str, note: str) -> bool:
+    def _set_status(
+        self, item_id: int, status: str, action: str, note: str, site: str = ""
+    ) -> bool:
         with self._connect(write=True) as conn:
             item = self._load(conn, item_id)
             # An editor's hold on a story the system holds is a new fact: it is recorded, and
             # it stops every automatic retry.
             over_system = status == "held" and _system_held(conn, item)
             if item.status == status and not over_system:
+                self._record_for_site(conn, item, site)
                 return False
             if over_system and not note:
                 conn.execute("UPDATE items SET note = '' WHERE id = ?", (item_id,))
@@ -896,29 +926,39 @@ class ReviewStore:
                 (status, note, note, _now(), item_id),
             )
             self._log(conn, item_id, action, status, note)
+            self._record_for_site(conn, item, site)
         return True
 
-    def hold(self, item_id: int, note: str = "") -> bool:
+    def hold(self, item_id: int, note: str = "", *, site: str = "") -> bool:
         """Set the item aside. A published item is unpublished. False if already held."""
-        return self._set_status(item_id, "held", "held", str(note))
+        return self._set_status(item_id, "held", "held", str(note), site)
 
-    def kill(self, item_id: int, note: str = "") -> bool:
+    def kill(self, item_id: int, note: str = "", *, site: str = "") -> bool:
         """The item will not run. A published item is unpublished. False if already killed."""
-        return self._set_status(item_id, "killed", "killed", str(note))
+        return self._set_status(item_id, "killed", "killed", str(note), site)
 
     # ----- the public site ------------------------------------------------------------------
 
-    def want_on_site(self, item_id: int) -> None:
-        """Record that the public site must follow the item's state now.
+    def _record_for_site(self, conn: sqlite3.Connection, before: DeskItem, site: str) -> None:
+        """Record that the public site must follow the item's state now, in the same transaction
+        as the press itself: a crash between the two would forget a takedown.
 
         It replaces the item's earlier press under a new id, so a publish run already going
         cannot settle this one."""
-        with self._connect(write=True) as conn:
-            wanted = "on" if self._load(conn, item_id).status == "published" else "off"
+        after = self._load(conn, before.id).status
+        if site == ALWAYS or (site == IF_PUBLIC and "published" in (before.status, after)):
             conn.execute(
                 "INSERT OR REPLACE INTO site_changes (item_id, wanted, state)"
                 " VALUES (?, ?, 'waiting')",
-                (item_id, wanted),
+                (before.id, "on" if after == "published" else "off"),
+            )
+
+    def start_site_changes(self, changes: list[SiteChange]) -> None:
+        """Mark the presses an update works on now; a later one waits for the next update."""
+        with self._connect(write=True) as conn:
+            conn.executemany(
+                "UPDATE site_changes SET state = 'updating' WHERE id = ? AND state = 'waiting'",
+                [(change.id,) for change in changes],
             )
 
     def settle_site_change(self, change: SiteChange, state: str, reason: str = "") -> None:

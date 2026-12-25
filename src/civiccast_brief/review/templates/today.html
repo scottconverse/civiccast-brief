@@ -27,7 +27,7 @@
 {% endif %}
 {% if waiting %}
 {% set where = {"view": "today"} %}
-{{ strip("today", ["publish", "hold", "kill"], where) }}
+{{ strip("today", ["publish", "hold", "kill"], where, waiting) }}
 <ol class="story-list" aria-label="Stories waiting for review">
   {% for row in waiting %}
   {{ story_row(row, "today", where, is_next=loop.first) }}

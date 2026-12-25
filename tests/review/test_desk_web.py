@@ -68,7 +68,10 @@ def test_item_buttons_each_end_on_a_page_that_says_what_happened(store):
     t = token(client)
 
     def press(action, **data):
-        response = client.post(f"/items/{item.id}/{action}", data={"token": t, **data})
+        read = store.get_item(item.id).content_hash
+        response = client.post(
+            f"/items/{item.id}/{action}", data={"token": t, "hash": read, **data}
+        )
         assert response.status_code == 200, response.text
         return response.text
 
@@ -76,7 +79,7 @@ def test_item_buttons_each_end_on_a_page_that_says_what_happened(store):
     assert "Already published" in press("publish")
     assert "Held." in press("hold")
     assert "Killed." in press("kill")
-    refused = client.post(f"/items/{item.id}/publish", data={"token": t})
+    refused = client.post(f"/items/{item.id}/publish", data={"token": t, "hash": item.content_hash})
     assert refused.status_code == 400 and "Not done: a killed item" in refused.text
     saved = press(
         "save",
@@ -236,6 +239,7 @@ def test_an_article_is_edited_on_its_page(store, article):
         f"/items/{item.id}/save",
         data={
             "token": token(client),
+            "hash": item.content_hash,
             "headline": "Budget passes",
             "dek": "6-1",
             "s0_heading": "Vote",
@@ -247,7 +251,13 @@ def test_an_article_is_edited_on_its_page(store, article):
     assert saved["headline"] == "Budget passes"
     assert saved["sections"][0]["paragraphs"][0] == {"text": "It passed\n6-1.", "cites": ["c1"]}
     bad = client.post(
-        f"/items/{item.id}/save", data={"token": token(client), "headline": " ", "s0_p0": "x"}
+        f"/items/{item.id}/save",
+        data={
+            "token": token(client),
+            "hash": store.get_item(item.id).content_hash,
+            "headline": " ",
+            "s0_p0": "x",
+        },
     )
     assert bad.status_code == 400 and "needs a headline" in bad.text
 
@@ -539,6 +549,7 @@ def test_an_edit_to_a_published_item_stays_published_and_unpublish_takes_it_off(
         f"/items/{item.id}/save",
         data={
             "token": t,
+            "hash": item.content_hash,
             "recap": "Recap, fixed.",
             "script": "[S1] Script, fixed.",
             "speaker:voice 01": "unknown",
@@ -575,6 +586,7 @@ def test_a_recap_change_cannot_be_saved_so_the_export_still_matches_the_run(stor
         f"/items/{item.id}/save",
         data={
             "token": token(client),
+            "hash": item.content_hash,
             "recap": "A recap the run never wrote.",
             "script": "[S1] Script.",
             "speaker:voice 01": "unknown",

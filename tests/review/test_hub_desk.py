@@ -288,6 +288,11 @@ def test_a_city_whose_desk_was_not_opened_is_counted_without_loading_it(tmp_path
         assert {slug: desk.station.started for slug, desk in hub.desks.items()} == before_starts
 
 
+def shown_hash(app, slug: str, item_id: int) -> str:
+    """What the page's hidden field holds: the hash of the text it shows."""
+    return app.state.hub.ensure(slug).store.get_item(item_id).content_hash
+
+
 @pytest.mark.parametrize(
     ("action", "code", "label"),
     [("publish", "published", "Published"), ("hold", "held", "Held"), ("kill", "killed", "Killed")],
@@ -321,7 +326,7 @@ def test_next_waiting_story_opens_after_each_decision_and_the_last_returns_today
 
         response = client.post(
             f"/c/alpha/items/{first_id}/{action}",
-            data={"token": token, "next": "next"},
+            data={"token": token, "next": "next", "hash": shown_hash(app, "alpha", first_id)},
             follow_redirects=False,
         )
         assert response.status_code == 303, response.text
@@ -338,7 +343,7 @@ def test_next_waiting_story_opens_after_each_decision_and_the_last_returns_today
 
         last = client.post(
             f"/c/bravo/items/{second_id}/{action}",
-            data={"token": token, "next": "next"},
+            data={"token": token, "next": "next", "hash": shown_hash(app, "bravo", second_id)},
             follow_redirects=False,
         )
         assert last.status_code == 303, last.text
@@ -408,7 +413,11 @@ def test_a_held_item_stays_on_its_page_after_an_action(tmp_path, monkeypatch):
         sign_up(client, app)
         response = client.post(
             f"/c/alpha/items/{held_id}/publish",
-            data={"token": app.state.hub.token, "next": "next"},
+            data={
+                "token": app.state.hub.token,
+                "next": "next",
+                "hash": app.state.hub.desks["alpha"].store.get_item(held_id).content_hash,
+            },
             follow_redirects=False,
         )
         assert response.status_code == 303
@@ -829,6 +838,7 @@ def test_edit_mode_replaces_story_with_save_cancel_and_keeps_typed_values_on_err
             f"/c/alpha/items/{article_id}/save",
             data={
                 "token": app.state.hub.token,
+                "hash": app.state.hub.desks["alpha"].store.get_item(article_id).content_hash,
                 "headline": "",
                 "dek": "Typed dek still here",
                 "s0_heading": "Typed heading",

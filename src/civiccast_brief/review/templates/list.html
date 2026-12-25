@@ -19,7 +19,7 @@
     {% if lists.review %}<p class="section-note">{{ lists.review|length }} item{{ "" if lists.review|length == 1 else "s" }} need{{ "s" if lists.review|length == 1 else "" }} a decision.</p>{% endif %}
   </div>
   {% if lists.review %}
-  {{ strip("waiting", ["publish", "hold", "kill"], where) }}
+  {{ strip("waiting", ["publish", "hold", "kill"], where, lists.review) }}
   <ul class="story-list">{% for row in lists.review %}{{ story_row(row, "waiting", where) }}{% endfor %}</ul>
   {% else %}
   <p class="empty-state">Nothing needs you.</p>
@@ -32,7 +32,7 @@
     {% if lists.held %}<p class="section-note">{{ lists.held|length }} held item{{ "" if lists.held|length == 1 else "s" }}.</p>{% endif %}
   </div>
   {% if lists.held %}
-  {{ strip("held", ["publish", "kill"], where) }}
+  {{ strip("held", ["publish", "kill"], where, lists.held) }}
   <ul class="story-list">{% for row in lists.held %}{{ story_row(row, "held", where) }}{% endfor %}</ul>
   {% else %}
   <p class="empty-state">Nothing is held.</p>
@@ -154,7 +154,7 @@
 <section aria-labelledby="went-out-title">
   <h3 id="went-out-title">What went out ({{ lists.published|length }})</h3>
   {% if lists.published %}
-  {{ strip("published", ["unpublish", "kill"], where) }}
+  {{ strip("published", ["unpublish", "kill"], where, lists.published) }}
   <ul class="story-list">{% for row in lists.published %}{{ story_row(row, "published", where, show_by=true) }}{% endfor %}</ul>
   {% else %}
   <p class="empty-state">Nothing is published yet.</p>

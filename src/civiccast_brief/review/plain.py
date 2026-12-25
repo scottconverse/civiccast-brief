@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from civiccast_brief.review.store import DeskItem, HistoryEntry, SiteChange
+from civiccast_brief.weekly.on_site import OnSite
+from civiccast_brief.weekly.on_site import key as on_site_key
 
 _MONTHS = (
     "Jan",
@@ -195,22 +197,41 @@ class SiteLine:
     state: str
 
 
-def site_line(change: SiteChange, updating: bool, problem: str = "") -> SiteLine:
-    """``problem`` is why this desk cannot update the site at all, when it cannot. ``updating`` is False when no site update is running or about to: then a press that is
-    still waiting was never done, and the line must not say it will be."""
-    off = change.wanted == "off"
-    if change.state == "done":
+def site_line(
+    change: SiteChange, item: DeskItem, site: OnSite, going: str, problem: str = ""
+) -> SiteLine | None:
+    """Compare the item with what the site holds now. A press's own record only adds what is
+    being done about a difference, or why that failed: the weekly run changes the site too, so
+    "done" on an old press proves nothing today.
+
+    ``going`` is "now" when an update is working on this press or about to, "after" when it has
+    to wait for another run, "" when nothing is under way. ``problem`` is why this desk cannot
+    update the site at all, when it cannot."""
+    off = item.status != "published"
+    finished = change.state == "done"
+    shown = None if site.items is None else site.items.get(on_site_key(item.kind, item.meeting_id))
+    if site.items is not None and (
+        shown is None and (finished or item.meeting_id not in site.media_left)
+        if off
+        else shown == item.content_hash
+    ):
         return SiteLine("Off the site." if off else "This version is on the site.", "done")
-    if change.state == "waiting" and updating and not problem:
+    if finished and not (off and shown is not None and change.wanted == "off"):
+        return None  # nothing is known, or a program's change waits for its own update
+    if going and not finished and not problem:
+        if going == "after":
+            then = "it comes off" if off else "this version goes on"
+            return SiteLine(f"Waiting for the current run to finish, then {then}.", "waiting")
         now = "Taking it off the site now." if off else "Putting this version on the site now."
         return SiteLine(now, "waiting")
-    reason = (
-        problem
-        or change.reason
-        or "the site update did not finish. The Weekly job page has its output"
-    )
+    if finished:
+        reason = "a later update put it back. Press Kill to take it off"
+    else:
+        reason = (
+            change.reason or "the site update did not finish. The Weekly job page has its output"
+        )
     start = "NOT off the site" if off else "This version is NOT on the site"
-    return SiteLine(f"{start}: {reason.rstrip('.')}.", "failed")
+    return SiteLine(f"{start}: {(problem or reason).rstrip('.')}.", "failed")
 
 
 def held_kind(entry: HistoryEntry | None) -> str:
