@@ -17,6 +17,8 @@ from typing import Any, Final
 
 from civiccast_brief.site.live_check import log_start
 
+#: How a takedown that left only the media behind is said, by the update and by the desk.
+AUDIO_LEFT: Final = "the page is down, but its audio is still online"
 DEPLOYED: Final = re.compile(r"deploy exit code 0\b")
 
 

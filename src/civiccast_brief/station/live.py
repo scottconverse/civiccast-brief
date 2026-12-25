@@ -34,6 +34,7 @@ from civiccast_brief.review.weekly_task import TaskRunner, run_powershell
 from civiccast_brief.site.build import is_site_output
 from civiccast_brief.site.live_check import END_LINES, WRAPPER_EXIT_RE
 from civiccast_brief.station import deploy
+from civiccast_brief.weekly.on_site import AUDIO_LEFT
 from civiccast_brief.weekly.run import (
     AUDIO_LATER,
     STATE_NAME,
@@ -65,6 +66,10 @@ FILE_TROUBLE: Final = (
 MAX_REASON_CHARS: Final = 500
 
 Say = Callable[[str], None]
+
+
+class _Withdrawn(Exception):
+    """Somebody took an item off while the site that may still have it was being built."""
 
 
 @dataclass(frozen=True)
@@ -117,6 +122,23 @@ def _update(
     wrangler: dict[str, Any],
     store: ReviewStore,
 ) -> int:
+    """Update the site, from the start again each time a takedown comes in before the deploy: a
+    story killed in time never goes on. One pressed during the deploy is the next update's."""
+    while True:
+        try:
+            return _update_once(settings, target, say, steps, wrangler, store)
+        except _Withdrawn:
+            say("publish: an item was taken off meanwhile; building the site again without it")
+
+
+def _update_once(
+    settings: Settings,
+    target: deploy.Cloudflare | Folder,
+    say: Say,
+    steps: Steps | None,
+    wrangler: dict[str, Any],
+    store: ReviewStore,
+) -> int:
     """Take off what was withdrawn, then put on the rest. One update does both when nothing was
     withdrawn or no audio is to be made."""
     # Read before the export: a press made after this stays open for the next run.
@@ -134,8 +156,11 @@ def _update(
         code, audio_waiting = _publish(settings, target, say, steps, wrangler, store, changes)
         if audio_waiting:
             changes = _still_open(store, changes)
+            _stop_if_withdrawn(store, changes)
             settings = replace(settings, make_audio=True)
             code, _ = _publish(settings, target, say, steps, wrangler, store, changes)
+    except _Withdrawn:
+        raise
     except Exception as exc:
         _fail(store, _still_open(store, changes), f"{type(exc).__name__}: {exc}")
         raise
@@ -160,6 +185,7 @@ def _publish(
     if not report.site_built:
         _fail(store, changes, report.lines[-1].removeprefix("site: "))
         return 1, False
+    _stop_if_withdrawn(store, changes)
     try:
         # A city with nothing published has no site yet, so there is nothing to put online.
         if is_site_output(settings.site.out):
@@ -278,7 +304,7 @@ def _problem(
         if text is not None:
             return "it is still part of the site that was built"
         if media_problem and item.kind == "episode":
-            return f"the page is down, but its audio is still online: {media_problem}"
+            return f"{AUDIO_LEFT}: {media_problem}"
         return ""
     if text == item.content_hash:
         return ""
@@ -298,6 +324,12 @@ def _line_about(item: DeskItem, report: Report) -> str:
 def _still_open(store: ReviewStore, changes: list[SiteChange]) -> list[SiteChange]:
     open_ids = {change.id for change in store.open_site_changes()}
     return [change for change in changes if change.id in open_ids]
+
+
+def _stop_if_withdrawn(store: ReviewStore, changes: list[SiteChange]) -> None:
+    known = {change.id for change in changes}
+    if any(c.wanted == "off" and c.id not in known for c in store.open_site_changes()):
+        raise _Withdrawn
 
 
 def _fail(store: ReviewStore, changes: list[SiteChange], reason: str) -> None:

@@ -35,6 +35,7 @@ class Wrangler:
         self.site = site
         self.media: dict[str, str] = {}
         self.online: set[str] = set()
+        self.deployed: list[set[str]] = []
         self.fail: set[str] = set()
         self.log: list[str] = []
 
@@ -51,6 +52,7 @@ class Wrangler:
             self.media.pop(argv[3], None)
         else:
             self.online = set(json.loads((self.site / "index.html").read_text(encoding="utf-8")))
+            self.deployed.append(self.online)
         return 0, "ok"
 
     def head(self, url: str) -> str | None:
@@ -675,6 +677,38 @@ def test_a_press_during_the_run_stays_open_for_the_next_one(city):
     city.during_build = lambda: None
     city.publish()
     assert city.change() == ("on", "done", "")
+    assert set(city.wrangler.media) == city.keys()
+
+
+def test_a_kill_before_the_deploy_keeps_the_story_off_the_site(city):
+    """The update was started by its Publish, and the Kill comes while the site is built."""
+
+    def kill_once() -> None:
+        city.during_build = lambda: None
+        city.press("kill")
+
+    city.during_build = kill_once
+    assert city.publish() == 0
+    assert city.wrangler.deployed == [set()]  # the build that had it was never deployed
+    assert city.wrangler.media == {}
+    assert city.change() == ("off", "done", "")
+
+
+def test_a_kill_while_audio_is_made_is_done_before_that_episode_goes_out(city):
+    city.publish()
+    new = _needs_audio(city, "newone")
+    first = city.add("first")
+    city.press("kill", first)
+    make = city._audio
+
+    def audio(argv) -> int:
+        city.press("kill", new)
+        return make(argv)
+
+    city._audio = audio
+    assert city.publish() == 0
+    assert city.change(new) == ("off", "done", "")
+    assert all(pages == {NAME} for pages in city.wrangler.deployed)
     assert set(city.wrangler.media) == city.keys()
 
 

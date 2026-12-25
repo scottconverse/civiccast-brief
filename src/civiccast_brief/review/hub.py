@@ -536,7 +536,7 @@ class Hub:
             scan.held_history = held_history
             desk = self.desks.get(layout.slug)
             if desk is not None:
-                scan.site_lines = desk.app.state.desk.site_lines()
+                scan.site_lines = desk.app.state.desk.item_lines()
                 scan.reach = desk.app.state.desk.reach
         except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
             logger.warning("could not read desk for city %s: %s", layout.slug, exc)

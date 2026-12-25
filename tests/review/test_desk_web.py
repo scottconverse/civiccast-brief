@@ -70,7 +70,8 @@ def test_item_buttons_each_end_on_a_page_that_says_what_happened(store):
     def press(action, **data):
         read = store.get_item(item.id).content_hash
         response = client.post(
-            f"/items/{item.id}/{action}", data={"token": t, "hash": read, **data}
+            f"/items/{item.id}/{action}",
+            data={"token": t, "hash": read, "status": store.get_item(item.id).status, **data},
         )
         assert response.status_code == 200, response.text
         return response.text
@@ -240,6 +241,7 @@ def test_an_article_is_edited_on_its_page(store, article):
         data={
             "token": token(client),
             "hash": item.content_hash,
+            "status": store.get_item(item.id).status,
             "headline": "Budget passes",
             "dek": "6-1",
             "s0_heading": "Vote",
@@ -255,6 +257,7 @@ def test_an_article_is_edited_on_its_page(store, article):
         data={
             "token": token(client),
             "hash": store.get_item(item.id).content_hash,
+            "status": store.get_item(item.id).status,
             "headline": " ",
             "s0_p0": "x",
         },
@@ -550,6 +553,7 @@ def test_an_edit_to_a_published_item_stays_published_and_unpublish_takes_it_off(
         data={
             "token": t,
             "hash": item.content_hash,
+            "status": store.get_item(item.id).status,
             "recap": "Recap, fixed.",
             "script": "[S1] Script, fixed.",
             "speaker:voice 01": "unknown",
@@ -587,6 +591,7 @@ def test_a_recap_change_cannot_be_saved_so_the_export_still_matches_the_run(stor
         data={
             "token": token(client),
             "hash": item.content_hash,
+            "status": store.get_item(item.id).status,
             "recap": "A recap the run never wrote.",
             "script": "[S1] Script.",
             "speaker:voice 01": "unknown",

@@ -117,7 +117,7 @@ def link_rows(rows: Sequence[ListRow], path: str, params: dict[str, Any], read: 
 def city_rows(slug: str, city: str, desk: Any) -> dict[str, list[ListRow]]:
     """A city Items page's three lists, in the order that page shows them."""
     store = desk.store
-    lines = desk.site_lines()
+    lines = desk.item_lines()
     everything = store.list_items()
     out: dict[str, list[ListRow]] = {}
     for status in ("review", "held", "published"):

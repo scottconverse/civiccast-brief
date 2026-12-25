@@ -839,6 +839,7 @@ def test_edit_mode_replaces_story_with_save_cancel_and_keeps_typed_values_on_err
             data={
                 "token": app.state.hub.token,
                 "hash": app.state.hub.desks["alpha"].store.get_item(article_id).content_hash,
+                "status": app.state.hub.desks["alpha"].store.get_item(article_id).status,
                 "headline": "",
                 "dek": "Typed dek still here",
                 "s0_heading": "Typed heading",

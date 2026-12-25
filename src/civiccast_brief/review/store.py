@@ -152,6 +152,10 @@ class TextChanged(ReviewError):
     """The item no longer has the text the person read."""
 
 
+class StatusChanged(ReviewError):
+    """The item no longer has the status the page showed, so a press would do something else."""
+
+
 def _text(value: str) -> str:
     """Store text with Unix line endings. Browsers submit textareas with CRLF."""
     return str(value).replace("\r\n", "\n").replace("\r", "\n")
@@ -619,6 +623,7 @@ class ReviewStore:
         checks_passed: bool | None = None,
         checks_note: str = "",
         expected_hash: str | None = None,
+        expected_status: str | None = None,
         republish: bool = False,
         site: str = "",
     ) -> ContentUpdate:
@@ -628,13 +633,16 @@ class ReviewStore:
         a person's edit. ``site`` records the press for the public site (``IF_PUBLIC``, ``ALWAYS``).
 
         The check result and its report are replaced too: a new text has not been through the
-        old text's check. Fields left as None keep their value. ``expected_hash`` refuses the save if the item
-        changed since the caller read it (a redraft takes a while).
+        old text's check. Fields left as None keep their value. ``expected_hash`` refuses the save
+        if the item changed since the caller read it (a redraft takes a while), and
+        ``expected_status`` if it was published, held or killed since.
         """
         with self._connect(write=True) as conn:
             old = self._load(conn, item_id)
             if expected_hash is not None and expected_hash != old.content_hash:
                 raise TextChanged("the item changed while this ran; open it again and retry")
+            if expected_status is not None and expected_status != old.status:
+                raise StatusChanged(f"the item is now {old.status}; open it again and retry")
             if old.kind == "article":
                 if speakers is not None or recap is not None or script is not None:
                     raise ReviewError("an article has no speakers, recap or script")
@@ -954,10 +962,11 @@ class ReviewStore:
             )
 
     def start_site_changes(self, changes: list[SiteChange]) -> None:
-        """Mark the presses an update works on now; a later one waits for the next update."""
+        """Mark the presses an update works on now; a later one waits for the next update. What
+        an earlier try failed on is forgotten: this one says its own."""
         with self._connect(write=True) as conn:
             conn.executemany(
-                "UPDATE site_changes SET state = 'updating' WHERE id = ? AND state = 'waiting'",
+                "UPDATE site_changes SET state = 'updating', reason = '' WHERE id = ?",
                 [(change.id,) for change in changes],
             )
 

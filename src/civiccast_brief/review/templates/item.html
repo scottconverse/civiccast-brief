@@ -100,17 +100,19 @@
 
   <div class="story-main">
     {% if edit_open %}
-    {% if text_changed %}
-    <article class="reader-sheet" aria-label="The text on the desk now">
-      <p class="check-note"><strong>The text on the desk now.</strong> What you typed is in the form below it. Saving puts your text in place of this one.</p>
-      {% with item = saved %}{% include "_story.html" %}{% endwith %}
-    </article>
+    {% if typed %}
+    <section class="edit-sheet" aria-label="Your text, not saved">
+      <label for="typed-text">Your text, not saved. The form below has the text the desk holds now. Copy what you still want into it.</label>
+      <textarea class="tall" id="typed-text" readonly>
+{{ typed }}</textarea>
+    </section>
     {% endif %}
     <section class="edit-sheet" id="edit-text" aria-labelledby="edit-title">
       <h1 id="edit-title">Edit text</h1>
       <form method="post" action="{{ root }}/items/{{ saved.id }}/save">
         <input type="hidden" name="token" value="{{ token }}">
         <input type="hidden" name="hash" value="{{ saved.content_hash }}">
+        <input type="hidden" name="status" value="{{ saved.status }}">
         <div class="actions edit-actions edit-actions-top">
           <button type="submit" data-busy="Saving...">Save</button>
           <a class="button-link" href="{{ root }}/items/{{ saved.id }}">Cancel</a>

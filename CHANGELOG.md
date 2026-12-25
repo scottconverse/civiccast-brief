@@ -62,6 +62,11 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   right, and "This version is on the site" goes away when it no longer is. While another run is using
   the city, the line says it is waiting for that run.
 - Publish and Save refuse when the text changed after the page was opened, and show the new text.
+  Save also refuses when the item was published, unpublished or killed meanwhile. A refused Save keeps
+  all that was typed.
+- A story killed or unpublished while an update runs is left out of that update if its deploy has not
+  started.
+- An item killed before this version is no longer called off the site until a deploy shows it is.
 - Lists and bulk presses say which cities change only with their next weekly run. The Held lists show
   a failed check beside Publish, also on a story a person set aside.
 - A press and the note that the site must follow it are saved together, so a crash cannot lose one.

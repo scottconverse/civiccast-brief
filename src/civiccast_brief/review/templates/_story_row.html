@@ -66,11 +66,10 @@
         {%- if status == "review" -%}<strong>Stopped because:</strong> {{ row.item|stop_reason }}
         {%- elif status == "held" -%}{{ row.held_entry|held_reason }}
         {%- elif status == "published" -%}Published {{ (row.item.published_at or row.item.updated_at)|short_time }}{% if show_by and row.item.published_by %} by {{ row.item.published_by }}{% endif %}
-        {%- else -%}Killed {{ row.item.updated_at|short_time }}.{% if not row.site and row.reach == "now" %} It stays off the site.{% endif %}
+        {%- else -%}Killed {{ row.item.updated_at|short_time }}.
         {%- endif -%}
       </p>
       {% if status == "held" and tag_class != "did_not_run" and row.item.checks_passed == false %}<p class="row-check"><strong>Failed an automatic check:</strong> {{ row.item|check_summary }}</p>{% endif %}
-      {% if not row.site and row.reach == "weekly" and (status == "killed" or (status == "held" and row.held_entry and row.held_entry.note == "unpublished")) %}<p class="row-site">If it is on the site, it comes off with the next weekly run.</p>{% endif %}
       {% if row.site %}<p class="row-site site-line {{ row.site.state }}">{{ row.site.text }}</p>{% endif %}
     </div>
     {% if not row.open %}

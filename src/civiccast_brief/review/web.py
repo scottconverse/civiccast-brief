@@ -80,6 +80,7 @@ from civiccast_brief.review.store import (
     DeskItem,
     ReviewError,
     ReviewStore,
+    StatusChanged,
     TextChanged,
 )
 from civiccast_brief.station.runner import WEEKDAYS, Station
@@ -204,6 +205,11 @@ TEXT_CHANGED: Final = (
     "The text changed after you opened this page, so nothing was {what}. The new text is below. "
     "Read it, then press again."
 )
+STATUS_CHANGED: Final = (
+    "This item was {before} when you opened this page and is now {now}, so nothing was saved. "
+    "What Save does now is said below the text. Read it, then press again."
+)
+_STATUS_WORDS: Final = {"review": "in review"}
 #: What a notice says about the site when this desk does not update it itself.
 WEEKLY_ONLY: Final = {
     "published": " It goes on the site with the next weekly run.",
@@ -288,6 +294,25 @@ def article_from_form(article: Mapping[str, Any], form: Mapping[str, str]) -> di
             if key in form:
                 paragraph["text"] = form[key]
     return new
+
+
+def typed_text(form: Mapping[str, str]) -> str:
+    """All that an edit form held, as plain text to copy from. A changed article may have other
+    paragraphs, so what was typed must not be put back in its fields: it would land on another
+    paragraph's citations."""
+    parts: list[str] = []
+    for name, value in form.items():
+        if place := re.fullmatch(r"s(\d+)_(?:heading|p(\d+))", name):
+            label = f"Section {int(place[1]) + 1}, "
+            label += "heading" if place[2] is None else f"paragraph {int(place[2]) + 1}"
+        elif name.startswith("speaker:"):
+            label = f"Speaker {name.removeprefix('speaker:')}"
+        elif name in ("headline", "dek", "script"):
+            label = name.capitalize()
+        else:
+            continue
+        parts.append(f"{label}:\n{value}")
+    return "\n\n".join(parts)
 
 
 class DeskApp:
@@ -433,6 +458,16 @@ class DeskApp:
                 lines[key] = line
         return lines
 
+    def item_lines(self) -> dict[int, plain.SiteLine]:
+        """``site_lines``, and a line for each withdrawn item whose press was never recorded."""
+        lines = self.site_lines()
+        site = self.on_site()
+        when = "weekly run" if self.reach == "weekly" else "update"
+        for item in self.store.list_items():
+            if item.id not in lines and (line := plain.withdrawn_line(item, site, when)):
+                lines[item.id] = line
+        return lines
+
     def on_site(self) -> OnSite:
         """What the city's public site holds now, as far as this computer knows."""
         from civiccast_brief.weekly.run import STATE_NAME, State, StateError
@@ -480,7 +515,7 @@ class DeskApp:
         status: int = 200,
         shown: DeskItem | None = None,
         edit_open: bool = False,
-        text_changed: bool = False,
+        typed: str = "",
     ) -> HTMLResponse:
         hub_story: dict[str, Any] | None = None
         hub_current = {
@@ -536,10 +571,10 @@ class DeskApp:
             hub_current=hub_current,
             hide_city_context=True,
             has_writer=self.writer is not None,
-            text_changed=text_changed,
+            typed=typed,
             publishes_now=self.goes_out_now,
             site_problem=self.site_problem.rstrip("."),
-            site=self.site_lines().get(item.id),
+            site=self.item_lines().get(item.id),
         )
 
     def after_hub_action(
@@ -590,7 +625,7 @@ class DeskApp:
         the site update, which the caller then starts with ``on_public_change``."""
         site = ""
         if self.records_presses:
-            line = self.site_lines().get(item.id)
+            line = self.item_lines().get(item.id)
             site = ALWAYS if line is not None and line.state != "done" else IF_PUBLIC
         return self._act(action, item, form, site)
 
@@ -606,10 +641,16 @@ class DeskApp:
     def _act(self, action: str, item: DeskItem, form: Mapping[str, str], site: str) -> str:
         note = str(form.get("note", "")).strip()
         read = str(form.get("hash", ""))
-        if action in ("save", "publish") and not read:
+        shown_status = str(form.get("status", ""))
+        if (action in ("save", "publish") and not read) or (action == "save" and not shown_status):
             raise ReviewError("the page did not say which text it showed; read it here first")
         if action == "save":
-            saving = {"expected_hash": read, "republish": True, "site": site}
+            saving = {
+                "expected_hash": read,
+                "expected_status": shown_status,
+                "republish": True,
+                "site": site,
+            }
             if item.kind == "article":
                 update = self.store.update_content(
                     item.id, article=article_from_form(item.article or {}, form), **saving
@@ -671,8 +712,9 @@ class DeskApp:
         return "regenerate_requested"
 
     def shown_after_error(self, action: str, item: DeskItem, form: Mapping[str, str]) -> DeskItem:
-        """What a failed save shows: the editor's text, so nothing typed is lost."""
-        if action != "save":
+        """What a failed save shows: the editor's text, so nothing typed is lost. Only while the
+        desk still holds the text it was typed over; else ``typed_text`` keeps it."""
+        if action != "save" or form.get("hash") != item.content_hash:
             return item
         if item.kind == "article":
             return dataclasses.replace(item, article=article_from_form(item.article or {}, form))
@@ -1518,25 +1560,28 @@ def make_desk_app(
             before_waiting = state.hub.waiting()
         try:
             code = state.run_action(action, item, form)
-        except TextChanged:
-            fresh = store.get_item(item_id) or item
-            what = "saved" if action == "save" else "published"
-            return state.item_page(
-                fresh,
-                notice=(TEXT_CHANGED.format(what=what), True),
-                status=409,
-                shown=state.shown_after_error(action, fresh, form),
-                edit_open=action == "save",
-                text_changed=True,
-            )
         except ReviewError as exc:
             fresh = store.get_item(item_id) or item
+            said, code = f"Not done: {exc}", 400
+            if isinstance(exc, TextChanged):
+                what = "saved" if action == "save" else "published"
+                said, code = TEXT_CHANGED.format(what=what), 409
+            elif isinstance(exc, StatusChanged):
+                before, now = form["status"], fresh.status
+                said, code = (
+                    STATUS_CHANGED.format(
+                        before=_STATUS_WORDS.get(before, before), now=_STATUS_WORDS.get(now, now)
+                    ),
+                    409,
+                )
+            other_text = form.get("hash") != fresh.content_hash
             return state.item_page(
                 fresh,
-                notice=(f"Not done: {exc}", True),
-                status=400,
+                notice=(said, True),
+                status=code,
                 shown=state.shown_after_error(action, fresh, form),
                 edit_open=action == "save",
+                typed=typed_text(form) if action == "save" and other_text else "",
             )
         after = store.get_item(item_id)
         if state.on_public_change is not None and state.changes_site(item):

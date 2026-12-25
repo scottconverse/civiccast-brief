@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 from datetime import datetime, timedelta
 
@@ -107,6 +108,7 @@ def client(city):
 def act(client, city, item_id: int, action: str, **form) -> str:
     with ReviewStore(city.db) as store:
         form.setdefault("hash", store.get_item(item_id).content_hash)
+        form.setdefault("status", store.get_item(item_id).status)
     reply = client.post(
         f"/c/alpha/items/{item_id}/{action}", data={"token": city.app.state.hub.token, **form}
     )
@@ -394,11 +396,99 @@ def test_a_save_from_a_second_tab_loses_neither_text(client, city):
     act(client, city, item, "save", headline="From tab one", dek="d")
     reply = client.post(
         f"/c/alpha/items/{item}/save",
-        data={"token": city.app.state.hub.token, "hash": read, "headline": "From tab two"},
+        data={
+            "token": city.app.state.hub.token,
+            "hash": read,
+            "status": "published",
+            "headline": "From tab two",
+        },
     )
     assert reply.status_code == 409 and "nothing was saved" in reply.text
-    assert "From tab one" in reply.text and 'value="From tab two"' in reply.text
+    assert 'value="From tab one"' in reply.text  # the form has the text the desk holds now
+    assert "From tab two" in _own_text(reply.text)
     assert city.desk.store.get_item(item).headline == "From tab one"
+
+
+def _own_text(page: str) -> str:
+    """The read-only box with what a refused Save would have saved."""
+    _, found, rest = page.partition('id="typed-text"')
+    assert found and "readonly" in rest.split(">", 1)[0]
+    return html.unescape(rest.split(">", 1)[1].split("</textarea>", 1)[0])
+
+
+def _paragraphs(*texts: str) -> dict:
+    article = _article()
+    article["sections"] = [
+        {
+            "heading": "",
+            "paragraphs": [{"text": t, "cites": [f"c{n}"]} for n, t in enumerate(texts)],
+        }
+    ]
+    return article
+
+
+def test_a_refused_save_keeps_all_that_was_typed_and_puts_none_of_it_on_other_citations(
+    client, city
+):
+    item = add_item(city.db, "S", meeting_id="m1", article=_paragraphs("One.", "Two.", "Three."))
+    with ReviewStore(city.db) as store:
+        read = store.get_item(item).content_hash
+        store.update_content(item, article=_paragraphs("Another first."))
+    reply = client.post(
+        f"/c/alpha/items/{item}/save",
+        data={
+            "token": city.app.state.hub.token,
+            "hash": read,
+            "status": "review",
+            "headline": "Typed headline",
+            "dek": "Typed dek",
+            "s0_heading": "Typed heading",
+            "s0_p0": "Typed one.",
+            "s0_p1": "Typed two.",
+            "s0_p2": "Typed three, </textarea><b>last</b>.",
+        },
+    )
+    assert reply.status_code == 409
+    own = _own_text(reply.text)
+    for typed in ("headline", "dek", "heading", "one.", "two.", "three, </textarea><b>last</b>."):
+        assert f"Typed {typed}" in own
+    form = reply.text.split('id="edit-text"', 1)[1]
+    assert "Another first." in form and "Typed" not in form
+
+
+def test_a_refused_episode_save_keeps_the_script_and_the_names(client, city):
+    item = add_item(city.db, "S", meeting_id="m1")
+    with ReviewStore(city.db) as store:
+        read = store.get_item(item).content_hash
+        store.update_content(item, script="[S1] Their script.")
+    form = {"token": city.app.state.hub.token, "hash": read, "status": "review"}
+    typed = {"script": "[S1] My script.", "speaker:voice 01": "Ann Lee"}
+    reply = client.post(f"/c/alpha/items/{item}/save", data={**form, **typed})
+    own = _own_text(reply.text)
+    assert "[S1] My script." in own and "Ann Lee" in own
+    assert "[S1] Their script." in reply.text.split('id="edit-text"', 1)[1]
+
+
+def test_a_save_that_said_back_to_review_does_not_publish(client, city):
+    item = add_item(city.db, "Story", meeting_id="m1", article=_article())
+    page = client.get(f"/c/alpha/items/{item}?edit=1").text
+    assert "Saving a change sends the item back to review." in page
+    assert 'name="status" value="review"' in page
+    with ReviewStore(city.db) as store:
+        read = store.get_item(item).content_hash
+        store.publish(item)  # another tab
+    form = {"token": city.app.state.hub.token, "hash": read, "status": "review"}
+    typed = {"headline": "Not read by anybody", "dek": "d"}
+    reply = client.post(f"/c/alpha/items/{item}/save", data={**form, **typed})
+    assert reply.status_code == 409
+    assert "This item was in review when you opened this page and is now published" in reply.text
+    assert "nothing was saved" in reply.text
+    after = city.desk.store.get_item(item)
+    assert (after.status, after.content_hash) == ("published", read)
+    # The text is the same, so what was typed is still in the form, which now says the truth.
+    assert 'value="Not read by anybody"' in reply.text
+    assert "Saving a change publishes the change." in reply.text
+    assert 'name="status" value="published"' in reply.text
 
 
 def test_an_error_page_never_follows_the_update(client, city):
@@ -483,6 +573,97 @@ def test_a_press_waits_for_the_run_that_is_going(client, city):
     assert "Taking it off the site now." in seen[1]
 
 
+def test_a_kill_during_the_update_that_publishes_never_says_off_or_on(client, city):
+    """The site does not have the story yet, but the update that is running puts it on."""
+    item = add_item(city.db, "S1", meeting_id="m1")
+    city.record()
+    act(client, city, item, "publish")
+    seen = []
+
+    def during() -> None:
+        with ReviewStore(city.db) as store:
+            store.start_site_changes(store.open_site_changes())
+        act(client, city, item, "kill")
+        seen.append(client.get(f"/c/alpha/items/{item}").text)
+        city.record(item)
+        act(client, city, item, "kill")
+        seen.append(client.get(f"/c/alpha/items/{item}").text)
+
+    city.during = during
+    city.tick()
+    for page in seen:
+        assert "Waiting for the current run to finish, then it comes off." in page
+        assert "Off the site." not in page and "data-follow=" in page
+
+
+def test_a_retry_that_runs_does_not_repeat_the_old_failure(client, city):
+    item = add_item(city.db, "S1", meeting_id="m1", status="published")
+    act(client, city, item, "kill")
+    city.code, city.during = 1, lambda: city.settle("failed", "Pages deploy failed")
+    city.tick()
+    with ReviewStore(city.db) as store:
+        store.start_site_changes(store.open_site_changes())
+        [change] = store.open_site_changes()
+    assert (change.state, change.reason) == ("updating", "")
+
+
+def test_the_reason_is_the_one_that_holds_now(client, city):
+    item = add_item(city.db, "S1", meeting_id="m1", status="published")
+    act(client, city, item, "kill")
+    city.code, city.during = 1, lambda: city.settle("failed", "Pages deploy failed")
+    city.tick()
+    city.record(names={"m1": ["ep1"]}, media_off=["ep1"])  # a later run took the page down
+    line = _line(client, item)
+    assert "NOT off the site: the page is down, but its audio is still online." in line
+    city.record(item)
+    city.settle("failed", "the page is down, but its audio is still online: R2 refused")
+    assert "the page is down" not in _line(client, item)
+
+
+def test_audio_left_behind_is_not_a_story_s_problem(client, city):
+    item = add_item(city.db, "S", meeting_id="m1", article=_article(), status="published")
+    act(client, city, item, "kill")
+    city.code, city.during = 1, lambda: city.settle("failed", "Pages deploy failed")
+    city.tick()
+    city.record(names={"m1": ["ep1"]}, media_off=["ep1"])
+    assert "Off the site." in _line(client, item)
+
+
+# ----- killed before the desk kept records ----------------------------------------------------
+
+
+@pytest.mark.parametrize(("website", "when"), [(True, "update"), (False, "weekly run")])
+def test_an_item_killed_before_the_upgrade_is_not_called_off_without_proof(
+    tmp_path, monkeypatch, website, when
+):
+    city = City(tmp_path, monkeypatch, website=website)
+    old = add_item(city.db, "K", meeting_id="k", status="killed")
+    held = add_item(city.db, "U", meeting_id="u", status="held", note="unpublished")
+    waiting = add_item(city.db, "H", meeting_id="h", status="held", note="")
+    city.open()
+    with anon(city.app) as client:
+        sign_up(client, city.app)
+
+        def says(text: str) -> None:
+            assert text in _line(client, old) and text in _line(client, held)
+            assert text in row(client.get("/killed").text, "alpha", old)
+            assert text in row(client.get("/held").text, "alpha", held)
+            assert "stays off" not in client.get("/killed").text
+            assert text not in row(client.get("/held").text, "alpha", waiting)
+
+        says(f"If it is on the site, it comes off with the next {when}.")
+        city.record(old, held)
+        says(f"Comes off with the next {when}.")
+        city.record()
+        says("Off the site.")
+
+
+def test_a_second_kill_takes_off_an_item_killed_before_the_upgrade(client, city):
+    item = add_item(city.db, "K", meeting_id="k", status="killed")
+    act(client, city, item, "kill")
+    assert "Taking it off the site now." in _line(client, item)
+
+
 # ----- lists ----------------------------------------------------------------------------------
 
 
@@ -499,6 +680,11 @@ def test_the_lists_say_when_each_city_s_site_follows(client, city):
     assert "In Beta City, if it was on the site, it comes off with the next weekly run." in confirm
     assert "in a minute or so" in confirm
     assert "minute" not in client.get("/published?city=beta").text.split('data-verb="Kill"', 1)[1]
+    add_item(beta, "H", meeting_id="h", status="held", note="")
+    held = client.get("/held?city=beta").text
+    confirm = held.split('data-verb="Publish"', 1)[1].split("data-busy", 1)[0]
+    assert "In Beta City, it goes on the site with the next weekly run." in confirm
+    assert "minute" not in confirm
 
     picks = [f"alpha:{ours}:published"]
     with ReviewStore(beta) as store:

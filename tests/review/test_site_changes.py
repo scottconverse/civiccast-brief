@@ -53,20 +53,39 @@ def test_an_older_run_cannot_settle_a_newer_press(store):
     assert (change.wanted, change.state) == ("off", "waiting")
 
 
+def _published(store):
+    return _item(store)
+
+
+def _waiting(store):
+    return store.add_item(meeting_id="m3", title="T", meeting_date="2026-12-01")
+
+
+def _set_aside(store):
+    item = _waiting(store)
+    store.hold(item.id)
+    return item
+
+
 @pytest.mark.parametrize(
-    "press",
+    ("make", "press"),
     [
-        lambda store, item: store.kill(item.id, site=IF_PUBLIC),
-        lambda store, item: store.hold(item.id, site=IF_PUBLIC),
-        lambda store, item: store.publish(item.id, site=ALWAYS),
-        lambda store, item: store.update_content(
-            item.id, script="[S1] New.", republish=True, site=IF_PUBLIC
+        (_published, lambda store, item: store.kill(item.id, site=IF_PUBLIC)),
+        (_published, lambda store, item: store.hold(item.id, site=IF_PUBLIC)),
+        (_published, lambda store, item: store.publish(item.id, site=ALWAYS)),
+        (_waiting, lambda store, item: store.publish(item.id, site=IF_PUBLIC)),
+        (_set_aside, lambda store, item: store.publish(item.id, site=IF_PUBLIC)),
+        (
+            _published,
+            lambda store, item: store.update_content(
+                item.id, script="[S1] New.", republish=True, site=IF_PUBLIC
+            ),
         ),
     ],
 )
-def test_a_crash_never_keeps_the_press_without_its_site_record(store, press):
+def test_a_crash_never_keeps_the_press_without_its_site_record(store, make, press):
     """Both are one transaction: a takedown whose record is lost would never be done."""
-    item = _item(store)
+    item = make(store)
     before = store.get_item(item.id)
     store._conn.execute(
         "CREATE TRIGGER crash BEFORE INSERT ON site_changes BEGIN SELECT RAISE(ABORT, 'x'); END"

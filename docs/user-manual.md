@@ -245,9 +245,17 @@ The item says where it stands:
 The line follows the site, also when the weekly run changes it. A NOT off or NOT on line goes away
 once a later deploy put the site right. If a later update puts a killed item back, the line says so.
 
+An item that was killed or unpublished before the desk kept these records says "If it is on the site,
+it comes off with the next update" (or weekly run) until a recorded deploy shows it is off. Press Kill
+again on its page to take it off now.
+
+When you kill or unpublish a story while an update is running and its deploy has not started, that
+update leaves the story out. Once the deploy has started, the next update takes it off.
+
 Publish and Save put out the text you read. If the text changed after you opened the page, for
 example in another tab, the desk publishes or saves nothing, says so, and shows the new text. After a
-Save it also keeps what you typed.
+Save, all you typed is in a box of its own to copy from. Save also stops when the item was published,
+unpublished or killed meanwhile, because Save would then do something else than the page said.
 
 The desk tries a failed update again after 30 minutes, up to three times, and again when it
 restarts. Pressing any of these buttons also starts a new try.

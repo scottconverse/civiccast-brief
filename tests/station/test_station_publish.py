@@ -419,6 +419,7 @@ def test_the_control_room_shows_a_failed_run_and_an_edit_queues_a_publish(desk):
         data={
             "token": token,
             "hash": item.content_hash,
+            "status": "published",
             "recap": "Recap, fixed.",
             "script": "[S1] Script, fixed.",
             "speaker:voice 01": "unknown",
