@@ -1023,3 +1023,75 @@ def test_a_line_about_our_records_stands_and_is_never_printed_as_a_quote(desk, t
     assert desk.stage().status == "published"
     claims = site_claims(load_recap(desk.folder / "story-recap.json"))
     assert [claim["quote"] for claim in claims] == [FACTS[REZONE][1], ""]
+
+
+# ---------------------------------------------------------------- a record that disagrees with itself
+
+INCREASE = "The contract grows by $439,679."
+MEMO = "The increase in the contract from the original amount is $439,670 for close-out."
+TABLE = "Cost as Recommended: contract increase $439,679. Balance available: $1,000,000."
+FENCE = "The fence replacement at the depot cost $439,679 last year."
+
+
+def _two_pages(second: str, captions=RECORD.captions) -> MeetingRecord:
+    """A memo that goes against the line, and a page far from it that the first look misses."""
+    filler = "The contract increase for close-out is described in this memo. " * 40
+    pages = {
+        f"d1p{n}": DocPage(f"d1p{n}", "packet", "u", n, text)
+        for n, text in enumerate([MEMO, *[filler] * 8, second], 1)
+    }
+    return replace(RECORD, pages=pages, captions=captions)
+
+
+def _second_look(record: MeetingRecord, line: str = INCREASE):
+    """The finding, and the places the second look was shown for the line's own number."""
+    prompts = []
+
+    def reader(prompt):
+        prompts.append(prompt)
+        good = TABLE in prompt and "(holds" in prompt
+        proof = "contract increase $439,679" if good else "from the original amount is $439,670"
+        verdict = "supported" if good else "wrong"
+        row = {
+            "index": 0,
+            "verdict": verdict,
+            "proof": proof,
+            "problem": "" if good else "$439,670",
+        }
+        return json.dumps({"rows": [row]}), None
+
+    source = ("Source: packet, page 1",)
+    [found] = check_claims([Block("paragraph 1", (line,), source)], record, reader)
+    [row] = json.loads(prompts[-1].split("\nROWS\n", 1)[1])
+    return found, [p["text"] for p in row["record"] if "holds" in p["place"]]
+
+
+def test_a_line_that_follows_one_of_two_figures_in_the_documents_is_supported() -> None:
+    found, shown = _second_look(_two_pages(TABLE))
+    assert (found.verdict, found.proof) == ("supported", "contract increase $439,679")
+    assert shown == [TABLE]
+
+
+def test_the_same_number_about_another_thing_is_shown_and_does_not_count() -> None:
+    found, shown = _second_look(_two_pages(FENCE))
+    assert found.verdict == "wrong"
+    assert shown == [FENCE]
+
+
+def test_captions_that_hold_the_lines_number_are_not_set_against_a_document() -> None:
+    said = ((900.0, "so the contract increase is $439,679 i think"),)
+    found, shown = _second_look(_two_pages("Nothing here.", captions=said))
+    assert found.verdict == "wrong"
+    assert shown == []
+
+
+@pytest.mark.parametrize(
+    ("line", "wanted"),
+    [
+        ("Edwardo Perea owns it.", ["Edwardo Perea"]),
+        ("The vote on Nov. 12 cost $1,250.50.", ["Nov. 12", "1,250.50"]),
+        ("The council met.", []),
+    ],
+)
+def test_the_exact_names_numbers_and_dates_of_a_line(line, wanted) -> None:
+    assert ground.exact_terms(line) == wanted

@@ -19,6 +19,9 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   4,000 characters, with a note of how much is left out), the headline with the line under it. When a
   cut or a move changes that text the line is read again, so "It passed 6 to 1." cannot come to be
   about something else. A line whose "it" or "the motion" is not clear there is refused.
+- When the documents give two versions of a number, date or name, a line that follows either one is
+  accepted. Before a line is called wrong, code looks for its exact figure or name in the whole
+  record and shows those places to the second model.
 - What a person said at the meeting is a fact only as "a resident said". The flat statement is
   refused unless the record states it another way.
 - A story that fails its check is written a second time, and the writer is told the exact words that

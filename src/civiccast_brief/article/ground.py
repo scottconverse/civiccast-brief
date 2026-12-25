@@ -79,6 +79,9 @@ DESK_NOTES = frozenset({NOT_CHECKED_QUOTE, RECORDS_HELD_QUOTE})
 TOP_PART = "headline and dek"
 #: Headings the code prints itself; they state no fact.
 _FIXED_HEADINGS = frozenset({"also at the meeting", "also on the agenda", "also this week"})
+#: Passages shown for each exact number, date or name of a line that was found wrong, and for all
+#: of a block's.
+EXACT_PASSAGES, EXACT_MOST = 3, 12
 #: Marks a cut inside a cited place. It is made of words so that no proof can run across it.
 _CUT = " [PART OF THE RECORD LEFT OUT HERE] "
 
@@ -132,6 +135,7 @@ Decide, for each line, whether the record supports it.
 Read each line where it stands. "context" is the story's own text around the lines: it only shows what words like "it" or "the vote" refer to, and is never evidence. "It passed 6 to 1" means the thing the context names just before it; when the record gives that vote to another item, the line is wrong. When "it", "that", "the motion", "the vote", "they" or the like does not clearly name one thing in the context shown, the line is missing; when it names a different thing than the passage your proof comes from is about, the line is wrong. Do not guess what the writer meant from the record.
 What a person said at the meeting proves only that they said it. When a resident says someone stole money, "A resident said ..." is supported, and the flat statement that they stole it is wrong, unless a document, a vote or an official finding states it too.
 Be strict about numbers, votes, which way a tally went, money, dates, named people, accusations and outcomes: each must be in the record exactly.
+The record can disagree with itself. When a document states the line's own number, date or name about the same thing, the line is supported and that passage is its proof, also when another passage gives a different one. A place marked "holds" was picked by a search for the line's exact words: the same number or name there about another thing does not count. Captions never outweigh a document on a number, a date or the spelling of a name.
 These are not faults:
 - A person's official name or role that the official names list, a document or a caption gives.
 - Who an unnamed speaker is, when the record states the fact itself. Captions rarely say who is talking, so a line may say "staff said", "a board member said", "the chair said", "a speaker" or "a resident". Do not call the line missing because the record does not show that role; only a passage that shows the speaker is someone else goes against it. This covers a generic role only: a person's name, and any accusation, must still be in the record exactly.
@@ -161,6 +165,18 @@ def _norm(text: str) -> str:
 
 def _said_words(text: str) -> list[str]:
     return [word.replace(",", "") for word in _SAID_WORD.findall(text.lower())]
+
+
+_MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?"
+_EXACT = re.compile(
+    rf"\b{_MONTH} \d{{1,2}}\b|\d+(?:,\d{{3}})*(?:\.\d+)?"
+    r"|\b[A-Z][\w'’-]+(?: [A-Z]\.)?(?: [A-Z][\w'’-]+)+"
+)
+
+
+def exact_terms(text: str) -> list[str]:
+    """The dates, numbers and names of more than one word in ``text``, as it writes them."""
+    return list(dict.fromkeys(_EXACT.findall(text)))
 
 
 def _joined(words: Iterable[str]) -> tuple[str, list[int]]:
@@ -278,6 +294,24 @@ class MeetingRecord:
         ]
         scored.sort(key=lambda row: -row[0])
         return [(label, passage) for score, label, passage in scored[:limit] if score > 0]
+
+    def holding(self, line: str, terms: str, *, documents_only: bool) -> list[tuple[str, str]]:
+        """The passages that hold an exact number, date or name of ``terms``, the ones most like
+        ``line`` first."""
+        wanted = _tokens(line)
+        out = []
+        for term in exact_terms(terms):
+            held = [
+                (self.weight(wanted & words), f'{label} (holds "{term}")', text)
+                for (label, text, words), said in zip(self.passages, self._said, strict=True)
+                if said.holds(term) and not (documents_only and label.startswith("captions"))
+            ]
+            held.sort(key=lambda row: -row[0])
+            out += [(label, text) for _, label, text in held[:EXACT_PASSAGES]]
+        return out
+
+    def in_a_document(self, proof: str) -> bool:
+        return any(_Said(page.text).holds(proof) for page in self.pages.values())
 
     @cached_property
     def _who_and_when(self) -> str:
@@ -438,14 +472,17 @@ def evidence_for(
     wide: bool = False,
     hint: str = "",
     proofs: Sequence[str] = (),
+    exact: Sequence[tuple[str, str]] = (),
 ) -> list[tuple[str, str]]:
     """The record one block is judged against, as (place, text).
 
     Every caption range and page its sources name, then the best matches for each line from the
     whole record. ``hint`` (what the first reader could not find) only steers that search.
     ``proofs`` are record words that proved related lines; the passages holding them are shown.
+    ``exact`` passages are shown whole, and first.
     """
     budget, each = (60_000, 5) if wide else (18_000, 2)
+    shown = {text: label for label, text in exact}
     places = _cited_places(block, record, wide=wide)
     seen = {_norm(text) for _, text in places}
     extra: dict[str, str] = {}
@@ -462,7 +499,7 @@ def evidence_for(
     # The cited places come first: the search never takes more than half of the room.
     found_room = min(sum(len(text) for _, text in found), budget // 2)
     wanted = _tokens(f"{' '.join(block.lines)} {block.search} {hint}")
-    out = []
+    out = [(label, text) for text, label in shown.items()]
     for group, room in ((places, budget - found_room), (found, found_room)):
         shares = _shares([len(text) for _, text in group], room)
         out += [
@@ -702,7 +739,8 @@ def check_claims(
     """One finding for every line of every block, in order.
 
     A line that is wrong, missing or unproven gets a second look beside a wider record, and the
-    second finding stands. A second look that could not run leaves the line UNCHECKED.
+    second finding stands. For a wrong one that record holds every place with the line's own
+    numbers, dates and names. A second look that could not run leaves the line UNCHECKED.
     ``guide`` adds rules for lines that are not a news story's.
     """
     outage = _Outage()
@@ -719,7 +757,20 @@ def check_claims(
             hint = " ".join(found[i].problem for i in doubt)
             # A dek repeats a fact the body tells: look again where the body's line was proven.
             proofs = _related_proofs(part.lines, first, record)
-            shown = evidence_for(part, record, wide=True, hint=hint, proofs=proofs)
+            # The record may disagree with itself, and the line follow its other version.
+            exact = [
+                passage
+                for i in doubt
+                if found[i].verdict == WRONG
+                for passage in record.holding(
+                    found[i].text,
+                    f"{found[i].text} {block.search}",
+                    documents_only=record.in_a_document(found[i].proof),
+                )
+            ]
+            shown = evidence_for(
+                part, record, wide=True, hint=hint, proofs=proofs, exact=exact[:EXACT_MOST]
+            )
             again.append(_Row(part, shown))
             places += [position + i for i in doubt]
         position += len(block.lines)
