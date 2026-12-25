@@ -190,16 +190,19 @@ def _pdf_text(content: bytes, url: str) -> tuple[str, int]:
 def _docx_text(content: bytes, url: str) -> str:
     """The paragraphs of a Word file, one to a line."""
     try:
-        with zipfile.ZipFile(io.BytesIO(content)) as archive:
-            info = archive.getinfo("word/document.xml")
-            if info.file_size > DOCX_BYTES:
-                raise FetchError(f"{url} is a Word file too large to read")
-            body = archive.read(info).decode("utf-8", errors="replace")
+        # The size in the file's own header may be false, so what is unpacked is counted.
+        with (
+            zipfile.ZipFile(io.BytesIO(content)) as archive,
+            archive.open("word/document.xml") as part,
+        ):
+            body = part.read(DOCX_BYTES + 1)
     except (zipfile.BadZipFile, KeyError) as exc:
         raise FetchError(f"{url} is not a Word file that could be read: {exc}") from exc
+    if len(body) > DOCX_BYTES:
+        raise FetchError(f"{url} is a Word file too large to read")
     return "\n".join(
         html.unescape("".join(_RUN_TEXT.findall(paragraph)))
-        for paragraph in _PARAGRAPH.findall(body)
+        for paragraph in _PARAGRAPH.findall(body.decode("utf-8", errors="replace"))
     )
 
 
