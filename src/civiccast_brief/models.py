@@ -67,9 +67,26 @@ CLAUDE_TIMEOUT_S: Final = 1800
 API_KEY_VARS: Final = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 #: DeepSeek v4.1 Flash's real context window; the CLI would otherwise assume 200,000.
 DEEPSEEK_CONTEXT_WINDOW: Final = 1_048_576
-#: No MCP servers for the DeepSeek child (TownReporter D174): their tool lists cost ~165k
-#: tokens a turn, and no desk prompt uses an MCP tool. Built-in tools stay.
-DEEPSEEK_NO_MCP_ARGS: Final = (
+#: The subscription's long-lived sign-in (``claude setup-token``), when the PC uses one.
+SIGN_IN_TOKEN: Final = "CLAUDE_CODE_OAUTH_TOKEN"
+#: All the story writer's child gets of this PC's environment: what Windows and the CLI need to
+#: start, find the sign-in and reach the network. A name not listed here is not passed on.
+AGENT_ENV_VARS: Final = frozenset(
+    (
+        # Where programs, the user's folders and temporary files are.
+        "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "OS",
+        "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PROGRAMDATA", "APPDATA",
+        "LOCALAPPDATA", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "USERDOMAIN",
+        "TEMP", "TMP", "TMPDIR", "HOME", "USER", "SHELL", "PROCESSOR_ARCHITECTURE",
+        "NUMBER_OF_PROCESSORS", "LANG", "LC_ALL", "TZ", "PYTHONUTF8", "PYTHONIOENCODING",
+        # The CLI's own sign-in, and a network that needs a proxy or its own certificate.
+        SIGN_IN_TOKEN, "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS",
+    )
+)  # fmt: skip
+#: No MCP servers for an agent run (TownReporter D174): their tool lists cost ~165k tokens a
+#: turn, no desk prompt uses an MCP tool, and each one is a way out of the run folder.
+NO_MCP_ARGS: Final = (
     "--strict-mcp-config",
     "--mcp-config",
     json.dumps({"mcpServers": {}}),
@@ -237,6 +254,17 @@ def child_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ if base is None else base)
     for name in API_KEY_VARS:
         env.pop(name, None)
+    return env
+
+
+def agent_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment for the story writer, which reads text from the internet and has tools.
+
+    Only the listed variables, and the CLI is told to keep credentials from the commands it runs,
+    so the sign-in token cannot be printed into a story."""
+    values = os.environ if base is None else base
+    env = {name: value for name, value in values.items() if name.upper() in AGENT_ENV_VARS}
+    env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
     return env
 
 

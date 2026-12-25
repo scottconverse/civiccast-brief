@@ -132,6 +132,17 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Writer models
 
+- The story writer is locked in its run folder. It reads meeting text from the internet, so words in
+  that text could try to steer it. Before, it could run any program and saw every variable of the PC,
+  keys included. Now it reads and writes only in its folder, cannot change the skill's own files,
+  runs no program but the skill's check script (the CLI still lets it run the harmless read-only
+  commands it knows, such as `ls` in that folder or `whoami`), has no web tools and no MCP servers,
+  and gets only the variables it needs to start and sign in. Anything else is refused at once, not
+  asked. Your own Claude settings are not read or changed. The lock is a set of rules in the `claude`
+  CLI, not a wall in Windows, and it does not stop words in a meeting from changing what the story
+  says: the checks after the writer are for that. It needs Claude Code 2.1.259 or later.
+- The skill's files are compared with the hashes in `PIN.json` before each story. When one was
+  changed, no story is written and the error names the folder.
 - When Claude is signed out, the step now runs on the DeepSeek backup, as it already did at a usage
   limit. The log and receipt say `reason=signed_out`; `claude auth login` fixes the sign-in. Claude
   is tried again at the next step.

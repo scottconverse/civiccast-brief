@@ -550,7 +550,10 @@ the box City Council uses `claude:claude-opus-5-5` and every other body uses
 `ollama:deepseek-v4.1-flash:1214-cloud`.
 
 A meeting's story is written by the report-local-news skill, which runs the `claude` CLI in its
-own folder; `article skill --model` picks the CLI model or alias (default `opus`).
+own folder; `article skill --model` picks the CLI model or alias (default `opus`). The writer can
+read and write only in that folder, runs no program but the skill's check script (and the CLI's
+harmless read-only commands), and has no web or MCP tools. This needs Claude Code 2.1.259 or later.
+If a skill file differs from the hashes in `report-local-news/PIN.json`, no story is written.
 A second model (DeepSeek, through Ollama) then reads every printed line against the captions,
 document pages and recorded votes, together with the text its section prints before it, and copies
 the words that prove it. Code checks that those words are in the record the model was shown; that
