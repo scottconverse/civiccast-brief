@@ -9,13 +9,23 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - A meeting story no longer proves itself. Before, the source list the writer made was taken as the
   evidence, so a story with an invented vote or accusation could pass. Now a second model that did
   not write the story reads the headline, the line under it and every sentence beside the captions,
-  document pages and recorded votes, and must copy the words that prove each one. Code checks those
-  words are really there.
-- A sentence the record does not back goes back to the writer once, with the exact problem. If it is
-  still there, it is cut. If it is in the headline, the line under it or the first paragraph, the
-  story is held and the desk says why.
-- When the checking model cannot be reached, the story is held as "could not be checked", not as
-  wrong. The next run checks it again and publishes it if it passes.
+  document pages and recorded votes, and must copy the words that prove each one.
+- What code checks: the copied words are in the record that model was shown. The desk's own labels
+  and notes never count, and the meeting header and the list of names count only for a line that
+  says no more than who and when. What the model judges: that those words prove the line. Code does
+  not check that judgment.
+- A line is judged where it stands: a sentence with its paragraph and the one before it, the headline
+  with the line under it. When a cut or a move gives a line new neighbours it is read again, so "It
+  passed 6 to 1." cannot come to be about something else.
+- What a person said at the meeting is a fact only as "a resident said". The flat statement is
+  refused unless the record states it another way.
+- A sentence the record does not back goes back to the writer once, with the exact words that fail.
+  If it is still there, only that sentence is cut, and the rest is read again without it. If it is in
+  the headline, the line under it or the first paragraph, the story is held and the desk says why. So
+  is a story of more than two paragraphs with only one left.
+- When the checking model cannot be reached, or cannot answer about a line, the story is held as
+  "could not be checked", not as wrong. The weekly run tries it again like any unfinished meeting: for
+  21 days and at most 3 attempts. It then cuts what fails and publishes the story if it passes.
 - The evidence printed with a story now shows the record's words, not the writer's. Every finding is
   saved in `story-check.json` beside the story.
 - The weekly roundup uses the same check: older stories are read before they go in, and so is its

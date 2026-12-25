@@ -54,17 +54,15 @@ def no_second_reader(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def agreeing_reader(monkeypatch: pytest.MonkeyPatch, no_second_reader: None) -> None:
-    """A second reader that backs every line with words of the meeting header, for the tests
-    that are about something other than what the record says."""
-    import json
-
+    """A second reader that backs every line, for the tests that are about something other than
+    what the record says (their meetings have no record to copy a proof from)."""
     from civiccast_brief.article import ground
 
-    def agree(prompt: str):
-        proof = prompt.split("\nMEETING: ", 1)[1].split("\n", 1)[0]
-        rows = json.loads(prompt.split("\nROWS\n", 1)[1])
-        numbers = [line["index"] for row in rows for line in row["lines"]]
-        answer = [{"index": n, "verdict": "supported", "proof": proof} for n in numbers]
-        return json.dumps({"rows": answer}), None
+    def agree(blocks, _record, _complete, *, log=None):
+        return [
+            ground.Line(b.where, text, ground.SUPPORTED, "words of the record", context=b.context)
+            for b in blocks
+            for text in b.lines
+        ]
 
-    monkeypatch.setattr(ground, "second_reader", lambda _body="": agree)
+    monkeypatch.setattr(ground, "check_claims", agree)

@@ -29,7 +29,7 @@ import json
 import re
 import sys
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -45,8 +45,10 @@ from civiccast_brief.article.names import (
 from civiccast_brief.article.terms import load_record, repair_terms
 from civiccast_brief.article.title import save_title, write_title
 from civiccast_brief.article.writer import (
+    Article,
     ArticleFormatError,
     DocPage,
+    Dropped,
     Issue,
     article_to_dict,
     caption_windows,
@@ -55,6 +57,7 @@ from civiccast_brief.article.writer import (
     claim_speakers,
     condense_announcements,
     drop_unsupported,
+    heading_context,
     keeps_heading,
     keeps_headline,
     lead_is_routine,
@@ -66,6 +69,7 @@ from civiccast_brief.article.writer import (
     save_article,
     story_too_short,
     story_words,
+    top_context,
     top_news,
     write_article,
 )
@@ -74,7 +78,7 @@ from civiccast_brief.meeting.roster import MEETING_ROSTER_FILE, load_roster
 from civiccast_brief.review.desk import stage_item
 from civiccast_brief.review.store import ReviewError, ReviewStore, first_failure
 from civiccast_brief.script.checker import header_text
-from civiccast_brief.script.recap import load_recap, named_bodies, save_recap
+from civiccast_brief.script.recap import Recap, load_recap, named_bodies, save_recap
 from civiccast_brief.script.writer import ROUNDUP_ID
 
 #: The note for a story that passes the check but is thinner than the facts support.
@@ -471,6 +475,10 @@ def _title(args: argparse.Namespace) -> int:
     return 0
 
 
+#: What the writer is told when no vote could be read. It is the desk's note, not the record.
+NO_VOTES = "No official minutes or readable clerk's roll call for this meeting."
+
+
 def _votes_and_members(
     args: argparse.Namespace, recap, data: dict[str, Any], segments, people: People, pages
 ) -> tuple[str, list[str]]:
@@ -491,7 +499,7 @@ def _votes_and_members(
             "clerk's roll call in the video:\n" + roll_text
         )
     else:
-        votes = "No official minutes or readable clerk's roll call for this meeting."
+        votes = NO_VOTES
     print(
         f"minutes: {'official votes' if minutes_votes else 'not published'}; "
         f"roll calls with certain names: {len(calls)}",
@@ -525,7 +533,7 @@ def _meeting_record(
         header=header_text(recap),
         date=recap.meeting_date,
         names="\n".join(names),
-        votes=votes,
+        votes="" if votes == NO_VOTES else votes,
         captions=tuple(captions),
         pages=pages or {},
     )
@@ -560,7 +568,22 @@ def _skill(args: argparse.Namespace) -> int:
         + "\n"
     )
     shown = _meeting_record(args, recap, votes, people, pages, brief=bool(brief))
-    second_reader = ground.second_reader(recap.body)
+    read = _reading(shown, ground.second_reader(recap.body))
+
+    def drop(draft: _Draft) -> tuple[Article, Dropped]:
+        return drop_unsupported(
+            draft.evidence,
+            draft.article,
+            windows,
+            pages,
+            speakers,
+            people,
+            record,
+            skill_evidence=True,
+            document_brief=bool(brief),
+            grounding=draft.check,
+        )
+
     work = args.work or args.out.parent / "skill"
     today = args.today or datetime.now().strftime("%A, %b. %d, %Y")
     desk_rules = skill_desk_rules(recap)
@@ -647,21 +670,19 @@ def _skill(args: argparse.Namespace) -> int:
         # spelling; the sentence and its facts stay. A seat-only mention is never filled in
         # from the roster here: the roster may be stale after an election.
         article = _repair(article, people, record, evidence_recap, add_seat_names=False)
+        # Shaped before it is read: a paragraph moved later would stand beside other words.
+        article = _structured(article)
         # The story's claims are the writer's word. A second reader checks every printed line
         # against the record, and only what it finds there becomes the story's evidence.
         entries = skill.parse_claims(run.story.claims)
-        check, article, evidence_recap = _second_read(
-            article,
-            evidence_recap,
-            shown,
-            second_reader,
-            ground.StoryCheck(
-                claims=tuple(
-                    (claim.id, claim.text, entry.sources)
-                    for claim, entry in zip(story_claims, entries, strict=True)
-                )
-            ),
+        prior = ground.StoryCheck(
+            claims=tuple(
+                (claim.id, claim.text, entry.sources)
+                for claim, entry in zip(story_claims, entries, strict=True)
+            )
         )
+        draft = read(_Draft(article, prior, evidence_recap))
+        article, check, evidence_recap = draft.article, draft.check, draft.evidence
         report = check_article(
             evidence_recap,
             article,
@@ -675,13 +696,13 @@ def _skill(args: argparse.Namespace) -> int:
             agenda_only=brief == "agenda",
             grounding=check,
         )
-        report.issues = check.one_reason(report.issues)
-        if check.unread:
+        check.tell_once(report)
+        if check.unread(article):
             # The model could not answer. Another draft would not change that: the story is
             # saved and held, and the stage step (or the next run) asks again.
             print(report.render(), file=sys.stderr)
             break
-        candidates.append((article, report, evidence_recap, run.story, check))
+        candidates.append((draft, run.story))
         if report.passed and args.fixture is not None:
             fixture = golden.load_fixture_file(args.fixture)
             scored = golden.score(
@@ -707,23 +728,12 @@ def _skill(args: argparse.Namespace) -> int:
     if not report.passed:
         # The skill's prose may state facts the checked claims do not hold. Drop those
         # paragraphs rather than publish them; the longest passing draft is kept.
-        attempts = []
-        for candidate, _, candidate_recap, candidate_story, candidate_check in candidates:
-            kept, dropped = drop_unsupported(
-                candidate_recap,
-                candidate,
-                windows,
-                pages,
-                speakers,
-                people,
-                record,
-                skill_evidence=True,
-                document_brief=bool(brief),
-                grounding=candidate_check,
-            )
+        passing = []
+        for original, story in candidates:
+            draft, dropped = _trim(original, drop, read)
             kept_report = check_article(
-                candidate_recap,
-                kept,
+                draft.evidence,
+                draft.article,
                 windows,
                 pages,
                 speakers,
@@ -732,35 +742,23 @@ def _skill(args: argparse.Namespace) -> int:
                 skill_evidence=True,
                 document_brief=bool(brief),
                 agenda_only=brief == "agenda",
-                grounding=candidate_check,
+                grounding=draft.check,
             )
             # A later paragraph can go. The headline, dek and lead are what the story says.
-            kept_report.issues.extend(candidate_check.top_issues(candidate))
-            attempts.append(
-                (kept, dropped, kept_report, candidate_recap, candidate_story, candidate_check)
-            )
-        passing = [
-            attempt
-            for attempt, (original, *_) in zip(attempts, candidates, strict=True)
-            if attempt[2].passed
-            and _enough_left(attempt[0])
-            and (not brief or keeps_headline(original, attempt[0]))
-        ]
+            kept_report.issues.extend(original.check.top_issues(original.article))
+            if (
+                kept_report.passed
+                and _enough_left(original.article, draft.article)
+                and (not brief or keeps_headline(original.article, draft.article))
+            ):
+                passing.append((draft, dropped, kept_report, story))
         if passing:
-            article, dropped, report, evidence_recap, chosen_story, check = max(
-                passing, key=lambda a: story_words(a[0])
+            draft, dropped, report, chosen_story = max(
+                passing, key=lambda a: story_words(a[0].article)
             )
+            article, check, evidence_recap = draft.article, draft.check, draft.evidence
             for line in dropped.lines():
                 print(line, file=sys.stderr)
-    article, moved = merge_announcements(article)
-    for line in moved:
-        print(f"structure: {line}", file=sys.stderr)
-    article, condensed = condense_announcements(article)
-    for line in condensed:
-        print(f"structure: {line}", file=sys.stderr)
-    article, shortened = limit_interviews(article)
-    for line in shortened:
-        print(f"structure: {line}", file=sys.stderr)
     evidence_recap = cited_recap(evidence_recap, article)
     check.save(args.out.with_name(ground.CHECK_NAME))
     story_recap_path = args.out.with_name("story-recap.json")
@@ -780,19 +778,72 @@ def _skill(args: argparse.Namespace) -> int:
     return 0 if report.passed and article.paragraphs else 1
 
 
-def _second_read(article, evidence, shown, second_reader, prior: ground.StoryCheck):
-    """Read every line ``prior`` has not settled against the record. Returns the check, the
-    story citing only claims the record backs, and the evidence with the record's words."""
-    check = ground.check_story(
-        article,
-        evidence.claims,
-        shown,
-        second_reader,
-        prior,
-        log=lambda m: print(m, file=sys.stderr),
-    )
-    claims = check.proven_claims(evidence.claims)
-    return check, ground.rest_on(article, claims), replace(evidence, claims=tuple(claims))
+@dataclass(frozen=True)
+class _Draft:
+    """A story, what the second reader found in it, and the evidence it may cite."""
+
+    article: Article
+    check: ground.StoryCheck
+    evidence: Recap
+
+
+_Read = Callable[[_Draft], _Draft]
+
+#: How often a cut story is read again beside its new neighbours. Past this, a paragraph whose
+#: neighbour went is dropped unread.
+TRIM_ROUNDS = 3
+
+
+def _log(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
+def _reading(shown: ground.MeetingRecord, reader: models.Complete) -> _Read:
+    """Reads every line a draft's check has not settled against one meeting's record."""
+
+    def read(draft: _Draft) -> _Draft:
+        article, evidence = draft.article, draft.evidence
+        check = ground.check_story(article, evidence.claims, shown, reader, draft.check, log=_log)
+        claims = tuple(check.proven_claims(article, evidence.claims))
+        return _Draft(ground.rest_on(article, claims), check, replace(evidence, claims=claims))
+
+    return read
+
+
+def _trim(
+    draft: _Draft, drop: Callable[[_Draft], tuple[Article, Dropped]], read: _Read
+) -> tuple[_Draft, Dropped]:
+    """Drop what fails until nothing does, reading what is left beside its new neighbours each
+    time: "It passed 6 to 1." must not come to be about the paragraph that now stands before it.
+    Stops as it is when lines stay unread, since an outage is no reason to drop them."""
+    cut = Dropped()
+    for _ in range(TRIM_ROUNDS):
+        if draft.check.unread(draft.article):
+            return draft, cut
+        kept, dropped = drop(draft)
+        if kept == draft.article:
+            return draft, cut
+        cut.add(dropped)
+        draft = read(replace(draft, article=kept))
+    if draft.check.unread(draft.article):
+        return draft, cut
+    while True:
+        # Nothing more is read, so a line beside a new neighbour fails like a false one.
+        kept, dropped = drop(draft)
+        if kept == draft.article:
+            return draft, cut
+        cut.add(dropped)
+        draft = replace(draft, article=kept)
+
+
+def _structured(article: Article, *, roundup: bool = False, quiet: bool = False) -> Article:
+    article, moved = merge_announcements(article, roundup)
+    article, condensed = condense_announcements(article, roundup)
+    article, shortened = limit_interviews(article)
+    if not quiet:
+        for line in [*moved, *condensed, *shortened]:
+            _log(f"structure: {line}")
+    return article
 
 
 def skill_desk_rules(recap: Any) -> str:
@@ -839,8 +890,9 @@ def votes_text_from(data: dict[str, Any]) -> str:
     return votes_from_documents(data)
 
 
-#: A document brief cut down by a repair must keep a lead and at least one paragraph more.
-MIN_REPAIRED_BRIEF_PARAGRAPHS = 2
+#: A document brief, or a story that had more than two paragraphs, must keep a lead and at least
+#: one paragraph more when it is cut down.
+MIN_REPAIRED_PARAGRAPHS = 2
 
 
 class _StageCheck:
@@ -855,6 +907,7 @@ class _StageCheck:
         *,
         skill_evidence: bool,
         grounding: ground.StoryCheck | None = None,
+        read: _Read | None = None,
     ):
         self.recap, self.evidence, self.skill_evidence = recap, evidence, skill_evidence
         #: The second reader's findings. A skill story without them has not been checked.
@@ -864,6 +917,10 @@ class _StageCheck:
         self.pages = _pages(args)
         self.record = load_record(_record_pages(args, recap))
         self.people = _people(args, recap, self.pages)
+        #: How lines are read. A roundup's are read beside its meetings' records, which only the
+        #: step that builds it has; without them a changed roundup stays unread, and is held.
+        self._read = read or (self._read_meeting if recap.video_id != ROUNDUP_ID else lambda d: d)
+        self._shown: ground.MeetingRecord | None = None
 
     def shape(self, article, *, quiet: bool = False):
         # An older saved story may print a caption's spelling. Staging is the last chance to
@@ -877,14 +934,24 @@ class _StageCheck:
             quiet=quiet,
             add_seat_names=not self.skill_evidence,
         )
-        roundup = self.recap.video_id == ROUNDUP_ID
-        article, moved = merge_announcements(article, roundup)
-        article, condensed = condense_announcements(article, roundup)
-        article, shortened = limit_interviews(article)
-        if not quiet:
-            for line in [*moved, *condensed, *shortened]:
-                print(f"structure: {line}", file=sys.stderr)
-        return article
+        return _structured(article, roundup=self.recap.video_id == ROUNDUP_ID, quiet=quiet)
+
+    def shown(self, *, brief: bool = False) -> ground.MeetingRecord:
+        """The meeting's own records, as the second reader sees them."""
+        if self._shown is None:
+            data = _documents_data(self.args)
+            segments = _segments(self.args, self.recap) or []
+            votes, _ = _votes_and_members(
+                self.args, self.recap, data, segments, self.people, self.pages
+            )
+            self._shown = _meeting_record(
+                self.args, self.recap, votes, self.people, self.pages, brief=brief
+            )
+        return self._shown
+
+    def _read_meeting(self, draft: _Draft) -> _Draft:
+        shown = self.shown(brief=bool(draft.article.brief))
+        return _reading(shown, ground.second_reader(self.recap.body))(draft)
 
     def settle(self, article):
         """Read every line the saved check left unread: the model was down when the story was
@@ -893,23 +960,14 @@ class _StageCheck:
         prior = self.grounding
         if not prior.claims and (claims := ground.saved_claims(self.evidence.claims)):
             prior = replace(prior, claims=claims)
-        data = _documents_data(self.args)
-        segments = _segments(self.args, self.recap) or []
-        votes, _ = _votes_and_members(
-            self.args, self.recap, data, segments, self.people, self.pages
-        )
-        shown = _meeting_record(
-            self.args, self.recap, votes, self.people, self.pages, brief=bool(article.brief)
-        )
-        self.grounding, article, self.evidence = _second_read(
-            article, self.evidence, shown, ground.second_reader(self.recap.body), prior
-        )
-        return article
+        draft = self._read(_Draft(article, prior, self.evidence))
+        self.grounding, self.evidence = draft.check, draft.evidence
+        return draft.article
 
     def check(self, article):
         report = self._check(article)
         if self.grounding is not None:
-            report.issues = self.grounding.one_reason(report.issues)
+            self.grounding.tell_once(report)
         return report
 
     def _check(self, article):
@@ -931,6 +989,29 @@ class _StageCheck:
     def drop(self, article):
         """The story without the parts that fail, its check, and what was dropped. The check
         fails when too little is left to print."""
+        if self.grounding is None:
+            kept, dropped = self._cut(article)
+            report = self.check(kept)
+        else:
+            draft = _Draft(article, self.grounding, self.evidence)
+            draft, dropped = _trim(draft, self._cut_draft, self._read)
+            kept, self.grounding, self.evidence = draft.article, draft.check, draft.evidence
+            report = self.check(kept)
+            report.issues.extend(self.grounding.top_issues(article))
+        if not keeps_headline(article, kept):
+            report.issues.append(
+                Issue("headline", "lost_support", "the repair dropped what it is about")
+            )
+        if not _enough_left(article, kept):
+            report.issues.append(Issue("story", "too_short", "too little is left to print"))
+        return kept, report, dropped
+
+    def _cut_draft(self, draft: _Draft) -> tuple[Article, Dropped]:
+        self.grounding, self.evidence = draft.check, draft.evidence
+        return self._cut(draft.article)
+
+    def _cut(self, article) -> tuple[Article, Dropped]:
+        roundup = self.recap.video_id == ROUNDUP_ID
         kept, dropped = drop_unsupported(
             self.evidence,
             article,
@@ -941,30 +1022,29 @@ class _StageCheck:
             self.record,
             skill_evidence=self.skill_evidence,
             document_brief=bool(article.brief),
-            headings=self.recap.video_id != ROUNDUP_ID,
+            headings=not roundup,
             grounding=self.grounding,
         )
-        roundup = self.recap.video_id == ROUNDUP_ID
         if roundup:
-            kept = _without_orphaned_sections(article, kept)
-        report = self.check(kept)
-        if self.grounding is not None:
-            report.issues.extend(self.grounding.top_issues(article))
-        if not keeps_headline(article, kept):
-            report.issues.append(
-                Issue("headline", "lost_support", "the repair dropped what it is about")
-            )
-        if not _enough_left(kept):
-            report.issues.append(Issue("story", "too_short", "too little is left to print"))
-        return kept, report, dropped
+            kept = _without_orphaned_sections(article, kept, self.grounding)
+        return kept, dropped
 
 
-def _without_orphaned_sections(before, after):
+def _without_orphaned_sections(before, after, check: ground.StoryCheck | None):
     """A roundup section is another meeting's story under its headline. Once the paragraphs
-    that headline is about are dropped, the whole section goes."""
+    that headline is about are dropped, or the record does not back it, the whole section goes."""
     from civiccast_brief.article.roundup import ALSO_HEADING
 
     sources = {s.heading: s.paragraphs for s in before.sections if s.heading}
+    if check is not None:
+        unbacked = {
+            s.heading
+            for s in before.sections
+            if s.heading and check.issues("heading", s.heading, heading_context(s))
+        }
+        after = replace(
+            after, sections=tuple(s for s in after.sections if s.heading not in unbacked)
+        )
     sections = tuple(
         section
         for section in after.sections
@@ -976,14 +1056,15 @@ def _without_orphaned_sections(before, after):
     return replace(after, sections=sections)
 
 
-def _enough_left(article) -> bool:
-    least = MIN_REPAIRED_BRIEF_PARAGRAPHS if article.brief else 1
-    return len(article.paragraphs) >= least
+def _enough_left(before, after) -> bool:
+    """Whether a cut story is still a story, and not one paragraph left out of many."""
+    least = MIN_REPAIRED_PARAGRAPHS if after.brief or len(before.paragraphs) > 2 else 1
+    return len(after.paragraphs) >= least
 
 
 def _repaired_roundup(judge: _StageCheck, stories, article, report):
     """A version of a failing roundup that passes the stage check, with what changed, or
-    None. No model call.
+    None. The second reader is asked only about lines that get new neighbours.
 
     First the same roundup without its failing paragraphs. Then each meeting story as the
     lead (the one holding the claim the check names first), with its own headline: its first
@@ -1008,7 +1089,7 @@ def _repaired_roundup(judge: _StageCheck, stories, article, report):
             passing = []
             for depth in (None,) if dek else (3, None):
                 draft, _ = roundup_mod.build(stories, lead=lead, depth=depth, dek=dek)
-                draft = judge.shape(draft, quiet=True)
+                draft = judge.settle(judge.shape(draft, quiet=True))
                 lines: list[str] = []
                 draft_report = judge.check(draft)
                 if not draft_report.passed:
@@ -1047,25 +1128,54 @@ def _read_story(args: argparse.Namespace, path: Path):
         grounding=ground.load_check(path.with_name(ground.CHECK_NAME)),
     )
     article = _settled_on_disk(judge, story.article, path)
-    return roundup_mod.Story(article=article, recap=judge.evidence), judge.grounding
+    return roundup_mod.Story(article=article, recap=judge.evidence), judge
 
 
-def _read_title(headline: str, article, merged, check: ground.StoryCheck) -> ground.StoryCheck:
-    """``check`` with the roundup's title read against the meetings' proven lines."""
-    proven = [line for line in check.lines if line.verdict == ground.SUPPORTED]
-    shown = ground.MeetingRecord(
-        header=header_text(merged),
-        date=merged.meeting_date,
-        captions=tuple((float(n), line.text) for n, line in enumerate(proven)),
-    )
-    return ground.check_story(
-        replace(article, headline=headline),
-        merged.claims,
-        shown,
-        ground.second_reader(merged.body),
-        check,
-        log=lambda m: print(m, file=sys.stderr),
-    )
+def _reading_roundup(stories, judges: list[_StageCheck], merged, reader: models.Complete) -> _Read:
+    """Reads a roundup's unread lines, each part against the record of the meeting it came from.
+    A title written for the whole week has no one meeting: it is read against the lines the
+    meetings' own records prove."""
+    headlines = [story.article.headline for story in stories]
+
+    def of_meeting(number: int, block: ground.Block, check: ground.StoryCheck) -> ground.Block:
+        """The block with this meeting's sources only: another one's times mean nothing here."""
+        sources = {claim_id: named for claim_id, _, named in check.claims}
+        mine = [i for i in block.claim_ids if i.startswith(f"m{number + 1}-")]
+        return replace(block, sources=tuple(s for i in mine for s in sources.get(i, ())))
+
+    def read(draft: _Draft) -> _Draft:
+        article, check = draft.article, draft.check
+        lead = headlines.index(article.headline) if article.headline in headlines else None
+
+        def meeting_of(block: ground.Block) -> int | None:
+            if block.where == ground.TOP_PART:
+                return lead
+            # "m2-s01" is a claim of the second story.
+            return int(block.claim_ids[0].split("-")[0][1:]) - 1
+
+        blocks = ground.unread_blocks(article, {}, check)
+        for number, judge in enumerate(judges):
+            theirs = [of_meeting(number, b, check) for b in blocks if meeting_of(b) == number]
+            if theirs:
+                lines = ground.check_claims(theirs, judge.shown(), reader, log=_log)
+                check = ground.with_findings(check, lines)
+        if title := [block for block in blocks if meeting_of(block) is None]:
+            proven = ground.MeetingRecord(
+                header=header_text(merged),
+                date=merged.meeting_date,
+                captions=tuple(enumerate(check.proven_lines(article))),
+            )
+            lines = ground.check_claims(title, proven, reader, log=_log)
+            check = ground.with_findings(check, lines)
+        return replace(draft, check=check)
+
+    return read
+
+
+def _headline_stands(check: ground.StoryCheck, article) -> bool:
+    """False when the record does not back the headline. One still unread is not refused here."""
+    found = check.issues("headline", article.headline, top_context(article))
+    return all(issue.code == "could_not_check" for issue in found)
 
 
 def _from_stories(args: argparse.Namespace) -> int:
@@ -1076,8 +1186,8 @@ def _from_stories(args: argparse.Namespace) -> int:
     try:
         read = [_read_story(args, path) for path in args.story]
         # A story whose headline the record does not back is not news the week can carry.
-        used = [(s, c) for s, c in read if c.unread or not c.issues("headline", s.article.headline)]
-        stories = [story for story, _ in used]
+        used = [(s, judge) for s, judge in read if _headline_stands(judge.grounding, s.article)]
+        stories, judges = [story for story, _ in used], [judge for _, judge in used]
         article, merged = roundup_mod.build(stories)
     except (OSError, ValueError) as exc:
         print(f"roundup failed: {exc}", file=sys.stderr)
@@ -1096,21 +1206,39 @@ def _from_stories(args: argparse.Namespace) -> int:
     # meetings' recaps the title was written from (Boulder, Dec 3 2026). Without a title that
     # passes, the lead story's headline is kept.
     headline = roundup_mod.checked_title_headline(merged, args.recap.parent, article.headline)
-    check = ground.StoryCheck(tuple(line for _, story_check in used for line in story_check.lines))
-    if headline != article.headline and not check.unread:
-        # The title is a model's own line, so it is read too: against the lines already proven.
-        titled = _read_title(headline, article, merged, check)
-        if not titled.issues("headline", headline):
-            check, article = titled, replace(article, headline=headline)
+    checks = [story_judge.grounding for story_judge in judges]
+    judge = _StageCheck(
+        args,
+        base,
+        merged,
+        skill_evidence=True,
+        grounding=ground.StoryCheck(
+            tuple(line for check in checks for line in check.lines),
+            # The merged recap names the second story's claim s01 "m2-s01".
+            tuple(
+                (f"m{number}-{claim_id}", text, sources)
+                for number, check in enumerate(checks, 1)
+                for claim_id, text, sources in check.claims
+            ),
+        ),
+        read=_reading_roundup(stories, judges, merged, ground.second_reader(merged.body)),
+    )
+    own = article
+    article = replace(own, headline=headline)
+    shaped = judge.settle(judge.shape(article, quiet=True))
+    if headline != own.headline and (
+        judge.grounding.unread(shaped) or not _headline_stands(judge.grounding, shaped)
+    ):
+        # The title is a model's own line. One that is not proven gives way to the lead story's.
+        article = own
+        shaped = judge.settle(judge.shape(article, quiet=True))
     evidence = args.recap.with_name("story-recap.json")
     save_recap(merged, evidence)
-    check.save(evidence.with_name(ground.CHECK_NAME))
-    judge = _StageCheck(args, base, merged, skill_evidence=True, grounding=check)
-    report = judge.check(judge.shape(article, quiet=True))
+    report = judge.check(shaped)
     if not report.passed:
         print(report.render(), file=sys.stderr)
         # Lines no one could read are not false lines: the roundup is held whole.
-        unread = any(issue.code == "could_not_check" for issue in report.issues)
+        unread = judge.grounding.unread(shaped)
         repaired = None if unread else _repaired_roundup(judge, stories, article, report)
         if repaired is None:
             print("roundup repair: no version of the roundup passes", file=sys.stderr)
@@ -1118,6 +1246,7 @@ def _from_stories(args: argparse.Namespace) -> int:
             article, lines = repaired
             for line in ["the roundup failed its check and was repaired", *lines]:
                 print(f"roundup repair: {line}", file=sys.stderr)
+    judge.grounding.save(evidence.with_name(ground.CHECK_NAME))
     json_path, md_path = save_article(merged, article, args.out, None, None)
     print(f"wrote {json_path} and {md_path}")
     print(f"wrote {evidence}", file=sys.stderr)
@@ -1221,14 +1350,19 @@ def _item_exists(db: Path, meeting_id: str, kind: str) -> bool:
         return store.item_for(meeting_id, kind) is not None
 
 
+def _save_read(judge: _StageCheck, article, path: Path) -> None:
+    """Keep a story with its findings and its evidence: they are only good together."""
+    judge.grounding.save(path.with_name(ground.CHECK_NAME))
+    save_recap(judge.evidence, path.with_name("story-recap.json"))
+    save_article(judge.evidence, article, path.with_suffix(""), judge.pages, judge.people)
+
+
 def _settled_on_disk(judge: _StageCheck, article, path: Path):
     """``article`` with every line read, and the findings saved beside it when any were new."""
     before = judge.grounding
     article = judge.settle(article)
     if judge.grounding is not before:
-        judge.grounding.save(path.with_name(ground.CHECK_NAME))
-        save_recap(judge.evidence, path.with_name("story-recap.json"))
-        save_article(judge.evidence, article, path.with_suffix(""), judge.pages, judge.people)
+        _save_read(judge, article, path)
     return article
 
 
@@ -1254,21 +1388,27 @@ def _stage(args: argparse.Namespace) -> int:
         grounding=_saved_check(args),
     )
     article = judge.shape(article)
-    if judge.skill_evidence and recap.video_id != ROUNDUP_ID:
+    meeting_story = judge.skill_evidence and recap.video_id != ROUNDUP_ID
+    if meeting_story:
         # A roundup is read as its meetings' stories, where the captions and documents are.
         article = _settled_on_disk(judge, article, args.article)
-    evidence = judge.evidence
     report = judge.check(article)
     unread = any(issue.code == "could_not_check" for issue in report.issues)
+    # A meeting story read only now, after an outage, was never cut down by the step that wrote it.
+    repair = args.repair or (meeting_story and not args.recheck)
     # A line nobody could read is not a false line: nothing is dropped for it.
-    if args.repair and not report.passed and not unread:
+    if repair and not report.passed and not unread:
         kept, kept_report, dropped = judge.drop(article)
         if kept_report.passed:
             for line in dropped.lines():
                 print(f"repair: {line}", file=sys.stderr)
             article, report = kept, kept_report
             # Kept on disk too: a later roundup is built from this file.
-            save_article(evidence, article, args.article.with_suffix(""), judge.pages, judge.people)
+            if meeting_story:
+                _save_read(judge, article, args.article)
+            else:
+                out = args.article.with_suffix("")
+                save_article(judge.evidence, article, out, judge.pages, judge.people)
     meeting_id = f"roundup {recap.meeting_date}" if recap.video_id == ROUNDUP_ID else recap.video_id
     try:
         content = article_to_dict(article)

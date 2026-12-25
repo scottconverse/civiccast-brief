@@ -4,11 +4,12 @@ the ALSO heading, and the evidence the page publishes."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from civiccast_brief.article import skill
+from civiccast_brief.article import ground, skill
 from civiccast_brief.article.__main__ import main, skill_desk_rules
 from civiccast_brief.article.terms import load_record
 from civiccast_brief.article.writer import (
@@ -468,6 +469,17 @@ def test_a_retry_judges_each_draft_against_its_own_claims(
         skill.SkillRun(True, tmp_path / "skill", story=skill.parse_skill_story(RUN_TWO_STORY)),
     ]
     monkeypatch.setattr(skill, "run_skill", lambda **_kwargs: runs.pop(0))
+    agree = ground.check_claims
+
+    def all_but_the_audit(*args, **kwargs):
+        return [
+            replace(line, verdict=ground.WRONG, problem="it was 8 to 1")
+            if "audit" in line.text
+            else line
+            for line in agree(*args, **kwargs)
+        ]
+
+    monkeypatch.setattr(ground, "check_claims", all_but_the_audit)
 
     out = tmp_path / "article"
     assert main(["skill", "--recap", str(recap_path), "--out", str(out)]) == 0

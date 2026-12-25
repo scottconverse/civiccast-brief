@@ -1170,6 +1170,22 @@ def _check_who(
             )
 
 
+def paragraph_context(before: str, text: str) -> str:
+    """The printed text a paragraph's lines are read in: the paragraph before it, then itself."""
+    return f"{before}\n\n{text}" if before else text
+
+
+def heading_context(section: Section) -> str:
+    """A section heading is read with the paragraph under it."""
+    first = section.paragraphs[0].text if section.paragraphs else ""
+    return paragraph_context(section.heading or "", first)
+
+
+def top_context(article: Article) -> str:
+    """The headline and the dek are read together."""
+    return paragraph_context(article.headline, article.dek) if article.dek else article.headline
+
+
 def _check_text(
     where: str,
     text: str,
@@ -1185,9 +1201,10 @@ def _check_text(
     spoken: bool = False,
     skill_evidence: bool = False,
     grounding: StoryCheck | None = None,
+    context: str = "",
 ) -> None:
     if grounding is not None:
-        issues.extend(grounding.issues(where, text))
+        issues.extend(grounding.issues(where, text, context))
     known = {c.id: c for c in recap.claims}
     for claim_id in claim_ids:
         if claim_id not in known:
@@ -1467,6 +1484,7 @@ def check_article(
     report = ArticleReport(article=article)
     issues = report.issues
     number = 0
+    before = ""
     for s_no, section in enumerate(article.sections, 1):
         section_ids: dict[str, None] = {}
         section_pages: dict[str, None] = {}
@@ -1486,7 +1504,9 @@ def check_article(
                 record,
                 skill_evidence=skill_evidence,
                 grounding=grounding,
+                context=paragraph_context(before, paragraph.text),
             )
+            before = paragraph.text
             section_ids.update(dict.fromkeys(paragraph.claim_ids))
             section_pages.update(dict.fromkeys(paragraph.page_ids))
         if section.heading and not skill_evidence:
@@ -1505,7 +1525,8 @@ def check_article(
                 skill_evidence=skill_evidence,
             )
         elif section.heading and grounding is not None:
-            issues.extend(grounding.issues(f"section {s_no} heading", section.heading))
+            where, context = f"section {s_no} heading", heading_context(section)
+            issues.extend(grounding.issues(where, section.heading, context))
     cited, cited_pages = article.cited, article.cited_pages
     _check_text(
         "headline",
@@ -1521,6 +1542,7 @@ def check_article(
         record,
         skill_evidence=skill_evidence,
         grounding=grounding,
+        context=top_context(article),
     )
     if article.dek:
         _check_text(
@@ -1537,6 +1559,7 @@ def check_article(
             record,
             skill_evidence=skill_evidence,
             grounding=grounding,
+            context=top_context(article),
         )
     for v_no, vote in enumerate(article.votes, 1):
         _check_vote(f"vote {v_no}", vote, recap, issues, windows, speakers, people, record)
@@ -1603,7 +1626,14 @@ class Dropped:
     votes: list[Vote] = field(default_factory=list)
     quotes: list[Quote] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)  # blanked headings and dek
-    sentences: list[str] = field(default_factory=list)  # cut from the end of a kept paragraph
+    sentences: list[str] = field(default_factory=list)  # cut from a kept paragraph
+
+    def add(self, other: Dropped) -> None:
+        self.paragraphs += other.paragraphs
+        self.votes += other.votes
+        self.quotes += other.quotes
+        self.texts += other.texts
+        self.sentences += other.sentences
 
     def lines(self) -> list[str]:
         out = [f"dropped paragraph: {p.text[:100]}" for p in self.paragraphs]
@@ -1672,11 +1702,16 @@ def drop_unsupported(
 ) -> tuple[Article, Dropped]:
     """Remove the parts that fail the check. The headline is kept as it is.
 
+    ``grounding`` is asked about each part where it stood in ``article``. What is left can stand
+    beside new neighbours, so the caller has it read again.
+
     A ``document_brief`` paragraph that cites no document page fails too. ``headings=False``
     leaves headings alone, for a story whose check does not read them (the roundup)."""
     dropped = Dropped()
 
-    def fails(where: str, text: str, ids: tuple[str, ...], page_ids: tuple[str, ...]) -> bool:
+    def fails(
+        where: str, text: str, ids: tuple[str, ...], page_ids: tuple[str, ...], context: str
+    ) -> bool:
         issues: list[Issue] = []
         _check_text(
             where,
@@ -1692,35 +1727,38 @@ def drop_unsupported(
             record,
             skill_evidence=skill_evidence,
             grounding=grounding,
+            context=context,
         )
         return bool(issues)
 
     sections = []
+    before = ""
     for section in article.sections:
         kept = []
         for paragraph in section.paragraphs:
+            cited, cited_pages = paragraph.claim_ids, paragraph.page_ids
+            context, before = paragraph_context(before, paragraph.text), paragraph.text
             if document_brief and not paragraph.page_ids:
                 dropped.paragraphs.append(paragraph)
                 continue
-            if not fails("paragraph", paragraph.text, paragraph.claim_ids, paragraph.page_ids):
+            if not fails("paragraph", paragraph.text, cited, cited_pages, context):
                 kept.append(paragraph)
                 continue
             # Keep the sentences up to the first one that fails: a later sentence that has no
             # evidence must not take the sourced sentences before it down with it. Sentences
-            # after a failing one are dropped too, since they may lean on it.
-            sentences = split_sentences(paragraph.text)
+            # after a failing one may lean on it. They stay only when a second reader is there
+            # to read them again without it.
             good: list[str] = []
-            for sentence in sentences:
-                if fails("paragraph", sentence, paragraph.claim_ids, paragraph.page_ids):
-                    break
-                good.append(sentence)
+            bad: list[str] = []
+            for sentence in split_sentences(paragraph.text):
+                leans = bool(bad) and grounding is None
+                if leans or fails("paragraph", sentence, cited, cited_pages, context):
+                    bad.append(sentence)
+                else:
+                    good.append(sentence)
             whole = " ".join(good)
-            if (
-                good
-                and len(good) < len(sentences)
-                and not fails("paragraph", whole, paragraph.claim_ids, paragraph.page_ids)
-            ):
-                dropped.sentences.extend(sentences[len(good) :])
+            if good and bad and not fails("paragraph", whole, cited, cited_pages, context):
+                dropped.sentences.extend(bad)
                 kept.append(replace(paragraph, text=whole))
             else:
                 dropped.paragraphs.append(paragraph)
@@ -1729,12 +1767,13 @@ def drop_unsupported(
         heading = section.heading
         ids = tuple(dict.fromkeys(i for p in kept for i in p.claim_ids))
         page_ids = tuple(dict.fromkeys(i for p in kept for i in p.page_ids))
-        if headings and heading and fails("heading", heading, ids, page_ids):
+        context = heading_context(section)
+        if headings and heading and fails("heading", heading, ids, page_ids, context):
             dropped.texts.append(heading)
             heading = None
         sections.append(Section(heading=heading, paragraphs=tuple(kept)))
     out = replace(article, sections=tuple(sections))
-    if out.dek and fails("dek", out.dek, out.cited, out.cited_pages):
+    if out.dek and fails("dek", out.dek, out.cited, out.cited_pages, top_context(out)):
         dropped.texts.append(out.dek)
         out = replace(out, dek="")
     votes, quotes = [], []
