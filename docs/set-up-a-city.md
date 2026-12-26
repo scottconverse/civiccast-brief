@@ -498,7 +498,9 @@ The buttons on an item page:
 - **Hold** and **Kill** take an item out of the export.
 - When the city has a website set up, Publish, Save on a published item, Unpublish and Kill rebuild
   and deploy the site about half a minute later, and the item says when that worked. Without one,
-  the change goes out with the next weekly run.
+  the change goes out with the next weekly run. The address of a page that was taken off then goes
+  to the home page, so an old copy kept by Cloudflare is not shown. That ends when the item is
+  published again.
 - **Redraft** sends your note and the current draft to the writer (the city's model pick for that
   body) and puts the new draft in review. It runs the same checks as the weekly run: one rewrite
   with the check report, then anything still unsupported is cut. The writer works from the

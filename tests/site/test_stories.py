@@ -9,7 +9,7 @@ from pathlib import Path
 
 from site_support import BASE_URL, FIXTURES, NOW
 
-from civiccast_brief.site.build import build_site
+from civiccast_brief.site.build import MAX_REDIRECTS, build_site
 from civiccast_brief.site.model import load_site_input
 from civiccast_brief.site.titles import shorten_roundup_title, split_meeting_label
 
@@ -96,6 +96,46 @@ def test_a_story_whose_meeting_gets_an_episode_redirects_to_the_episode_page(
     )
     assert f"{BASE_URL}/stories/2026-10-20-example-council/" not in _read(out, "sitemap.xml")
     assert load_site_input(episodes).stories == ()
+
+
+def _rules(out: Path) -> list[str]:
+    file = out / "_redirects"
+    return file.read_text("utf-8").splitlines() if file.is_file() else []
+
+
+def test_a_page_the_site_no_longer_has_goes_to_the_home_page(tmp_path: Path) -> None:
+    episodes = _episodes(tmp_path)
+    out = tmp_path / "site"
+    here = ["/episodes/2026-10-20-example-council/", f"/stories/{STORY_ID}/", "/boards/"]
+    # The episode was killed; the story of the same meeting is still on the site.
+    past = [f"/episodes/{STORY_ID}/", "/boards/old/", *here]
+    build_site(episodes, out, BASE_URL, now=NOW, past_pages=past)
+    assert _rules(out) == [
+        f"/episodes/{STORY_ID}/ / 302",
+        "/boards/old/ / 302",
+    ]
+    assert (out / "stories" / STORY_ID / "index.html").is_file()
+    build_site(episodes, out, BASE_URL, now=NOW, past_pages=here)
+    assert _rules(out) == []
+
+
+def test_a_past_page_of_a_site_under_a_path_goes_to_that_site_s_home(tmp_path: Path) -> None:
+    out = tmp_path / "site"
+    build_site(
+        _episodes(tmp_path), out, "https://example.org/brief", now=NOW, past_pages=["/stories/old/"]
+    )
+    assert _rules(out) == ["/stories/old/ /brief/ 302"]
+
+
+def test_the_newest_past_pages_stay_within_the_host_s_limit(tmp_path: Path) -> None:
+    episodes = _episodes(tmp_path, story_id="2026-10-20-example-council")
+    out = tmp_path / "site"
+    past = [f"/stories/s{number}/" for number in range(MAX_REDIRECTS + 5)]
+    build_site(episodes, out, BASE_URL, now=NOW, past_pages=past)
+    rules = _rules(out)
+    assert len(rules) == MAX_REDIRECTS
+    assert rules[0] == "/stories/s0/ / 302"
+    assert rules[-1] == f"/stories/s{MAX_REDIRECTS - 1}/ / 302"
 
 
 def test_an_edit_published_on_the_desk_replaces_the_story_the_episode_was_built_with(

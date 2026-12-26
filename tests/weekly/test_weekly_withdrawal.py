@@ -104,3 +104,17 @@ def test_withdrawing_the_only_story_rebuilds_a_previously_published_site(tmp_pat
     assert not story_page.exists()
     assert json.loads((site.out / "search-index.json").read_text(encoding="utf-8")) == []
     assert not ElementTree.parse(site.out / "feed.xml").findall("./channel/item")
+
+    # The host may keep an old copy of each page that went with the story, so their addresses go to
+    # the home page, also after a later build, until the story is published again.
+    gone = [record["url"], "/topics/parks/", "/boards/city-council/", "/archive/2026-10/"]
+    expected = "".join(f"{page} / 302\n" for page in gone)
+    rules = site.out / "_redirects"
+    assert rules.read_text(encoding="utf-8") == expected
+    publish_site(settings)
+    assert rules.read_text(encoding="utf-8") == expected
+    with ReviewStore(db) as store:
+        store.publish(item.id)
+    publish_site(settings)
+    assert story_page.exists()
+    assert not rules.exists()

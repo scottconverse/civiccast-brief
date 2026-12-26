@@ -131,6 +131,7 @@ PUBLISH_KEYS = (
     "withdrawing",
     "withdrawal_built",
     "names",
+    "pages",
     "story_missing",
     "story_from",
     "stories_from",
@@ -589,6 +590,8 @@ def _call(main: Main, argv: list[str], what: str) -> None:
 GARBLED = (ValueError, RecursionError)
 #: What the last site build could not use, and why.
 LEFT_OUT_NAME = "left-out.json"
+#: Every page the site ever had, for the site build.
+PAST_PAGES_NAME = "past-pages.json"
 #: In a meeting's folder while its saved script waits to be checked: what was tried by then.
 SCRIPT_WAITS = "script-unchecked.txt"
 WRITTEN, REWRITTEN = "written", "rewritten"
@@ -2098,6 +2101,7 @@ def publish(
     for meeting_id, name in built.items():
         if name not in names.setdefault(meeting_id, []):
             names[meeting_id].append(name)
+    _keep_pages(site, state)
     log += _drop_unpublished_episodes(
         site,
         state,
@@ -2275,6 +2279,9 @@ def publish(
     argv += ["--base-url", site.base_url, "--publisher-db", str(settings.db)]
     if state.data["withdrawing"]:
         argv.append("--allow-empty")
+    past_pages = settings.work / PAST_PAGES_NAME
+    past_pages.write_text(json.dumps(_past_pages(state)), encoding="utf-8")
+    argv += ["--past-pages", str(past_pages)]
     state.save()
     try:
         _call(steps.site, [*argv, "--left-out", str(left_out)], "site build")
@@ -2287,9 +2294,35 @@ def publish(
         why = "; ".join(f"{name}: {why}" for name, why in said.items())
         message = f"not built, so it stays as it was: no file can be used: {why}"
         raise SiteKept(message, log) from exc
+    _keep_pages(site, state)
     state.data["withdrawal_built"] = datetime.now().astimezone().isoformat()
     log.append((f"site: built into {site.out}", False))
     return log + _drop_left_out(site, state, items, left_out)
+
+
+def _keep_pages(site: Site, state: State) -> None:
+    """Keep the path of every page the site ever had, the ones it has now last. Called before a
+    build clears the last one's folder, and after each build that worked.
+
+    An episode killed before this was kept is only in ``names``."""
+    now = {
+        f"/{page.parent.relative_to(site.out).as_posix()}/"
+        for page in site.out.glob("*/**/index.html")
+    }
+    kept: list[str] = state.data.get("pages", [])
+    known = {*kept, *now}
+    for name in dict.fromkeys(name for names in state.data["names"].values() for name in names):
+        if (page := f"/episodes/{name}/") not in known:
+            kept = [*kept, page, f"{page}transcript/"]
+    state.data["pages"] = [page for page in kept if page not in now] + sorted(now)
+
+
+def _past_pages(state: State) -> list[str]:
+    """Every page the site ever had: episodes and stories first, and of each kind the one that
+    was on the site last."""
+    items = ("/episodes/", f"/{STORIES_DIR}/")
+    newest_first = state.data["pages"][::-1]
+    return sorted(newest_first, key=lambda page: not page.startswith(items))
 
 
 def _left_out(file: Path) -> dict[str, str]:
