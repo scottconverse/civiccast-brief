@@ -258,6 +258,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - The manual, README and product page now describe the desk as it is (Today, Held, Killed,
   Published, Cities), say that the default writing model needs an Ollama account, and name the folder
   the one-line install uses.
+- The desk starter works when the Windows user name has letters such as Ã©. Its path to Python was
+  written with "?" in their place.
 
 ## 1.1.1 — 2026-12-07
 

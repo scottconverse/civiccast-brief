@@ -260,3 +260,11 @@ def test_every_tool_download_is_checked_against_a_checksum():
     allowed = ("https://github.com/$Repo/archive/", "-Uri $uri -OutFile", '"$FfmpegZip.sha256"')
     assert [line for line in direct if not any(part in line for part in allowed)] == []
     assert re.search(r"\$UvSha256 = '[0-9a-f]{64}'", TEXT)
+
+
+def test_the_desk_starter_works_in_a_folder_with_any_letters_in_its_name():
+    # desk.cmd is written as ASCII, so a path such as C:\Users\José would be broken in it. It
+    # names its Python from its own place instead.
+    starter = TEXT[TEXT.index("$lines = @(") : TEXT.index("Set-Content -Path $launcher")]
+    assert starter.count(r"%~dp0.venv\Scripts\python.exe") == 2
+    assert "$" not in starter.removeprefix("$lines")

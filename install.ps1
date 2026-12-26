@@ -259,10 +259,10 @@ $lines = @(
     'if exist "%WORK%\city\city.json" goto singlecity',
     'goto multicities',
     ':singlecity',
-    "`"$python`" -m civiccast_brief.review serve --db `"%WORK%\desk.db`" --city `"%WORK%\city`"",
+    "`"%~dp0.venv\Scripts\python.exe`" -m civiccast_brief.review serve --db `"%WORK%\desk.db`" --city `"%WORK%\city`"",
     'goto done',
     ':multicities',
-    "`"$python`" -m civiccast_brief.review serve --db `"%WORK%\desk.db`" --cities `"%WORK%\cities`"",
+    "`"%~dp0.venv\Scripts\python.exe`" -m civiccast_brief.review serve --db `"%WORK%\desk.db`" --cities `"%WORK%\cities`"",
     ':done'
 )
 Set-Content -Path $launcher -Value $lines -Encoding ascii
