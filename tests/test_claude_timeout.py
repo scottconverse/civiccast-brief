@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -87,6 +89,67 @@ def test_the_prompt_and_both_outputs_pass_through_as_utf_8(tmp_path):
     )
     done = run_to_deadline([sys.executable, "-c", echo], "abc é —\nsecond", 60, cwd=tmp_path)
     assert (done.returncode, done.stdout, done.stderr) == (4, "abc é —\nsecond", "abc")
+
+
+def _gone(pid: int) -> bool:
+    for _ in range(50):
+        if not parent_alive(pid):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def _answers_and_leaves_one_running(pid) -> str:
+    child = "import time; time.sleep(60)"
+    return (
+        "import pathlib, subprocess, sys;"
+        f"p = subprocess.Popen([sys.executable, '-c', {child!r}]);"
+        f"pathlib.Path({str(pid)!r}).write_text(str(p.pid));"
+        "print('FULL ANSWER')"
+    )
+
+
+def test_a_finished_answer_is_not_lost_to_a_program_left_running(tmp_path):
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        began = time.monotonic()
+        code = _answers_and_leaves_one_running(tmp_path / "pid")
+        done = run_to_deadline([sys.executable, "-c", code], "", 40, cwd=tmp_path)
+        assert (done.returncode, done.stdout) == (0, "FULL ANSWER\n")
+        assert time.monotonic() - began < 30
+        if sys.platform == "win32":
+            assert _gone(int((tmp_path / "pid").read_text()))
+        assert other.poll() is None, "a program that is not the child's is left alone"
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_it_works_when_the_caller_is_itself_run_this_way(tmp_path):
+    inner = _answers_and_leaves_one_running(tmp_path / "pid")
+    outer = (
+        "import pathlib, sys;"
+        "from civiccast_brief.speech.windows_process import run_to_deadline as run;"
+        f"print(run([sys.executable, '-c', {inner!r}], '', 40, cwd=pathlib.Path('.')).stdout)"
+    )
+    env = {**os.environ, "PYTHONPATH": str(Path(M.__file__).parents[1])}
+    done = run_to_deadline([sys.executable, "-c", outer], "", 60, cwd=tmp_path, env=env)
+    assert done.stdout.strip() == "FULL ANSWER", done.stderr
+    if sys.platform == "win32":
+        assert _gone(int((tmp_path / "pid").read_text()))
+
+
+def test_a_byte_that_is_not_utf_8_does_not_lose_the_answer(tmp_path):
+    code = r"import sys; sys.stdout.buffer.write(b'caf\xe9 ok')"
+    done = run_to_deadline([sys.executable, "-c", code], "", 60, cwd=tmp_path)
+    assert done.stdout == "caf\ufffd ok"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="CREATE_NO_WINDOW exists only on Windows")
+def test_it_opens_no_console(tmp_path):
+    code = "import ctypes; print(ctypes.windll.kernel32.GetConsoleWindow())"
+    done = run_to_deadline([sys.executable, "-c", code], "", 60, cwd=tmp_path)
+    assert done.stdout == "0\n"
 
 
 def _never(calls: list[str]):
