@@ -242,6 +242,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - The sign-up form's size limit counts bytes, not characters.
 - Putting the site in a web folder never writes or deletes outside that folder, even when the file
   list there was changed or a folder in it is a link to somewhere else.
+- The sign-up Worker's build tools and the `wrangler` used to deploy are updated (`wrangler` 4.177.0).
+  `npm audit` now finds no known problem; it found five.
 
 ## 1.1.1 — 2026-12-07
 

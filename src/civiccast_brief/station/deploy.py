@@ -35,7 +35,7 @@ from typing import Final
 from civiccast_brief.speech.windows_process import hidden_process_kwargs, kill_owned_tree
 
 #: The wrangler the repo's worker pins (worker/signup/package.json).
-WRANGLER_VERSION: Final = "4.158.0"
+WRANGLER_VERSION: Final = "4.177.0"
 TOKEN_CREDENTIAL: Final = "CivicCastBrief/cloudflare-deploy"
 #: Where the city scripts read the account id when wrangler's own variable is not set.
 ACCOUNT_ENV: Final = "CIVICCAST_CF_ACCOUNT_ID"
