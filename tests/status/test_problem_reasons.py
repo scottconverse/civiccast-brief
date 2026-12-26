@@ -490,3 +490,70 @@ def test_a_document_that_could_not_be_fetched_is_an_amber_problem_and_the_run_st
     assert problem.message == "Erie: 1 meeting document could not be fetched - Dec 20"
     assert problem.reason.startswith("2026-12-15 City Council: packet could not be fetched")
     assert problem.log.endswith("2026-12-20_0600.log")
+
+
+def test_a_failed_deploy_is_a_red_problem_until_a_later_deploy_works(tmp_path: Path) -> None:
+    run = "2026-12-19T06:10:00 weekly run exit code 0\n"
+    for day, line in (
+        ("2026-12-19_0600", "2026-12-19T06:12:00 deploy exit code 1"),
+        ("2026-12-20_0600", "2026-12-20T06:12:00 site not built in this run; nothing deployed"),
+    ):
+        _install_log(tmp_path, "erie", f"{day}.log", f"{run}{line}\n")
+    [problem] = _problems(collect_cities(tmp_path, now=NOW, cities=("erie",)))
+    assert (problem.severity, problem.source, problem.city) == ("red", "deploy", "erie")
+    assert problem.message == "Erie: the website update failed (exit code 1) - Dec 19"
+    assert "still shows the pages from before" in problem.reason
+    assert problem.log.endswith("2026-12-19_0600.log")
+
+    text = f"{run}2026-12-20T09:00:00 deploy exit code 0\n"
+    _install_log(tmp_path, "erie", "publish-2026-12-20_0859.log", text)
+    assert _problems(collect_cities(tmp_path, now=NOW, cities=("erie",))) == []
+
+
+def test_a_media_upload_that_stops_the_deploy_is_a_failed_deploy(tmp_path: Path) -> None:
+    text = (
+        "2026-12-20T06:10:00 weekly run exit code 0\n"
+        "2026-12-20T06:11:00 upload failed for erie/a.mp3: no answer\n"
+    )
+    _install_log(tmp_path, "erie", "2026-12-20_0600.log", text)
+    [problem] = _problems(collect_cities(tmp_path, now=NOW, cities=("erie",)))
+    assert problem.message == "Erie: the website update failed (exit code 1) - Dec 20"
+
+
+def test_a_run_that_never_said_how_it_ended_is_a_problem_once_it_cannot_be_running(
+    tmp_path: Path,
+) -> None:
+    _install_log(tmp_path, "erie", "2026-12-20_0600.log", "2026-12-20T06:00:00 run started\n")
+    collection = collect_cities(tmp_path, now=NOW, cities=("erie",))
+    [problem] = _problems(collection)
+    assert (problem.severity, problem.source) == ("amber", "run")
+    assert problem.message == "Erie: the last weekly run did not finish - Dec 20"
+
+    early = datetime(2026, 12, 20, 16, 0, tzinfo=UTC)
+    assert _problems(collect_cities(tmp_path, now=early, cities=("erie",))) == []
+
+
+def test_logs_that_cannot_be_read_are_a_problem(tmp_path: Path, monkeypatch: Any) -> None:
+    from civiccast_brief.status import cities as cities_mod
+
+    def unreadable(*_: object) -> None:
+        raise PermissionError("access denied")
+
+    _install_log(tmp_path, "erie", "2026-12-20_0600.log", "")
+    monkeypatch.setattr(cities_mod, "_log_summary", unreadable)
+    [problem] = _problems(collect_cities(tmp_path, now=NOW, cities=("erie",)))
+    assert problem.message == "Erie: the run logs could not be read"
+    assert "access denied" in problem.reason
+
+
+def test_a_desk_database_that_cannot_be_read_is_a_problem(tmp_path: Path) -> None:
+    folder = tmp_path / "weekly-erie"
+    folder.mkdir()
+    (folder / "desk.db").write_bytes(b"this is not a database at all, not even nearly" * 20)
+    [problem] = _problems(collect_cities(tmp_path, now=NOW, cities=("erie",)))
+    assert (problem.severity, problem.source) == ("amber", "desk")
+    assert problem.message == "Erie: the desk database could not be read"
+    assert "DatabaseError" in problem.reason
+
+    (folder / "desk.db").unlink()  # a city whose desk has nothing yet
+    assert _problems(collect_cities(tmp_path, now=NOW, cities=("erie",))) == []

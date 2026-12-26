@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -297,3 +298,98 @@ def test_serve_sets_no_console_logging_config(monkeypatch: Any, tmp_path: Path) 
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: seen.update(kwargs))
     serve(StatusConfig(scratch=tmp_path, backups=tmp_path), host="127.0.0.1", port=8770)
     assert "log_config" in seen and seen["log_config"] is None
+
+
+TASKS_OFF = [{"name": name, "installed": True, "state": "Disabled"} for name in TASK_NAMES]
+
+
+def _panel_collector(tmp_path: Path, **readers: Any) -> StatusCollector:
+    (tmp_path / "scratch").mkdir(exist_ok=True)
+    collector = _collector(tmp_path, task_data=parse_task_info(TASKS_OFF))
+    collector.panel_wait_seconds = 0.05
+    for name, reader in readers.items():
+        setattr(collector, name, reader)
+    return collector
+
+
+def test_a_slow_panel_does_not_hold_up_the_others_and_is_never_green(tmp_path: Path) -> None:
+    release = threading.Event()
+    reads: list[int] = []
+
+    def slow_backups() -> dict[str, Any]:
+        reads.append(1)
+        assert release.wait(20)
+        return {"available": True, "last_result": {"status": "OK"}, "age_hours": 1.0}
+
+    collector = _panel_collector(tmp_path, _backup_reader=slow_backups)
+    collector.panel_wait_seconds = 0.5
+    first = collector.refresh()
+    collector.refresh()
+
+    assert first["ready"] is True and len(first["cities"]) == 8
+    assert first["machine"]["cpu"]["percent"] == 12.3
+    assert first["backups"]["available"] is False
+    assert first["backups"]["error"] == "Still being read"
+    messages = [problem["message"] for problem in first["problems"]]
+    assert "Still being read: backups" in messages
+    assert "Backup unavailable" not in messages
+    assert first["overall"]["level"] != "green"
+    assert reads == [1], "a read that is still going is not started again"
+
+    release.set()
+    collector.panel_wait_seconds = 20
+    done = collector.refresh()
+    assert done["backups"]["available"] is True
+    assert not any("Still being read" in p["message"] for p in done["problems"])
+
+
+def test_a_panel_that_stops_answering_keeps_its_last_value_and_is_reported_after_a_while(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from civiccast_brief.status import collector as collector_mod
+
+    collector = _panel_collector(tmp_path)
+    collector.panel_wait_seconds = 20
+    good = collector.refresh()
+    release = threading.Event()
+    collector.panel_wait_seconds = 0.05
+    collector._backup_reader = lambda: release.wait(20) and {}  # pyright: ignore
+
+    held = collector.refresh()
+    assert held["backups"] == good["backups"]
+    assert not any("backups" in p["message"] for p in held["problems"])
+
+    monkeypatch.setattr(collector_mod, "PANEL_STALE_SECONDS", 0.0)
+    held = collector.refresh()
+    [problem] = [p for p in held["problems"] if p["source"] == "status"]
+    assert problem["severity"] == "amber"
+    assert problem["message"].startswith("No new reading for a while: ")
+    assert "backups" in problem["message"]
+    release.set()
+
+
+def test_slow_city_folders_show_as_still_being_read_with_no_false_problems(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from civiccast_brief.status import collector as collector_mod
+
+    release = threading.Event()
+    real = collector_mod.cities_collector.collect_cities
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        assert release.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(collector_mod.cities_collector, "collect_cities", slow)
+    collector = _panel_collector(tmp_path)
+    collector.panel_wait_seconds = 0.5
+    data = collector.refresh()
+    assert data["backups"]["available"] is True
+    assert [city["error"] for city in data["cities"]] == ["Still being read"] * 8
+    assert "Still being read: cities" in [p["message"] for p in data["problems"]]
+    assert not any(p["city"] for p in data["problems"])
+
+    release.set()
+    collector.panel_wait_seconds = 20
+    data = collector.refresh()
+    assert {city["error"] for city in data["cities"]} == {"run folder not found"}

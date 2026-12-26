@@ -563,6 +563,7 @@ class CityData:
     failed_meetings: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     desk_available: bool = False
     desk_error: str = ""
+    logs_error: str = ""
     review_items: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
 
     def public_dict(self) -> dict[str, Any]:
@@ -595,6 +596,7 @@ class CityData:
             "audio_minutes": round(self.audio_seconds / 60.0, 1),
             "desk_available": self.desk_available,
             "desk_error": self.desk_error,
+            "logs_error": self.logs_error,
         }
 
 
@@ -685,8 +687,9 @@ def collect_cities(
                 ]
             try:
                 logs = _log_summary(folder, slug, current, cache)
-            except (OSError, ValueError, TypeError):
+            except (OSError, ValueError, TypeError) as exc:
                 logs = {"available": False, "last_run": None, "last_deploy": None}
+                item.logs_error = f"{type(exc).__name__}: {exc}"
             item.last_run = cast(dict[str, Any] | None, logs.get("last_run"))
             item.last_deploy = cast(dict[str, Any] | None, logs.get("last_deploy"))
             events.extend(cast(list[dict[str, Any]], logs.get("events") or []))

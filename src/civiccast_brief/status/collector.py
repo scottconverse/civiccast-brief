@@ -113,6 +113,51 @@ def probe_desk(url: str) -> dict[str, Any]:
         }
 
 
+#: A panel whose reading has taken this long is reported, though its last value is still shown.
+PANEL_STALE_SECONDS = 600.0
+#: While a panel has no value at all, the page looks again this soon.
+FIRST_READ_RETRY_SECONDS = 5.0
+STILL_READING = "Still being read"
+
+
+class _Panel[T]:
+    """One source read in its own thread, so a slow one does not hold up the others.
+
+    The first look at a large backup folder or at months of logs can take minutes."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.value: T | None = None
+        self._thread: threading.Thread | None = None
+        self._started = 0.0
+
+    def start(self, read: Callable[[], T]) -> None:
+        """Begin a new reading, unless the last one is still going."""
+        if self.reading:
+            return
+
+        def run() -> None:
+            self.value = read()
+
+        self._started = time.monotonic()
+        self._thread = threading.Thread(target=run, name=f"status-{self.name}", daemon=True)
+        self._thread.start()
+
+    def wait(self, deadline: float) -> T | None:
+        """The new value, or after ``deadline`` the last known one; None when there is none."""
+        if self._thread is not None:
+            self._thread.join(max(0.0, deadline - time.monotonic()))
+        return self.value
+
+    @property
+    def reading(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def stale(self) -> bool:
+        return self.reading and time.monotonic() - self._started >= PANEL_STALE_SECONDS
+
+
 @dataclass(frozen=True)
 class StatusConfig:
     """Where the dashboard reads its sources; every path is read-only except history."""
@@ -152,6 +197,13 @@ class StatusCollector:
         self.clock = clock or _now
         self.refresh_seconds = refresh_seconds
         self.cache_seconds = cache_seconds
+        #: How long one refresh waits for its panels, all together.
+        self.panel_wait_seconds = 10.0
+        self._tasks_panel = _Panel[tuple[bool, dict[str, TaskInfo], str]]("scheduled tasks")
+        self._cities_panel = _Panel[cities_collector.CitiesCollection]("cities")
+        self._backups_panel = _Panel[dict[str, Any]]("backups")
+        self._machine_panel = _Panel[dict[str, Any]]("machine")
+        self._audience_panel = _Panel[dict[str, Any]]("audience")
         self.log_cache = cities_collector.LogCache()
         self.backup_size_cache = backups_collector.SizeCache()
         self._audience_reader = audience_reader
@@ -329,18 +381,63 @@ class StatusCollector:
                 raise TypeError("backup collector returned no object")
             return cast(dict[str, Any], result_obj)
         except Exception:  # noqa: BLE001
-            return {
-                "available": False,
-                "path": str(self.config.backups),
-                "error": "backup collector unavailable",
-                "last_result": None,
-                "age_hours": None,
-                "days_kept": 0,
-                "retention_days": backups_collector.RETENTION_DAYS,
-                "folders": [],
-                "total_bytes": 0,
-                "total_gb": 0.0,
-            }
+            return self._no_backups("backup collector unavailable")
+
+    def _no_backups(self, error: str) -> dict[str, Any]:
+        return {
+            "available": False,
+            "path": str(self.config.backups),
+            "error": error,
+            "last_result": None,
+            "age_hours": None,
+            "days_kept": 0,
+            "retention_days": backups_collector.RETENTION_DAYS,
+            "folders": [],
+            "total_bytes": 0,
+            "total_gb": 0.0,
+        }
+
+    def _read_cities(self, now: datetime) -> cities_collector.CitiesCollection:
+        try:
+            return cities_collector.collect_cities(
+                self.config.scratch,
+                now=now,
+                cities=self.config.cities,
+                log_cache=self.log_cache,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return self._no_cities(type(exc).__name__, now)
+
+    def _no_cities(self, error: str, now: datetime) -> cities_collector.CitiesCollection:
+        return cities_collector.CitiesCollection(
+            available=False,
+            cities=[
+                cities_collector.CityData(
+                    slug=slug,
+                    name=city_name(slug),
+                    folder=str(
+                        cities_collector.find_city_folder(self.config.scratch, slug, now=now)
+                    ),
+                    folder_exists=False,
+                    site_url="",
+                    available=False,
+                    error=error,
+                )
+                for slug in self.config.cities
+            ],
+            error=error,
+        )
+
+    def _audience(
+        self, collection: cities_collector.CitiesCollection, now: datetime
+    ) -> dict[str, Any]:
+        if self._cities_panel.value is not None:
+            self._audience_panel.start(lambda: self._audience_for(collection.cities, now))
+        audience = self._audience_panel.wait(time.monotonic() + self.panel_wait_seconds)
+        if audience is None:
+            audience = audience_collector.not_connected()
+            audience.update({"state": "unavailable", "message": STILL_READING})
+        return audience
 
     def _machine(self, now: datetime) -> dict[str, Any]:
         try:
@@ -375,36 +472,20 @@ class StatusCollector:
         """Collect every panel in isolation and atomically replace the snapshot."""
         try:
             current = _aware(now if now is not None else self.clock())
-            tasks_ok, tasks, tasks_message = self._read_tasks()
-            try:
-                collection = cities_collector.collect_cities(
-                    self.config.scratch,
-                    now=current,
-                    cities=self.config.cities,
-                    log_cache=self.log_cache,
-                )
-            except Exception as exc:  # noqa: BLE001
-                collection = cities_collector.CitiesCollection(
-                    available=False,
-                    cities=[
-                        cities_collector.CityData(
-                            slug=slug,
-                            name=city_name(slug),
-                            folder=str(
-                                cities_collector.find_city_folder(
-                                    self.config.scratch, slug, now=current
-                                )
-                            ),
-                            folder_exists=False,
-                            site_url="",
-                            available=False,
-                            error=type(exc).__name__,
-                        )
-                        for slug in self.config.cities
-                    ],
-                    error=type(exc).__name__,
-                )
+            deadline = time.monotonic() + self.panel_wait_seconds
+            self._tasks_panel.start(self._read_tasks)
+            self._cities_panel.start(lambda: self._read_cities(current))
+            self._backups_panel.start(lambda: self._read_backups(current))
+            self._machine_panel.start(lambda: self._machine(current))
+            tasks_ok, tasks, tasks_message = self._tasks_panel.wait(deadline) or (
+                False,
+                {},
+                STILL_READING,
+            )
+            cities_read = self._cities_panel.wait(deadline)
+            collection = cities_read or self._no_cities(STILL_READING, current)
             for city in collection.cities:
+                city.next_run = None  # the last known cities may come round again
                 task = self._city_task(tasks, city)
                 if (
                     task is not None
@@ -418,7 +499,7 @@ class StatusCollector:
                     }
 
             try:
-                sites = self._probe_sites(collection.cities, current)
+                sites = {} if cities_read is None else self._probe_sites(collection.cities, current)
             except Exception as exc:  # noqa: BLE001
                 sites = {
                     city.slug: {
@@ -434,9 +515,13 @@ class StatusCollector:
             for city in collection.cities:
                 city.site = sites.get(city.slug, {"available": False, "ok": False})
             desk = self._desk()
-            backups = self._read_backups(current)
-            machine = self._machine(current)
-            audience = self._audience_for(collection.cities, current)
+            backups = self._backups_panel.wait(deadline) or self._no_backups(STILL_READING)
+            machine = self._machine_panel.wait(deadline) or {
+                "available": False,
+                "sampled_at": current.isoformat(),
+                "error": STILL_READING,
+            }
+            audience = self._audience(collection, current)
 
             model_usage: dict[str, Any]
             try:
@@ -467,6 +552,12 @@ class StatusCollector:
                     desk=desk,
                     tasks_available=tasks_ok,
                     now=current,
+                    unread=[panel.name for panel in self._watched() if panel.value is None],
+                    stale=[
+                        panel.name
+                        for panel in self._watched()
+                        if panel.value is not None and panel.stale
+                    ],
                 )
                 problems_available = True
                 problem_dicts = [problem.to_dict() for problem in problem_list]
@@ -543,6 +634,10 @@ class StatusCollector:
                 self._updated_at = current
             return fallback
 
+    def _watched(self) -> tuple[_Panel[Any], ...]:
+        """The panels that problems are read from. The audience numbers are optional."""
+        return self._tasks_panel, self._cities_panel, self._backups_panel, self._machine_panel
+
     @staticmethod
     def _city_task(tasks: dict[str, TaskInfo], city: cities_collector.CityData) -> TaskInfo | None:
         wanted = f"CivicCast Brief weekly ({city.name})".lower()
@@ -582,8 +677,13 @@ class StatusCollector:
 
     def _run(self) -> None:
         self._refresh_quietly()
-        while not self._stop.wait(self.refresh_seconds):
+        while not self._stop.wait(self._pause()):
             self._refresh_quietly()
+
+    def _pause(self) -> float:
+        if any(panel.value is None for panel in self._watched()):
+            return min(FIRST_READ_RETRY_SECONDS, self.refresh_seconds)
+        return self.refresh_seconds
 
     def stop(self) -> None:
         self._stop.set()

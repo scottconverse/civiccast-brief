@@ -11,6 +11,8 @@ _TIMESTAMP = re.compile(r"^(?:\ufeff)?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\s+(.
 _LOG_STAMP = re.compile(r"^(?:publish-)?(\d{4}-\d{2}-\d{2})_(\d{4})\.log$")
 _WEEKLY_EXIT = re.compile(r"\bweekly run exit code (-?\d+)\b")
 _PUBLISH_EXIT = re.compile(r"\bpublish exit code (-?\d+)\b")
+#: The deploy scripts stop here, before the site itself is sent.
+_UPLOAD_FAILED = re.compile(r"\bupload failed for\b")
 _DEPLOY_EXIT = re.compile(r"\bdeploy exit code (-?\d+)\b")
 _ROUNDUP_FAILED = re.compile(r"\broundup: failed:\s*(.+)$")
 _ROUNDUP_DONE = re.compile(r"\broundup: done \((\d+) meetings?\)")
@@ -446,6 +448,9 @@ def parse_log_lines(
             summary.finished_at = last_at
         elif code := _DEPLOY_EXIT.search(message):
             summary.deploy_exit_code = int(code[1])
+            summary.finished_at = last_at
+        elif _UPLOAD_FAILED.search(message):
+            summary.deploy_exit_code = 1
             summary.finished_at = last_at
         elif failed := _ROUNDUP_FAILED.search(message):
             summary.roundup_status = "failed"
