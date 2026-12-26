@@ -63,13 +63,12 @@ from civiccast_brief.review import (
 from civiccast_brief.review.auth import SESSION_COOKIE, SESSION_SECONDS, AuthError, DeskAuth
 from civiccast_brief.review.store import STATUSES, DeskItem, HistoryEntry, ReviewError, ReviewStore
 from civiccast_brief.review.web import (
-    MAX_FORM_BYTES,
     SECURITY_HEADERS,
     STATIC_DIR,
     TEMPLATE_DIR,
+    FormLimit,
     _address,
     _cross_site,
-    _declared_size,
     _redirect,
     _route_path,
     city_desk,
@@ -941,6 +940,9 @@ def make_hub_app(
     app.state.hub = hub
     app.state.token = hub.token
 
+    # Inside the guard, which is added after it: a refusal here gets the security headers too.
+    app.add_middleware(FormLimit)
+
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
         if not host_allowed(request.headers.get("host", "")):
@@ -949,10 +951,6 @@ def make_hub_app(
             response = PlainTextResponse(
                 "Use GET or POST.\n", status_code=405, headers={"Allow": "GET, POST"}
             )
-        elif (size := _declared_size(request)) is None:
-            response = PlainTextResponse("The Content-Length is not a size.\n", status_code=400)
-        elif size > MAX_FORM_BYTES:
-            response = PlainTextResponse("The form is too large.\n", status_code=413)
         elif _cross_site(request):
             response = PlainTextResponse(
                 "Forbidden: cross-site request blocked.\n", status_code=403

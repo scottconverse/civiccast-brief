@@ -7,6 +7,7 @@ import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import anyio
 import pytest
 from desk_signin import EMAIL, PASSWORD, signed_in
 from fastapi.testclient import TestClient
@@ -16,6 +17,8 @@ from civiccast_brief.review import auth
 from civiccast_brief.review.hub import make_hub_app
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.review.web import MAX_FORM_BYTES, make_desk_app, serve
+
+MULTIPART = "multipart/form-data; boundary=b"
 
 
 class Clock:
@@ -267,6 +270,48 @@ def test_a_content_length_that_is_not_a_size_is_refused(store, tmp_path, size):
         reply = anon(app).get("/sign-in", headers={"Content-Length": size})
         assert reply.status_code == 400
         assert "Content-Length" in reply.text
+
+
+@pytest.mark.parametrize("kind", ["desk", "hub"])
+@pytest.mark.parametrize("form_type", ["application/x-www-form-urlencoded", MULTIPART])
+def test_a_form_with_no_length_is_counted_as_it_arrives(store, tmp_path, kind, form_type):
+    hub = make_hub_app(tmp_path / "hub.db", tmp_path / "cities")
+    app = make_desk_app(store) if kind == "desk" else hub
+    sent = []
+
+    def body(chunks: int):
+        # One file, or many fields: the form reader itself stops only one very long field.
+        if form_type == MULTIPART:
+            yield b'--b\r\nContent-Disposition: form-data; name="a"; filename="a"\r\n\r\n'
+        for n in range(chunks):
+            sent.append(n)
+            yield b"a=" + b"a" * 99_997 + b"&"
+
+    async def post(chunks: int) -> tuple[int, dict, bytes]:
+        """The app itself, as a server drives it: the test client would join the chunks."""
+        parts, answer = body(chunks), []
+
+        async def receive() -> dict:
+            chunk = next(parts, None)
+            return {"type": "http.request", "body": chunk or b"", "more_body": chunk is not None}
+
+        async def send(message: dict) -> None:
+            answer.append(message)
+
+        headers = [(b"host", b"127.0.0.1"), (b"content-type", form_type.encode())]
+        scope = {"type": "http", "http_version": "1.1", "method": "POST", "scheme": "https"}
+        scope |= {"path": "/sign-in", "raw_path": b"/sign-in", "query_string": b""}
+        scope |= {"root_path": "", "headers": headers, "client": ("127.0.0.1", 1)}
+        scope |= {"server": ("127.0.0.1", 443)}
+        await app(scope, receive, send)
+        text = b"".join(m.get("body", b"") for m in answer[1:])
+        return answer[0]["status"], dict(answer[0]["headers"]), text
+
+    status, headers, text = anyio.run(post, 600)
+    assert (status, text) == (413, b"The form is too large.\n")
+    assert headers[b"x-frame-options"] == b"DENY"
+    assert len(sent) == 21  # 2 MiB of 100 KB pieces, not all 600
+    assert anyio.run(post, 1)[0] in (400, 403)  # read, then refused for its missing form token
 
 
 def test_a_form_over_the_limit_is_refused_and_one_at_the_limit_is_read(store):

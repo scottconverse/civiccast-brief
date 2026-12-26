@@ -55,6 +55,8 @@ from fastapi.responses import (
 )
 from jinja2 import Environment, FileSystemLoader
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from civiccast_brief import city as city_file
 from civiccast_brief import models as model_settings
@@ -278,10 +280,50 @@ def _address(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
-def _declared_size(request: Request) -> int | None:
-    """The request's Content-Length, 0 when it has none, or None when it is not a size."""
-    value = request.headers.get("content-length") or "0"
-    return int(value) if re.fullmatch(r"[0-9]{1,18}", value) else None
+class FormLimit:
+    """Refuses a request body over :data:`MAX_FORM_BYTES`, for the desk and the hub.
+
+    A body that says its size is refused before it is read. One sent in chunks says none, so what
+    arrives is counted, and nothing past the limit is read: the page is told the caller hung up,
+    and what it then answers is replaced by the refusal.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        too_large = PlainTextResponse("The form is too large.\n", status_code=413)
+        size = Headers(scope=scope).get("content-length") or "0"
+        if not re.fullmatch(r"[0-9]{1,18}", size):
+            refusal = PlainTextResponse("The Content-Length is not a size.\n", status_code=400)
+            await refusal(scope, receive, send)
+            return
+        if int(size) > MAX_FORM_BYTES:
+            await too_large(scope, receive, send)
+            return
+        arrived = 0
+
+        async def counted() -> Message:
+            nonlocal arrived
+            if arrived <= MAX_FORM_BYTES:
+                message = await receive()
+                arrived += len(message.get("body", b""))
+            return message if arrived <= MAX_FORM_BYTES else {"type": "http.disconnect"}
+
+        async def answer(message: Message) -> None:
+            if arrived <= MAX_FORM_BYTES:
+                await send(message)
+
+        try:
+            await self.app(scope, counted, answer)
+        except Exception:
+            if arrived <= MAX_FORM_BYTES:
+                raise
+        if arrived > MAX_FORM_BYTES:
+            await too_large(scope, receive, send)
 
 
 def article_from_form(article: Mapping[str, Any], form: Mapping[str, str]) -> dict[str, Any]:
@@ -1294,6 +1336,9 @@ def make_desk_app(
     )
     app.state.desk = state
 
+    # Inside the guard, which is added after it: a refusal here gets the security headers too.
+    app.add_middleware(FormLimit)
+
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
         if not host_allowed(request.headers.get("host", "")):
@@ -1302,10 +1347,6 @@ def make_desk_app(
             response = PlainTextResponse(
                 "Use GET or POST.\n", status_code=405, headers={"Allow": "GET, POST"}
             )
-        elif (size := _declared_size(request)) is None:
-            response = PlainTextResponse("The Content-Length is not a size.\n", status_code=400)
-        elif size > MAX_FORM_BYTES:
-            response = PlainTextResponse("The form is too large.\n", status_code=413)
         elif _cross_site(request):
             response = PlainTextResponse(
                 "Forbidden: cross-site request blocked.\n", status_code=403
