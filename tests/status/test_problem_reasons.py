@@ -41,6 +41,10 @@ def _install_log(scratch: Path, city: str, filename: str, text: str) -> Path:
     logs.mkdir(parents=True, exist_ok=True)
     path = logs / filename
     path.write_text(text, encoding="utf-8")
+    # These logs are of runs that made roundups.
+    state = scratch / f"weekly-{city}" / "runs" / "weekly" / "weekly-state.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text(json.dumps({"meetings": {}, "roundups": {}, "roundups_on": True}), "utf-8")
     return path
 
 
@@ -736,3 +740,67 @@ def test_a_recording_with_less_sound_than_its_length_is_amber_and_the_run_stays_
     assert (problem.severity, problem.source) == ("amber", "run")
     assert problem.message == "Erie: 1 recording has less sound than its length - Dec 20"
     assert problem.reason == "2026-12-15 City Council: 30 min of sound for a recording of 60 min"
+
+
+def _roundup_left_over(scratch: Path, **state: object) -> list[Any]:
+    """The problems of a city with a failed roundup in its state, its log and on its desk."""
+    folder = scratch / "weekly-superior"
+    _install_log(
+        scratch,
+        "superior",
+        "2026-12-16_0600.log",
+        "2026-12-16T06:00:00 weekly run started\n"
+        "2026-12-16T07:00:00 roundup: failed: roundup article stage failed\n"
+        "2026-12-16T07:00:01 weekly run exit code 0\n",
+    )
+    work = folder / "runs" / "weekly"
+    entry = {"week": "2026-12-16", "status": "done"}
+    failed = {"status": "failed", "error": "roundup article stage failed", "meetings": ["a", "b"]}
+    data = {"meetings": {"a": entry, "b": entry}, "roundups": {"2026-12-16": failed}, **state}
+    (work / "weekly-state.json").write_text(json.dumps(data), encoding="utf-8")
+    story = {"headline": "The week", "sections": [{"paragraphs": [{"text": "x"}]}]}
+    with ReviewStore(folder / "desk.db") as store:
+        for day, passed in (("November 3, 2026", False), ("December 16, 2026", True)):
+            item = store.add_item(
+                kind="article",
+                meeting_id=f"roundup {day}",
+                title=f"The week of {day}",
+                meeting_date=day,
+                article=story,
+                checks_passed=passed,
+                auto_publish=not passed,
+            )
+            if not passed:
+                store.hold_did_not_run(item.id, "a number is wrong")
+    with sqlite3.connect(folder / "desk.db") as conn:
+        conn.execute("UPDATE items SET updated_at = ?", ("2026-12-16T12:00:00+00:00",))
+        conn.execute("UPDATE history SET at = ?", ("2026-12-16T12:00:00+00:00",))
+    collection = collect_cities(scratch, now=NOW, cities=("superior",))
+    return [
+        collection.cities[0],
+        build_problems(
+            cities=collection.cities,
+            tasks=_healthy_tasks("Superior"),
+            backups=_healthy_backups(),
+            machine={"disk": {}},
+            desk={"ok": True},
+            now=NOW,
+        ),
+    ]
+
+
+def test_an_old_roundup_is_no_problem_while_roundups_are_off(tmp_path: Path) -> None:
+    city, problems = _roundup_left_over(tmp_path)
+    assert problems == []
+    assert city.roundup["status"] == "off"
+    assert city.public_dict()["roundup_item"] is None
+    # The items stay on the desk, and are counted there.
+    assert city.items["held"] == 1 and city.items["review"] == 1
+
+
+def test_a_failed_roundup_is_a_problem_while_roundups_are_on(tmp_path: Path) -> None:
+    _city_data, problems = _roundup_left_over(tmp_path, roundups_on=True)
+    messages = " | ".join(problem.message for problem in problems)
+    assert "weekly roundup failed" in messages
+    assert "did not run" in messages
+    assert "waiting in review" in messages

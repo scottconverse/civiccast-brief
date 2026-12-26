@@ -247,3 +247,19 @@ def test_a_partial_source_problem_is_a_line_and_the_run_still_succeeds(
     assert cli._week("Erie", [], day, day, listers, settings) == 0
     err = capsys.readouterr().err
     assert "partial source problem: civicplus:x: /Archive.aspx answered HTTP 403" in err
+
+
+def test_roundups_are_made_only_when_the_run_asks_for_them(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_run(settings, *_args, **_kwargs):
+        seen.append(settings.roundups)
+        return NS(lines=[], failed=0)
+
+    monkeypatch.setattr(cli, "run_week", fake_run)
+    listers = Listers(primegov=lambda *_: [])
+    args = _args(tmp_path)
+    assert cli._run(args, listers) == 0
+    with_flag = ["run", "--city", str(args.city), "--work", str(args.work), "--db", str(args.db)]
+    assert cli._run(cli.build_parser().parse_args([*with_flag, "--roundups"]), listers) == 0
+    assert seen == [False, True]

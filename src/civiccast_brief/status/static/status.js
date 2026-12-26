@@ -333,6 +333,7 @@
     }
     if (status === "failed") return { text: "Failed", tone: "bad", title: roundup.error || "" };
     if (status === "pending") return { text: "Pending", tone: "warn", title: "" };
+    if (status === "off") return { text: "Off", tone: "muted", title: "" };
     if (status === "not_made") return { text: "Not made", tone: "muted", title: "" };
     if (status === "none") return { text: "None", tone: "muted", title: "" };
     return { text: "—", tone: "muted", title: "" };

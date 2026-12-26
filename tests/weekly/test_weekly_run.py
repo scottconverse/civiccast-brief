@@ -181,8 +181,13 @@ def _city(tmp_path, rosters=(COUNCIL,)):
 
 
 def _settings(tmp_path, site=None, **kw):
+    """The settings of a run with ``--roundups``, so the roundup's own steps stay tested."""
     return Settings(
-        city=_city(tmp_path, **kw), work=tmp_path / "work", db=tmp_path / "desk.db", site=site
+        city=_city(tmp_path, **kw),
+        work=tmp_path / "work",
+        db=tmp_path / "desk.db",
+        site=site,
+        roundups=True,
     )
 
 
@@ -2946,3 +2951,32 @@ def test_a_recording_with_less_sound_than_its_length_is_in_the_report(tmp_path, 
     report = run_week(_settings(tmp_path), [COUNCIL_MEETING], LAST, steps)
     assert f"2026-11-03 City Council Regular Session: AUDIO PROBLEM: {short}" in report.lines
     assert report.failed == code
+
+
+# ---- Roundups are off unless a run asks for them (Scott, Dec 26 2026).
+
+
+def test_a_normal_run_makes_no_roundup_and_says_so_plainly(tmp_path):
+    on = _settings(tmp_path, rosters=(COUNCIL, PZ))
+    settings, fake = Settings(city=on.city, work=on.work, db=on.db), Fake()
+
+    report = run_week(settings, [COUNCIL_MEETING, PZ_MEETING], LAST, fake.steps())
+
+    assert report.failed == 0, report.lines
+    assert [line for line in report.lines if "roundup" in line] == ["roundup: off"]
+    assert not any(step == "script" and argv[0] == "roundup" for step, argv in fake.calls)
+    state = json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
+    assert state["roundups"] == {}
+
+
+def test_an_old_failed_roundup_is_left_alone_and_fails_nothing(tmp_path):
+    on, path, before = _failed_roundup(tmp_path)
+    settings, fake = Settings(city=on.city, work=on.work, db=on.db), Fake()
+
+    report = run_week(settings, [], date(2026, 11, 17), fake.steps())
+
+    assert report.failed == 0, report.lines
+    assert fake.calls == []
+    assert "roundup: off" in report.lines
+    state = json.loads(path.read_text(encoding="utf-8"))
+    assert state["roundups"][LAST.isoformat()] == before

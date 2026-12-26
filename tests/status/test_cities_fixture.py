@@ -101,6 +101,7 @@ def _build_city(root: Path) -> dict[str, Path]:
                     "error": "",
                 }
             },
+            "roundups_on": True,
             "built": {"youtube:a": "ep-a"},
             "built_from": {"youtube:a": "hash-a"},
             "stories_from": {"youtube:a": "hash-a"},

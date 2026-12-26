@@ -222,6 +222,7 @@ def _run(args: argparse.Namespace, listers: Listers | None = None) -> int:
         transcribe_youtube=args.transcribe_youtube,
         redo=tuple(args.redo or ()),
         document_briefs=args.document_briefs,
+        roundups=args.roundups,
     )
     if listers is not None:
         return _week(
@@ -414,6 +415,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--document-briefs",
         action="store_true",
         help="write a short brief from the documents of a meeting that has no video",
+    )
+    run.add_argument(
+        "--roundups",
+        action="store_true",
+        help="also make the weekly roundup from two or more meetings (off by default)",
     )
     _site_options(run)
     publish = commands.add_parser("publish", help="build the site from what is published now")

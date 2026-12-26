@@ -23,6 +23,7 @@ from civiccast_brief.status.log_parser import (
 from civiccast_brief.status.models import CITIES, city_folder_name, city_name
 from civiccast_brief.weekly import on_site
 from civiccast_brief.weekly.on_site import OnSite
+from civiccast_brief.weekly.run import ROUNDUPS_KEY
 
 _LOG_NAME = re.compile(r"^(publish-)?\d{4}-\d{2}-\d{2}_\d{4}\.log$")
 _WEEKLY_LOG = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{4}\.log$")
@@ -197,6 +198,12 @@ def _latest_week_from(entries: dict[str, Any]) -> str:
     return max(weeks) if weeks else ""
 
 
+def _roundups_on(state: dict[str, Any]) -> bool:
+    """Whether the city's last whole run made roundups. They are off by default, so what is left
+    of an older one (its state entry, its log line, its desk items) is then no problem."""
+    return state.get(ROUNDUPS_KEY) is True
+
+
 def _state_summary(state: dict[str, Any]) -> dict[str, Any]:
     meetings = _dict(state.get("meetings"))
     roundups = _dict(state.get("roundups"))
@@ -253,6 +260,8 @@ def _state_summary(state: dict[str, Any]) -> dict[str, Any]:
         "meetings": len(_list(roundup_entry.get("meetings"))),
         "done": list(_list(roundup_entry.get("done"))),
     }
+    if not _roundups_on(state):
+        roundup = {"week": "", "status": "off", "error": "", "meetings": 0, "done": []}
     return {
         "latest_week": latest_week,
         "meetings_found": len(week_entries),
@@ -316,7 +325,9 @@ def _empty_desk() -> dict[str, Any]:
 DID_NOT_RUN_SHOWN_DAYS = 14
 
 
-def _did_not_run(conn: sqlite3.Connection, now: datetime) -> tuple[list[dict[str, Any]], set[int]]:
+def _did_not_run(
+    conn: sqlite3.Connection, now: datetime, roundups: bool
+) -> tuple[list[dict[str, Any]], set[int]]:
     """Stories the weekly run holds because they still fail their checks: the ones to report,
     and every one's id. One an editor has since set aside, published or killed is neither."""
     out: list[dict[str, Any]] = []
@@ -325,7 +336,9 @@ def _did_not_run(conn: sqlite3.Connection, now: datetime) -> tuple[list[dict[str
         "SELECT i.id, i.title, i.updated_at,"
         " (SELECT h.note FROM history h WHERE h.item_id = i.id AND h.action = 'held'"
         "  ORDER BY h.id DESC LIMIT 1) AS note"
-        " FROM items i WHERE i.status = 'held' ORDER BY i.id"
+        " FROM items i WHERE i.status = 'held' AND (? OR i.meeting_id NOT LIKE 'roundup %')"
+        " ORDER BY i.id",
+        (roundups,),
     ):
         note = str(row["note"] or "")
         if note.startswith(DID_NOT_RUN):
@@ -400,7 +413,9 @@ def _desk_summary(
     db_path: Path,
     now: datetime,
     site: OnSite = OnSite(),  # noqa: B008 - a frozen value
+    roundups: bool = True,
 ) -> dict[str, Any]:
+    """What the desk holds. With ``roundups`` off, a roundup item is counted and not reported."""
     if not db_path.is_file():
         return _empty_desk()
     conn = open_sqlite_readonly(db_path)
@@ -427,8 +442,9 @@ def _desk_summary(
         roundup_item = None
         for row in conn.execute(
             "SELECT id, kind, title, status, meeting_date, updated_at FROM items"
-            " WHERE meeting_id LIKE 'roundup %'"
-            " ORDER BY COALESCE(updated_at, meeting_date) DESC, id DESC LIMIT 1"
+            " WHERE ? AND meeting_id LIKE 'roundup %'"
+            " ORDER BY COALESCE(updated_at, meeting_date) DESC, id DESC LIMIT 1",
+            (roundups,),
         ):
             roundup_item = {
                 "id": int(row["id"]),
@@ -438,13 +454,15 @@ def _desk_summary(
                 "meeting_date": _date_text(row["meeting_date"]),
                 "updated_at": str(row["updated_at"] or ""),
             }
-        did_not_run, system_held = _did_not_run(conn, now)
+        did_not_run, system_held = _did_not_run(conn, now, roundups)
         if roundup_item is not None:
             roundup_item["system_held"] = roundup_item["id"] in system_held
         cutoff = now - timedelta(days=3)
         review_items: list[dict[str, Any]] = []
         for row in conn.execute(
-            "SELECT id, title, kind, meeting_date, updated_at FROM items WHERE status = 'review'"
+            "SELECT id, title, kind, meeting_date, updated_at FROM items"
+            " WHERE status = 'review' AND (? OR meeting_id NOT LIKE 'roundup %')",
+            (roundups,),
         ):
             updated = _moment(row["updated_at"])
             if updated is not None and updated < cutoff:
@@ -711,6 +729,7 @@ def collect_cities(
             item.site_url = site_url
             item.name = configured_name or display
             state = _state_data(folder)
+            roundups = _roundups_on(state)
             state_summary = _state_summary(state)
             item.available = bool(state_summary.get("available") or folder.is_dir())
             item.latest_week = str(state_summary.get("latest_week") or "")
@@ -721,7 +740,7 @@ def collect_cities(
             item.failed_meetings = _list(state_summary.get("failed_meetings"))
             site, recorded_deploy = _site_record(folder, state)
             try:
-                desk = _desk_summary(folder / "desk.db", current, site)
+                desk = _desk_summary(folder / "desk.db", current, site, roundups)
             except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
                 desk = _empty_desk()
                 item.desk_error = f"{type(exc).__name__}: {exc}"
@@ -762,6 +781,8 @@ def collect_cities(
                 logs = {"available": False, "last_run": None, "last_deploy": None}
                 item.logs_error = f"{type(exc).__name__}: {exc}"
             item.last_run = cast(dict[str, Any] | None, logs.get("last_run"))
+            if item.last_run is not None and not roundups:
+                item.last_run.update(roundup_status="off", roundup_detail="")
             item.last_deploy = _later_deploy(
                 cast(dict[str, Any] | None, logs.get("last_deploy")), recorded_deploy
             )

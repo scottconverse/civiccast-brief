@@ -17,6 +17,7 @@ _DEPLOY_EXIT = re.compile(r"\bdeploy exit code (-?\d+)\b")
 _ROUNDUP_FAILED = re.compile(r"\broundup: failed:\s*(.+)$")
 _ROUNDUP_DONE = re.compile(r"\broundup: done \((\d+) meetings?\)")
 _ROUNDUP_NOT_MADE = re.compile(r"\broundup: not made \((.+)\)$")
+_ROUNDUP_OFF = re.compile(r"\broundup: off$")
 _ROUNDUP_SKIPPED = re.compile(r"\broundup: skipped \((.+)\)$")
 _CHECK_RESULT = re.compile(r"\bCHECK RESULT:\s*(PASS|FAIL)\b")
 _CHECK_ERROR = re.compile(r"\bERROR\s+([A-Za-z_][\w-]*):\s*(.+)$", re.IGNORECASE)
@@ -473,6 +474,10 @@ def parse_log_lines(
         elif not_made := _ROUNDUP_NOT_MADE.search(message):
             summary.roundup_status = "not_made"
             summary.roundup_detail = not_made[1].strip()
+            summary.roundup_meetings = None
+        elif _ROUNDUP_OFF.search(message):
+            summary.roundup_status = "off"
+            summary.roundup_detail = ""
             summary.roundup_meetings = None
         elif skipped := _ROUNDUP_SKIPPED.search(message):
             summary.roundup_status = "skipped"

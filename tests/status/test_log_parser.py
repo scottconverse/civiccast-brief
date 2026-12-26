@@ -212,3 +212,11 @@ def test_a_later_pass_clears_an_earlier_failed_check_block() -> None:
 
     assert summary.check_failures == []
     assert summary.check_evidence == ""
+
+
+def test_roundups_that_are_off_are_read_and_are_no_failure() -> None:
+    summary = parse_log_lines(
+        ["2026-12-26T07:05:40 roundup: off", "2026-12-26T07:05:46 weekly run exit code 0"]
+    )
+    assert summary.roundup_status == "off"
+    assert not summary.failed
