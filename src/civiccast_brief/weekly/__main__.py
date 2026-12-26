@@ -286,31 +286,45 @@ def _today() -> date:
     return date.today()
 
 
+def _iso_week(day: date) -> str:
+    year, number, _ = day.isocalendar()
+    return f"{year}-W{number:02}"
+
+
+def _blocked_count(saved: object) -> dict[str, Any] | None:
+    """A source's saved count, or None for a damaged one."""
+    if not isinstance(saved, dict):
+        return None
+    weeks, week = saved.get("weeks"), saved.get("week")
+    return {"weeks": weeks, "week": week} if type(weeks) is int and isinstance(week, str) else None
+
+
 def _blocked_warnings(work: Path, sources: Any, problems: list[str]) -> dict[str, str]:
     """The problems that are still a warning, each with its line: the source answered with a
     challenge page, in fewer than :data:`BLOCKED_WEEKS` weeks in a row.
 
-    The count is kept in ``weekly-state.json``. More runs in one week count once, a source that
-    answers loses its count, and one that failed in another way keeps it."""
+    The count is kept in ``weekly-state.json``. More runs in one week count once. A source that
+    answers loses its count, and a week it was not blocked in starts the count again."""
     state = State(work / STATE_NAME)
-    before = state.data.get("blocked_sources") or {}
-    year, number, _ = _today().isocalendar()
-    week = f"{year}-W{number:02}"
+    saved = state.data.get("blocked_sources", {})
+    before = saved if isinstance(saved, dict) else {}
+    week, last_week = _iso_week(_today()), _iso_week(_today() - timedelta(days=7))
     counts: dict[str, Any] = {}
     warnings: dict[str, str] = {}
     for source in sources:
         failed = [problem for problem in problems if problem.startswith(f"{source.id}: ")]
         blocked = [problem for problem in failed if BLOCKED in problem]
-        count = before.get(source.id)
+        count = _blocked_count(before.get(source.id))
         if blocked and (count is None or count["week"] != week):
-            count = {"weeks": (count["weeks"] if count else 0) + 1, "week": week}
+            earlier = count["weeks"] if count and count["week"] == last_week else 0
+            count = {"weeks": earlier + 1, "week": week}
         if failed and count:
             counts[source.id] = count
         if blocked and count["weeks"] < BLOCKED_WEEKS:
             weeks = f"{count['weeks']} week" + ("" if count["weeks"] == 1 else "s")
             note = f"(blocked {weeks} in a row; the run fails from week {BLOCKED_WEEKS})"
             warnings |= {problem: f"{problem} {note}" for problem in blocked}
-    if counts != before:
+    if counts != saved:
         state.data["blocked_sources"] = counts
         work.mkdir(parents=True, exist_ok=True)
         state.save()

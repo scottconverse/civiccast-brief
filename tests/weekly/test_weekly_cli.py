@@ -332,3 +332,45 @@ def test_another_source_problem_fails_at_once_and_a_state_without_the_count_load
     assert code == 1
     assert f"source problem: {SOURCE}: https://longmont.primegov.com answered HTTP 500" in err
     assert run("2026-12-21", BLOCKED)[0] == 0
+
+
+def test_a_skipped_week_starts_the_count_again(tmp_path, monkeypatch, capsys):
+    run, _ = _weeks(tmp_path, monkeypatch, capsys)
+    assert run("2026-12-07", BLOCKED)[0] == 0
+    assert run("2026-12-14", BLOCKED)[0] == 0
+    code, err = run("2026-12-28", BLOCKED)
+    assert code == 0
+    assert "blocked 1 week in a row" in err
+
+
+def test_weeks_in_a_row_go_on_over_the_turn_of_the_year(tmp_path, monkeypatch, capsys):
+    run, state = _weeks(tmp_path, monkeypatch, capsys)
+    assert [run(day, BLOCKED)[0] for day in ("2026-12-21", "2026-12-28", "2027-01-04")] == [0, 0, 1]
+    saved = json.loads(state.read_text(encoding="utf-8"))["blocked_sources"]
+    assert saved == {SOURCE: {"weeks": 3, "week": "2027-W01"}}
+
+
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        ["x"],
+        "x",
+        3,
+        {SOURCE: ["x"]},
+        {SOURCE: "x"},
+        {SOURCE: 3},
+        {SOURCE: {}},
+        {SOURCE: {"weeks": 2}},
+        {SOURCE: {"week": "2026-W51"}},
+        {SOURCE: {"weeks": "2", "week": "2026-W51"}},
+        {SOURCE: {"weeks": 2, "week": 51}},
+    ],
+)
+def test_a_damaged_count_is_no_count(tmp_path, monkeypatch, capsys, damaged):
+    run, state = _weeks(tmp_path, monkeypatch, capsys)
+    state.parent.mkdir(parents=True)
+    data = {"format": 1, "meetings": {}, "roundups": {}, "blocked_sources": damaged}
+    state.write_text(json.dumps(data), encoding="utf-8")
+    code, err = run("2026-12-21", BLOCKED)
+    assert code == 0
+    assert "blocked 1 week in a row" in err

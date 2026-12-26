@@ -708,7 +708,7 @@ fetch the public feed and the new audio.
 **A site that blocks the reader.** When a source answers with a challenge page, the log has a
 `partial source problem:` line and the run does not fail for it. In the third week in a row that the
 same source is blocked, the line is `source problem:` and the run exits 1. Several runs in one week
-count once, and a week in which the source answers starts the count again. Any other source problem
+count once, and a week in which the source answers, or in which no run was blocked, starts the count again. Any other source problem
 fails the run at once.
 
 **Time budget.** `--time-budget-hours HOURS` sets how long a run may keep starting new meetings
