@@ -125,6 +125,7 @@ PUBLISH_KEYS = (
     "built",
     "built_from",
     "lost_episodes",
+    "withdrawing",
     "names",
     "story_missing",
     "story_from",
@@ -542,6 +543,14 @@ class NotStarted(Exception):
 
 class StepFailed(Exception):
     """A step returned non-zero; the message names it."""
+
+
+class SiteKept(StepFailed):
+    """The site was not built, because no page would be left. ``log`` says what is damaged."""
+
+    def __init__(self, message: str, log: list[tuple[str, bool]]) -> None:
+        self.log = log
+        super().__init__(message)
 
 
 #: The ways a meeting's or a roundup's steps end that the software foresaw.
@@ -1600,6 +1609,7 @@ def _publish_stories(
     for old in folder.glob("*.json"):
         if old.name not in wanted:
             old.unlink()
+            state.data["withdrawing"] = True
             log.append((f"{old.stem}: story is no longer published; removed from the site", False))
     return log
 
@@ -1898,6 +1908,8 @@ def _drop_unpublished_episodes(
         if page.stem not in keep and (page.stem in names or _episode_video(page) in videos):
             _withdraw_page(site, state, page.stem, keep_media)
             log.append((f"{page.stem}: another page of a withdrawn episode; removed", False))
+    if log:
+        state.data["withdrawing"] = True
     state.save()
     return log
 
@@ -1915,10 +1927,15 @@ def _drop_unpublished_stories(
         path = site.episodes / f"{name}.json"
         if meeting_id in published or not path.is_file():
             continue
-        if not _take_story_out(state, path, meeting_id):
+        # The page can still show a story whose copy is in a file too damaged to read.
+        if (
+            not _take_story_out(state, path, meeting_id)
+            and state.data["story_from"].pop(meeting_id, None) is None
+        ):
             continue
         log.append((f"{meeting_id}: story is no longer published; taken out of {name}", False))
     if log:
+        state.data["withdrawing"] = True
         state.save()
     return log
 
@@ -2054,6 +2071,8 @@ def publish(
     built_from: dict[str, str | None] = state.data.setdefault("built_from", {})
     #: Meetings whose episode file the last site build could not use.
     state.data.setdefault("lost_episodes", [])
+    #: Something was withdrawn and no site was built since: the next build must take it off.
+    state.data.setdefault("withdrawing", False)
     #: Meetings whose episode went on the site without its published story, because assemble
     #: failed with it. Every run tries the story again until one attaches it.
     story_missing: list[str] = state.data.setdefault("story_missing", [])
@@ -2251,9 +2270,28 @@ def publish(
     left_out.unlink(missing_ok=True)
     argv = ["build", "--episodes", str(site.episodes), "--out", str(site.out), "--stills"]
     argv += ["--base-url", site.base_url, "--publisher-db", str(settings.db)]
-    _call(steps.site, [*argv, "--left-out", str(left_out)], "site build")
+    if state.data["withdrawing"]:
+        argv.append("--allow-empty")
+    state.save()
+    try:
+        _call(steps.site, [*argv, "--left-out", str(left_out)], "site build")
+    except StepFailed as exc:
+        said = _left_out(left_out)
+        if not said:
+            raise
+        log += _name_lost_episodes(site, state, said, kept=True)
+        state.save()
+        why = "; ".join(f"{name}: {why}" for name, why in said.items())
+        message = f"not built, so its pages stay as they were: no file can be used: {why}"
+        raise SiteKept(message, log) from exc
+    state.data["withdrawing"] = False
     log.append((f"site: built into {site.out}", False))
     return log + _drop_left_out(site, state, items, left_out)
+
+
+def _left_out(file: Path) -> dict[str, str]:
+    """What the site build could not use, by name, and why."""
+    return json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
 
 
 def _drop_left_out(
@@ -2262,9 +2300,7 @@ def _drop_left_out(
     """Name each story the site build could not use, and remove its file, or its copy in the
     episode's: the state then says it is not on the site, the desk says why, and the next publish
     builds it again. When the episode's page still shows an older version, the line says that."""
-    said: dict[str, str] = {}
-    if left_out.is_file():
-        said = json.loads(left_out.read_text(encoding="utf-8"))
+    said = _left_out(left_out)
     log = _name_lost_episodes(site, state, said)
     for _, meta in items:
         meeting_id = str(meta.get("meeting_id"))
@@ -2289,14 +2325,18 @@ def _drop_left_out(
 
 
 def _name_lost_episodes(
-    site: Site, state: State, said: Mapping[str, str]
+    site: Site, state: State, said: Mapping[str, str], *, kept: bool = False
 ) -> list[tuple[str, bool]]:
-    """Name each episode file the site build could not use, as a failure: its page is gone. The
-    state keeps which ones, so the desk says why an episode is not on the site, and the next
-    publish builds the file again. The file itself stays, for its publish date, and so that a run
-    that cannot build it again reports it again."""
+    """Name each episode file the site build could not use, as a failure: its page is gone, or
+    with ``kept`` it is still the one of an earlier build. The state keeps which ones, so the desk
+    says why an episode is not on the site, and the next publish builds the file again. The file
+    itself stays, for its publish date, and so that a run that cannot build it again reports it
+    again."""
     log: list[tuple[str, bool]] = []
     built: dict[str, str] = state.data["built"]
+    is_so = "its episode is not on the site"
+    if kept:
+        is_so = "its page stays as it was, but its file cannot be used"
     lost: list[str] = []
     for key, why in said.items():
         if not key.startswith(EPISODES_KEY):
@@ -2307,7 +2347,7 @@ def _name_lost_episodes(
             lost.append(meeting_id)
             # The copy of the story on that page went with it.
             _take_story_out(state, site.episodes / file, meeting_id)
-            log.append((f"{meeting_id}: its episode is not on the site: {why}", True))
+            log.append((f"{meeting_id}: {is_so}: {why}", True))
         if not owners:
             log.append((f"{file}: this episode is not on the site: {why}", True))
     state.data["lost_episodes"] = lost
@@ -2650,4 +2690,6 @@ def _publish_into(
             report.add(line, failed=failed)
         report.site_built = True
     except StepFailed as exc:
+        for line, failed in exc.log if isinstance(exc, SiteKept) else ():
+            report.add(line, failed=failed)
         report.add(f"site: {exc}", failed=True)

@@ -54,6 +54,14 @@ class InputError(ValueError):
         super().__init__("; ".join(problems))
 
 
+class NoPageLeft(InputError):
+    """No file in the folder can be used. ``left_out`` has each one's name and why."""
+
+    def __init__(self, left_out: tuple[tuple[str, str], ...]) -> None:
+        self.left_out = left_out
+        super().__init__([f"{name}: {why}" for name, why in left_out])
+
+
 @dataclass(frozen=True)
 class PodcastInfo:
     name: str
@@ -426,9 +434,8 @@ def load_site_input(directory: Path) -> SiteInput:
     Raises InputError listing every problem of ``city.json``. Episodes that are valid but not
     approved are returned in ``excluded`` and are not in ``episodes``. A file that cannot be used
     costs only its own page: ``excluded`` has an episode's as "episodes/<file>", a story's as
-    "stories/<file>", and a story inside an episode's file as "<file>", with why. When that leaves
-    no page at all it is an InputError, so a fault in every file cannot empty a site. So is a file
-    that cannot be read at this moment (_read_json).
+    "stories/<file>", and a story inside an episode's file as "<file>", with why. A file that
+    cannot be read at this moment is an InputError too (_read_json).
     """
     if not directory.is_dir():
         raise InputError([f"{directory}: not a directory"])
@@ -475,8 +482,6 @@ def load_site_input(directory: Path) -> SiteInput:
             excluded.append((episode.id, "not approved"))
 
     stories = _load_stories(directory / STORIES_DIR, city, excluded)
-    if unusable and not approved and not stories:
-        raise InputError([f"{name}: {why}" for name, why in unusable])
     excluded += unusable
     approved.sort(key=lambda item: (item.published, item.meeting_date, item.id), reverse=True)
     approved, alone, merged = _merge_stories(approved, stories)

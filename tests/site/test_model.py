@@ -265,11 +265,23 @@ def test_a_file_that_cannot_be_read_now_is_tried_again_and_then_stops_the_build(
         load_site_input(episodes_dir)
 
 
-def test_a_site_with_no_usable_episode_or_story_is_refused_not_emptied(episodes_dir: Path) -> None:
+def test_a_site_with_no_usable_episode_or_story_is_refused_not_emptied(
+    episodes_dir: Path, tmp_path: Path
+) -> None:
+    from civiccast_brief.site.cli import main
+
+    out, left_out = tmp_path / "site", tmp_path / "left-out.json"
+    argv = ["build", "--episodes", str(episodes_dir), "--out", str(out), "--base-url"]
+    argv += ["https://x.example.org", "--left-out", str(left_out)]
+    assert main(argv) == 0
+    pages = sorted(out.glob("episodes/*/index.html"))
     for path in episodes_dir.glob("ep-*.json"):
         path.write_text("{not json", encoding="utf-8")
-    with pytest.raises(InputError, match="not valid JSON"):
-        load_site_input(episodes_dir)
+    assert main(argv) == 1
+    assert pages and sorted(out.glob("episodes/*/index.html")) == pages
+    assert len(json.loads(left_out.read_text("utf-8"))) == 3  # each file's reason is still told
+    assert main([*argv, "--allow-empty"]) == 0
+    assert not list(out.glob("episodes/*/index.html"))
 
 
 def test_artwork_must_stay_inside_the_episodes_folder(episodes_dir: Path, tmp_path: Path) -> None:

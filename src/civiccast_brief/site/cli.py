@@ -15,7 +15,7 @@ from pathlib import Path
 from civiccast_brief.site import live_check, stills
 from civiccast_brief.site.build import build_site
 from civiccast_brief.site.home import DEFAULT_CITIES, build_home
-from civiccast_brief.site.model import InputError
+from civiccast_brief.site.model import InputError, NoPageLeft
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,6 +52,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--left-out",
         type=Path,
         help="also write what is not on the site, and why, to this JSON file",
+    )
+    build.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="build the site even when damaged files leave it no page "
+        "(without this, the old site is kept)",
     )
     home = commands.add_parser("home", help="write the civiccastbrief.org home page")
     home.add_argument(
@@ -100,6 +106,11 @@ def _home(args: argparse.Namespace) -> int:
     return 0
 
 
+def _write_left_out(path: Path | None, left_out: Sequence[tuple[str, str]]) -> None:
+    if path is not None:
+        path.write_text(json.dumps(dict(left_out), indent=2), encoding="utf-8")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "home":
@@ -116,8 +127,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             fetch_still=stills.download if args.stills else None,
             fetch_media=stills.media_still if args.stills else None,
             publisher_db=args.publisher_db,
+            allow_empty=args.allow_empty,
         )
     except InputError as exc:
+        if isinstance(exc, NoPageLeft):
+            _write_left_out(args.left_out, exc.left_out)
         for problem in exc.problems:
             print(f"input error: {problem}", file=sys.stderr)
         return 1
@@ -130,8 +144,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     for episode_id, reason in report.excluded:
         print(f"left out {episode_id}: {reason}")
-    if args.left_out:
-        args.left_out.write_text(json.dumps(dict(report.excluded), indent=2), encoding="utf-8")
+    _write_left_out(args.left_out, report.excluded)
     print(
         f"pages: {len(report.pages)}, feed items: {report.feed_items}, files: {report.files_written}"
     )

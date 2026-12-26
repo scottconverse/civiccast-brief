@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -10,6 +11,8 @@ from pathlib import Path
 import pytest
 
 from civiccast_brief.file_lock import held
+from civiccast_brief.site import cli as site_cli
+from civiccast_brief.site.build import MARKER as SITE_MARKER
 from civiccast_brief.weekly import run as W
 from civiccast_brief.weekly.run import STATE_NAME, Site, State, publish_lock, publish_site
 
@@ -490,3 +493,153 @@ def test_an_edited_roundup_story_that_cannot_be_added_says_the_old_one_is_still_
         f"{ROUNDUP}: the episode's page still shows the old version of its story, because the "
         "step that adds the new one failed"
     )
+
+
+# ----- a damaged episode and the real site build ------------------------------------------------
+
+SITE_FIXTURES = Path(__file__).parents[1] / "site" / "fixtures" / "episodes"
+OTHER = "zzzzzzzzzzz"
+
+
+@pytest.fixture
+def real(desk, monkeypatch) -> Desk:
+    """The desk with the real site build, and episodes that build accepts."""
+    good = json.loads((SITE_FIXTURES / "ep-2026-10-20-example-council.json").read_text("utf-8"))
+    del good["article"]
+    shutil.copytree(SITE_FIXTURES, desk.settings.city)
+    episodes = desk.settings.site.episodes
+    episodes.mkdir(parents=True)
+    for image in (*desk.settings.city.glob("*.png"), *desk.settings.city.glob("*.jpg")):
+        shutil.copy(image, episodes)
+    assemble = desk._episode
+
+    def episode(argv) -> int:
+        code = assemble(argv)
+        if argv[0] == "assemble" and code == 0:
+            out = Path(argv[argv.index("--out") + 1])
+            made = json.loads(out.read_text("utf-8"))
+            out.write_text(json.dumps({**good, **made, **desk.spoiled}), "utf-8")
+        return code
+
+    def build(argv) -> int:
+        argv = [a for a in argv if a != "--stills"]
+        at = argv.index("--publisher-db")
+        return site_cli.main([*argv[:at], *argv[at + 2 :]])
+
+    desk.spoiled = {}
+    monkeypatch.setattr(desk, "_episode", episode)
+    monkeypatch.setattr(desk, "_build", build)
+    return desk
+
+
+def _online(desk) -> list[str]:
+    pages = (desk.settings.site.out / "episodes").glob("*/index.html")
+    return sorted(page.parent.name for page in pages)
+
+
+def _page(meeting: str) -> str:
+    return f"ep-{W.slug(meeting)}"
+
+
+def _spoil(desk, meeting: str, text: str) -> None:
+    """``"{half"`` is a file cut off; ``"{}"`` is good JSON that is no episode."""
+    file = desk.settings.site.episodes / f"{_page(meeting)}.json"
+    file.write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize("damage", ["{half", "{}"])
+def test_a_city_s_only_episode_when_damaged_stays_online_and_heals(real, damage):
+    real.meeting(EPISODE)
+    real.publish(("episode", EPISODE, "h1"))
+    real.run()
+    _spoil(real, EPISODE, damage)
+    report = real.run()
+    if damage == "{}":  # only the site build sees this fault, so it heals on the next publish
+        assert not report.site_built
+        assert report.problems[0].startswith(
+            f"{EPISODE}: its page stays as it was, but its file cannot be used: "
+        )
+        assert "id is required" in report.problems[-1]
+        assert _online(real) == [_page(EPISODE)]
+        report = real.run()
+    assert report.site_built and report.failed == 0, report.lines
+    assert _online(real) == [_page(EPISODE)]
+    assert len(real.assembled) == 2
+
+
+@pytest.mark.parametrize("damage", ["{half", "{}"])
+def test_the_last_good_page_is_killed_while_the_other_is_damaged(real, damage):
+    """A kill always takes effect. The damaged one is reported, and comes back."""
+    real.meeting(EPISODE)
+    real.meeting(OTHER)
+    real.publish(("episode", EPISODE, "h1"), ("episode", OTHER, "h2"))
+    real.run()
+    assert _online(real) == [_page(EPISODE), _page(OTHER)]
+    _spoil(real, EPISODE, damage)
+    real.publish(("episode", EPISODE, "h1"))
+    report = real.run()
+    assert report.site_built
+    if damage == "{}":
+        assert _online(real) == []
+        assert report.problems[0].startswith(f"{EPISODE}: its episode is not on the site: id is")
+        report = real.run()
+    assert report.failed == 0, report.lines
+    assert _online(real) == [_page(EPISODE)]
+
+
+def test_a_kill_waits_for_no_page_that_cannot_be_built_again(real):
+    real.meeting(EPISODE)
+    real.meeting(OTHER)
+    real.publish(("episode", EPISODE, "h1"), ("episode", OTHER, "h2"))
+    real.run()
+    state = real.state()
+    del state["meetings"][EPISODE]  # its run folder is not known any more
+    (real.work / STATE_NAME).write_text(json.dumps(state), encoding="utf-8")
+    _spoil(real, EPISODE, "{half")
+    real.publish(("episode", EPISODE, "h1"))
+    with pytest.MonkeyPatch.context() as patch:  # the build after the kill fails for another reason
+        patch.setattr(real, "_build", lambda argv: 1)
+        assert not real.run().site_built
+    assert _online(real) == [_page(EPISODE), _page(OTHER)]
+    assert real.run().site_built
+    assert _online(real) == []
+
+
+def test_a_fault_in_every_file_empties_no_site(real):
+    real.meeting(EPISODE)
+    real.meeting(OTHER)
+    real.publish(("episode", EPISODE, "h1"), ("episode", OTHER, "h2"))
+    real.run()
+    real.spoiled = {"script": ""}
+    for meeting in (EPISODE, OTHER):
+        _spoil(real, meeting, "{}")
+    for _ in range(3):
+        report = real.run()
+        assert not report.site_built
+        assert len(report.problems) == 3
+    assert _online(real) == [_page(EPISODE), _page(OTHER)]
+    real.spoiled = {}
+    assert real.run().failed == 0
+
+
+def test_a_story_killed_on_the_only_damaged_episode_leaves_the_site(real):
+    real.meeting(EPISODE)
+    real.publish(("episode", EPISODE, "h1"), ("article", EPISODE, "a1"))
+    state_file = real.work / STATE_NAME
+    state = json.loads(state_file.read_text("utf-8"))
+    name = _page(EPISODE)
+    state |= {
+        "built": {EPISODE: name},
+        "built_from": {EPISODE: "h1"},
+        "story_from": {EPISODE: "a1"},
+    }
+    state["meetings"] = {}
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    page = real.settings.site.out / "episodes" / name / "index.html"
+    page.parent.mkdir(parents=True)
+    page.write_text("the killed story", encoding="utf-8")
+    (real.settings.site.out / SITE_MARKER).write_text("", encoding="utf-8")
+    _spoil(real, EPISODE, "{half")
+    real.publish(("episode", EPISODE, "h1"))
+    assert real.run().site_built
+    assert _online(real) == []
