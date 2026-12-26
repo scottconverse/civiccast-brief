@@ -804,3 +804,42 @@ def test_a_failed_roundup_is_a_problem_while_roundups_are_on(tmp_path: Path) -> 
     assert "weekly roundup failed" in messages
     assert "did not run" in messages
     assert "waiting in review" in messages
+
+
+def test_a_site_that_blocks_the_reader_is_an_amber_problem_with_its_reason(
+    tmp_path: Path,
+) -> None:
+    scratch = tmp_path / "scratch"
+    folder = "laserfiche:https://laserfiche.louisvilleco.gov/WebLink/Browse.aspx?id={}&repo=L"
+    blocked = "".join(
+        f"partial source problem: {folder.format(n)}: https://laserfiche.louisvilleco.gov/x: "
+        "the site stopped Chrome with a challenge page "
+        "(blocked 2 weeks in a row; the run fails from week 3)\n"
+        for n in range(7)
+    )
+    _install_log(
+        scratch,
+        "louisville",
+        "2026-12-17_1000.log",
+        "2026-12-17T10:00:00 weekly run started\n"
+        + blocked
+        + "partial source problem: civicplus:x: /Archive.aspx answered HTTP 403\n"
+        "2026-12-17T11:00:00 weekly run exit code 0\n",
+    )
+    collection = collect_cities(scratch, now=NOW, cities=("louisville",))
+    problems = build_problems(
+        cities=collection.cities,
+        tasks=_healthy_tasks("Louisville"),
+        backups=_healthy_backups(),
+        machine={"disk": {}},
+        desk={"ok": True},
+        now=NOW,
+    )
+    assert [problem.severity for problem in problems] == ["amber", "amber"]
+    [site] = [problem for problem in problems if "blocked" in problem.message]
+    assert site.message == "Louisville: 7 sources blocked the reader with a challenge page - Dec 17"
+    assert site.reason == (
+        "laserfiche.louisvilleco.gov, 2 weeks in a row; the run fails from week 3"
+    )
+    [other] = [problem for problem in problems if problem is not site]
+    assert "part of its sources could not be read" in other.message

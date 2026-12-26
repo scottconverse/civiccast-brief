@@ -19,6 +19,8 @@ from civiccast_brief.status.tasks import TaskInfo
 
 _SEVERITY_ORDER = {"red": 0, "amber": 1, "green": 2}
 _EVIDENCE_LIMIT = 160
+#: What the weekly run adds to the line of a source that is still a warning.
+_BLOCKED_NOTE = re.compile(r"\(blocked (\d+ weeks? in a row; [^)]*)\)$")
 _URL_HOST = re.compile(r"https?://([^/\s:?#]+)", re.IGNORECASE)
 
 
@@ -76,6 +78,13 @@ def _source_problem_cause(problems: list[str]) -> tuple[str, str] | None:
         reason = "; ".join(phrase(host, items, leading_the=False) for host, items in ordered)
     evidence = _clip(f"source problem: {ordered[0][1][0]}")
     return _clip(reason), evidence
+
+
+def _blocked_reason(problems: list[str]) -> str:
+    """The sites that answered with a challenge page, and how long the run still lets them."""
+    hosts = ", ".join(sorted({_source_host(problem) for problem in problems}))
+    note = _BLOCKED_NOTE.search(problems[0])
+    return f"{hosts}, {note[1]}" if note else hosts
 
 
 def _check_failure_cause(last_run: dict[str, Any]) -> tuple[str, str] | None:
@@ -641,6 +650,24 @@ def build_problems(
                     evidence=_clip(city.folder),
                 )
             )
+        partial = _string_list(last_run.get("partial_problems"))
+        blocked = [line for line in partial if _BLOCKED_NOTE.search(line)]
+        if blocked:
+            day = _day_label(last_run.get("started_at"))
+            count = f"{len(blocked)} source" + ("" if len(blocked) == 1 else "s")
+            problems.append(
+                Problem(
+                    "amber",
+                    55,
+                    f"{city.name}: {count} blocked the reader with a challenge page"
+                    + (f" - {day}" if day else ""),
+                    "run",
+                    city.slug,
+                    reason=_clip(_blocked_reason(blocked)),
+                    evidence=_clip(blocked[0]),
+                    log=run_log,
+                )
+            )
         for field, one, many in (
             (
                 "partial_problems",
@@ -658,7 +685,7 @@ def build_problems(
                 "recordings have less sound than their length",
             ),
         ):
-            missed = _string_list(last_run.get(field))
+            missed = [m for m in _string_list(last_run.get(field)) if m not in blocked]
             if not missed:
                 continue
             day = _day_label(last_run.get("started_at"))
