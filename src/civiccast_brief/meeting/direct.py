@@ -18,6 +18,7 @@ The media address is also what ``--diarize`` asks for audio, as Granicus and Cab
 from __future__ import annotations
 
 import http.client
+import re
 import subprocess
 import urllib.request
 import wave
@@ -42,6 +43,16 @@ AUDIO_TIMEOUT_S = 3600
 CAPTION_BYTES = 50_000_000
 #: The most audio kept: 24 hours of 16 kHz mono WAV. The longest meeting seen is 6 h 15 min.
 AUDIO_BYTES = 24 * 3600 * 16000 * 2
+
+#: How far the audio may fall short of the recording's stated length: a minute, or this share of a
+#: long one. A stream with a few lost parts is still the meeting.
+SHORT_S = 60.0
+SHORT_SHARE = 0.05
+#: What ffmpeg says about its input: the length it states, that the length is only a guess, and
+#: that the answer stopped before the size the server gave.
+_LENGTH_RE = re.compile(rb"^\s*Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)", re.MULTILINE)
+_LENGTH_GUESSED = b"Estimating duration from bitrate"
+_ANSWER_CUT = b"Stream ends prematurely"
 
 #: The name the audio fetch gives, in the usual crawler form; some video hosts refuse
 #: ffmpeg's own name.
@@ -241,6 +252,60 @@ def transcribe(
     )
 
 
+def _stated_seconds(said: bytes) -> float | None:
+    """The recording's length as ffmpeg read it from the media, or None when it has none."""
+    match = _LENGTH_RE.search(said)
+    if match is None or _LENGTH_GUESSED in said:
+        return None
+    hours, minutes, seconds = match.groups()
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
+def _sound_seconds(media_url: str, ffmpeg: str) -> float | None:
+    """The length of the recording's sound alone, or None when the media does not give it."""
+    ffprobe = str(Path(ffmpeg).with_name(Path(ffmpeg).name.replace("ffmpeg", "ffprobe")))
+    argv = [ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=duration"]
+    argv += ["-of", "default=nw=1:nk=1", *input_args(media_url)]
+    try:
+        done = subprocess.run(
+            argv,
+            capture_output=True,
+            timeout=FETCH_TIMEOUT_S,
+            check=False,
+            **hidden_process_kwargs(),
+        )
+        return float(done.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+
+
+def _is_short(got: float, stated: float) -> bool:
+    return stated - got > max(SHORT_S, stated * SHORT_SHARE)
+
+
+def _cut_off(audio: Path, media_url: str, meeting_id: str, said: bytes, ffmpeg: str) -> str:
+    """Why the audio is not the whole recording, or "". ffmpeg ends with exit code 0 when the
+    connection drops or the source's own file stops short, so what it got is measured."""
+    got = _wav_seconds(audio)
+    stated = _stated_seconds(said)
+    if got is None or stated is None:
+        if _ANSWER_CUT not in said:
+            print(
+                f"[{meeting_id}] audio: the source states no length, so it could not be checked "
+                "that the recording is whole"
+            )
+            return ""
+        arrived = f"only {got / 60:.0f} min of it" if got is not None else "only a part of it"
+        return f"{arrived} arrived before the connection ended"
+    if not _is_short(got, stated):
+        return ""
+    # The sound of a recording can end before its picture does.
+    sound = _sound_seconds(media_url, ffmpeg)
+    if sound is not None and not _is_short(got, sound):
+        return ""
+    return f"only {got / 60:.0f} min of its {stated / 60:.0f} min arrived"
+
+
 def fetch_audio(media_url: str, work_dir: Path, meeting_id: str, *, ffmpeg: str = "ffmpeg") -> Path:
     """The meeting audio as 16 kHz mono WAV, ``<work_dir>/<meeting id>.wav``. Reused when present."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -252,8 +317,10 @@ def fetch_audio(media_url: str, work_dir: Path, meeting_id: str, *, ffmpeg: str 
     argv = [
         ffmpeg,
         "-nostdin",
+        "-hide_banner",
+        "-nostats",
         "-loglevel",
-        "error",
+        "info",  # the recording's stated length is an info line
         "-y",
         *input_args(media_url),
         "-vn",
@@ -278,5 +345,9 @@ def fetch_audio(media_url: str, work_dir: Path, meeting_id: str, *, ffmpeg: str 
         # ffmpeg stopped at the limit, so the end of the recording is missing.
         part.unlink()
         raise DirectError(f"the recording of {meeting_id} is longer than 24 hours of audio")
+    why = _cut_off(part, media_url, meeting_id, done.stderr, ffmpeg)
+    if why:
+        part.unlink()
+        raise DirectError(f"the recording of {meeting_id} is not whole: {why}")
     part.replace(wav)
     return wav

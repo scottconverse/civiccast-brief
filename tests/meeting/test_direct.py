@@ -279,3 +279,54 @@ def test_the_audio_fetch_names_the_program_to_the_host(tmp_path, monkeypatch):
     argv = seen["argv"]
     assert argv[argv.index("-user_agent") + 1] == direct.FETCH_USER_AGENT
     assert argv.index("-user_agent") < argv.index("-i")
+
+
+HOUR = b"Input #0, mov,mp4 from 'x':\n  Duration: 01:00:00.00, start: 0.000000, bitrate: 54 kb/s\n"
+CUT = b"[http @ 0] Stream ends prematurely at 2400257, should be 4800514\n"
+GUESS = b"[mp3 @ 0] Estimating duration from bitrate, this may be inaccurate\n"
+
+
+def _fetch_audio(tmp_path, monkeypatch, *, got_s: int, said: bytes, track: bytes = b"3600.0\n"):
+    """fetch_audio over an ffmpeg that writes ``got_s`` seconds and says ``said``, and an ffprobe
+    that says ``track`` is the length of the recording's sound."""
+
+    def run(argv, **_):
+        if argv[0] == "ffprobe":
+            return subprocess.CompletedProcess(argv, 0, stdout=track, stderr=b"")
+        with wave.open(argv[-1], "wb") as out:
+            out.setparams((1, 2, 10, 0, "NONE", ""))
+            out.writeframes(b"\0\0" * 10 * got_s)
+        return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=said)
+
+    monkeypatch.setattr(direct.subprocess, "run", run)
+    return direct.fetch_audio("https://cdn.test/9.mp4", tmp_path, "meeting-9")
+
+
+@pytest.mark.parametrize(
+    ("said", "track"),
+    [(HOUR, b"3600.0\n"), (HOUR, b"N/A\n"), (GUESS + HOUR + CUT, b""), (CUT, b"")],
+    ids=["mp4", "no track length", "guessed length, cut answer", "no length, cut answer"],
+)
+def test_a_recording_cut_off_on_the_way_is_refused_and_not_kept(tmp_path, monkeypatch, said, track):
+    """ffmpeg ends with exit code 0 when the connection drops or the file stops short."""
+    with pytest.raises(direct.DirectError, match="meeting-9 is not whole: only 30 min"):
+        _fetch_audio(tmp_path, monkeypatch, got_s=1800, said=said, track=track)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("got_s", "said", "track"),
+    [(3600, HOUR, b""), (3450, HOUR, b""), (1800, HOUR, b"1800.5\n"), (3600, HOUR + CUT, b"")],
+    ids=["whole", "a little short", "the sound ends before the picture", "only the end bytes"],
+)
+def test_a_whole_recording_is_kept(tmp_path, monkeypatch, capsys, got_s, said, track):
+    assert _fetch_audio(tmp_path, monkeypatch, got_s=got_s, said=said, track=track).exists()
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("said", [b"  Duration: N/A, bitrate: N/A\n", GUESS + HOUR])
+def test_a_recording_with_no_stated_length_is_kept_and_the_log_says_so(
+    tmp_path, monkeypatch, capsys, said
+):
+    assert _fetch_audio(tmp_path, monkeypatch, got_s=1800, said=said).exists()
+    assert "the source states no length" in capsys.readouterr().out
