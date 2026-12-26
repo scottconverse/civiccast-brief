@@ -37,6 +37,10 @@ _TAG_RE = re.compile(r"<[^>]+>")
 _CLIP_RE = re.compile(r"MediaPlayer\.php\?view_id=(\d+)&(?:amp;)?clip_id=(\d+)", re.IGNORECASE)
 #: A cell of the meeting list, in both page templates.
 _LIST_ITEM_RE = re.compile(r"<td\b[^>]*\blistItem\b")
+#: What a list with nothing on it says: "There are no archived meetings".
+_SAYS_NONE_RE = re.compile(
+    r"\bno (?:\w+ ){0,3}(?:meetings?|events?|recordings?|videos?|archives?)\b", re.IGNORECASE
+)
 _MP3_RE = re.compile(r"https?://[^\"'\s]+\.mp3", re.IGNORECASE)
 _MP4_RE = re.compile(r"https://archive-video\.granicus\.com/[^\"'\s]+\.mp4", re.IGNORECASE)
 _CUE_RE = re.compile(r"^(\d+):(\d{2}):(\d{2})\.(\d{3})\s*-->\s*(\d+):(\d{2}):(\d{2})\.(\d{3})")
@@ -121,10 +125,16 @@ def parse_publisher(page: str, host: str) -> list[Clip]:
     return clips
 
 
+class NoMeetingList(GranicusError):
+    """The page came, but it is not a meeting list this program can read."""
+
+
 def _is_empty_list(page: str) -> bool:
     """Whether a page that gave no clip is a meeting list with no recording on it yet, and not an
     error page or a list whose rows have another shape."""
-    return _LIST_ITEM_RE.search(page) is not None and _CLIP_RE.search(page) is None
+    if _CLIP_RE.search(page):
+        return False
+    return bool(_LIST_ITEM_RE.search(page) or _SAYS_NONE_RE.search(_text(page)))
 
 
 def list_clips(host: str, view_id: int) -> list[Clip]:
@@ -134,7 +144,7 @@ def list_clips(host: str, view_id: int) -> list[Clip]:
     if not python:
         clips = parse_publisher(page, host)
         if not clips and not _is_empty_list(page):
-            raise GranicusError(f"no meeting could be read from {url}: it is not the usual list")
+            raise NoMeetingList(f"no meeting could be read from {url}: it is not the usual list")
         return clips
     try:
         response = townlight_imports.normalize(

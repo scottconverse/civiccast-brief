@@ -104,20 +104,34 @@ def _named_day(name: str, fallback: date) -> date:
         return fallback
 
 
-def clerk_docs(tenant: str, fetcher: Fetcher, today: date) -> list[Doc]:
+def _no_list(url: str, problems: list[str] | None) -> None:
+    """An answer with no meeting list in it is not a city with no meetings."""
+    note = f"{url} answered with no list of meetings"
+    if problems is None:
+        raise FetchError(note)
+    problems.append(note)
+
+
+def clerk_docs(
+    tenant: str, fetcher: Fetcher, today: date, problems: list[str] | None = None
+) -> list[Doc]:
     """Agenda, packet and minutes files of meetings on or before ``today``, newest first.
 
     The API writes the town's local time with a Z ("2026-11-10T19:30:00Z" for a 7:30 PM
     meeting), so the day is read as written. A minutes file is published under a later
     meeting's event, and its name prints the meeting it belongs to ("10.12.2026 Minutes"
     under the Oct. 26 event), so a minutes file takes the day its name prints.
+
+    An answer without a meeting list is a line in ``problems``, and what came before it is kept.
+    Without ``problems`` it raises.
     """
     rows: list[Any] = []
     url: Any = clerk_events_url(tenant, today)
     while isinstance(url, str) and url and len(rows) < CLERK_EVENTS:
         data = fetcher.get(url).json()
         if not isinstance(data, dict) or not isinstance(data.get("value"), list):
-            raise FetchError(f"{url} answered with no list of meetings")
+            _no_list(url, problems)
+            break
         rows += data["value"]
         url = data.get("@odata.nextLink")
     found: list[Doc] = []
@@ -175,7 +189,9 @@ def escribe_body(meeting_type: str) -> str:
     return _MEETING_SUFFIX.sub("", squash(meeting_type))
 
 
-def escribe_meetings(tenant: str, fetcher: Fetcher, today: date) -> list[dict[str, Any]]:
+def escribe_meetings(
+    tenant: str, fetcher: Fetcher, today: date, problems: list[str] | None = None
+) -> list[dict[str, Any]]:
     """The calendar's meetings from :data:`ESCRIBE_DAYS` ago to today, newest first."""
     span = {
         "calendarStartDate": (today - timedelta(days=ESCRIBE_DAYS)).isoformat(),
@@ -185,7 +201,8 @@ def escribe_meetings(tenant: str, fetcher: Fetcher, today: date) -> list[dict[st
     data = fetcher.post_json(url, span).json()
     rows = data.get("d") if isinstance(data, dict) else None
     if not isinstance(rows, list):
-        raise FetchError(f"{url} answered with no list of meetings")
+        _no_list(url, problems)
+        return []
     meetings = []
     for row in rows:
         if not isinstance(row, dict):

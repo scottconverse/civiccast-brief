@@ -228,3 +228,22 @@ def test_the_task_parent_pid_is_the_process_that_started_python():
         check=True,
     )
     assert int(done.stdout.strip()) == os.getpid()
+
+
+def test_a_partial_source_problem_is_a_line_and_the_run_still_succeeds(
+    tmp_path, monkeypatch, capsys
+):
+    from datetime import date
+
+    from civiccast_brief.weekly import __main__ as cli
+    from civiccast_brief.weekly.find import Listers
+    from civiccast_brief.weekly.run import Report, Settings
+
+    listers = Listers(partial=["civicplus:x: /Archive.aspx answered HTTP 403"])
+    monkeypatch.setattr(cli, "find_meetings", lambda *_, **__: ([], []))
+    monkeypatch.setattr(cli, "run_week", lambda *_, **__: Report())
+    settings = Settings(city=tmp_path, work=tmp_path, db=tmp_path / "desk.db")
+    day = date(2026, 11, 10)
+    assert cli._week("Erie", [], day, day, listers, settings) == 0
+    err = capsys.readouterr().err
+    assert "partial source problem: civicplus:x: /Archive.aspx answered HTTP 403" in err

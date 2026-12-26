@@ -626,20 +626,25 @@ def build_problems(
                     evidence=_clip(city.folder),
                 )
             )
-        documents = _string_list(last_run.get("document_problems"))
-        if documents:
-            plural = "document" if len(documents) == 1 else "documents"
+        for field, one, many in (
+            ("partial_problems", "part of its sources", "parts of its sources"),
+            ("document_problems", "meeting document", "meeting documents"),
+        ):
+            missed = _string_list(last_run.get(field))
+            if not missed:
+                continue
+            verb = "fetched" if field == "document_problems" else "read"
             day = _day_label(last_run.get("started_at"))
             problems.append(
                 Problem(
                     "amber",
                     54,
-                    f"{city.name}: {len(documents)} meeting {plural} could not be fetched"
-                    + (f" - {day}" if day else ""),
+                    f"{city.name}: {len(missed)} {one if len(missed) == 1 else many}"
+                    f" could not be {verb}" + (f" - {day}" if day else ""),
                     "run",
                     city.slug,
-                    reason=_clip(documents[0]),
-                    evidence=_clip("; ".join(documents[1:])),
+                    reason=_clip(missed[0]),
+                    evidence=_clip("; ".join(missed[1:])),
                     log=run_log,
                 )
             )

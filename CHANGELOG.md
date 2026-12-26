@@ -10,9 +10,10 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   That meeting is named as a source problem and the rest are listed.
 - A source that fails no longer looks like one with no meetings. A CivicWeb meeting whose document
   list does not answer, a CivicPlus Agenda or Archive Center that fails, a board's meeting page or a
-  Drive file or folder that does not open is named as a source problem, and the rest is listed. A
+  Drive file or folder that does not open is named, and the rest is listed. A
   CivicPlus site with neither center, a CivicClerk or eScribe answer with no meeting list in it, and
-  a Granicus page that is not the meeting list count as a source that could not be read.
+  a Granicus page that is not the meeting list are named too. Each is a `partial source problem`
+  line in the report and amber on the status page; the run itself still succeeds.
 - A listed packet, agenda or minutes that could not be fetched is a `DOCUMENT PROBLEM` line in the
   run's report, also when the meeting failed, and an amber problem on the status page. The meeting
   still runs on what there is. A document that came but has no text to read stays a note.

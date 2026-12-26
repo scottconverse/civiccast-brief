@@ -36,6 +36,7 @@ _MINUTES_PENDING = re.compile(r"\bminutes:\s*not published yet\b", re.IGNORECASE
 _DEPLOYMENT_COMPLETE = re.compile(
     r"Deployment complete!\s+Take a peek over at\s+(https?://[^\s\"']+)"
 )
+_PARTIAL_PROBLEM = re.compile(r"^partial source problem:\s*(.+)$", re.IGNORECASE)
 _SOURCE_PROBLEM = re.compile(r"^source problem:\s*(.+)$", re.IGNORECASE)
 _RECEIPT_MARKER = re.compile(r"\[receipt\]|ModelReceipt\(")
 _FALLBACK_MODEL = re.compile(
@@ -114,6 +115,8 @@ class LogSummary:
     minutes_pending: bool = False
     deploy_url: str = ""
     source_problems: list[str] = field(default_factory=list[str])
+    #: The parts of a source that could not be read; the run goes on and is not a failed one.
+    partial_problems: list[str] = field(default_factory=list[str])
     #: "<day> <meeting>: <what> could not be fetched: <why>", one for each document.
     document_problems: list[str] = field(default_factory=list[str])
     check_failures: list[str] = field(default_factory=list[str])
@@ -156,6 +159,7 @@ class LogSummary:
             "minutes_pending": self.minutes_pending,
             "deploy_url": self.deploy_url,
             "source_problems": list(self.source_problems),
+            "partial_problems": list(self.partial_problems),
             "document_problems": list(self.document_problems),
             "check_failures": list(self.check_failures),
             "check_evidence": self.check_evidence,
@@ -348,7 +352,7 @@ def _meeting_failures(messages: list[str]) -> tuple[list[str], str]:
     seen: set[tuple[str, str]] = set()
     for message in messages:
         match = _MEETING_FAILURE.fullmatch(message)
-        if match is None or _DOCUMENT_PROBLEM.match(message):
+        if match is None or _DOCUMENT_PROBLEM.match(message) or _PARTIAL_PROBLEM.match(message):
             continue
         title = match[1].strip()
         reason = match[2].strip()
@@ -387,7 +391,7 @@ def _traceback_line(lines: list[str] | tuple[str, ...]) -> str:
             or _PUBLISH_EXIT.search(stripped)
             or _DEPLOY_EXIT.search(stripped)
             or _ROUNDUP_FAILED.search(stripped)
-            or stripped.lower().startswith("source problem:")
+            or stripped.lower().startswith(("source problem:", "partial source problem:"))
         ):
             active = False
             continue
@@ -477,6 +481,8 @@ def parse_log_lines(
             summary.minutes_pending = True
         elif deploy := _DEPLOYMENT_COMPLETE.search(message):
             summary.deploy_url = deploy[1].rstrip(".,)")
+        elif problem := _PARTIAL_PROBLEM.search(message):
+            summary.partial_problems.append(problem[1].strip())
         elif problem := _SOURCE_PROBLEM.search(message):
             summary.source_problems.append(problem[1].strip())
         elif document := _DOCUMENT_PROBLEM.match(message):

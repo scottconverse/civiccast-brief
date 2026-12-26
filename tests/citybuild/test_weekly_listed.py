@@ -529,12 +529,12 @@ def test_a_civicplus_center_that_fails_is_named_and_one_the_site_lacks_is_not(we
 
 
 @pytest.mark.parametrize("status", [404, 503])
-def test_a_civicplus_site_with_neither_center_is_a_source_that_could_not_be_read(web, status):
+def test_a_civicplus_site_with_neither_center_is_named(web, status):
     for path in ("AgendaCenter", "Archive.aspx"):
         web.add(f"https://{LYONS}/{path}", "", status=status)
     source = make_source("civicplus", {"site": LYONS, "bodies": ["Board of Trustees"]})
-    with pytest.raises(FetchError, match=f"HTTP {status}"):
-        _list(source, date(2026, 10, 26), date(2026, 11, 10), web)
+    docs, problems = _list(source, date(2026, 10, 26), date(2026, 11, 10), web)
+    assert docs == [] and problems and f"HTTP {status}" in problems[0]
 
 
 def test_a_board_page_whose_meeting_page_fails_is_named(web):
@@ -589,6 +589,10 @@ def test_a_portal_that_answers_without_its_list_is_not_a_portal_with_no_meetings
         platforms.clerk_docs(ERIE, web.fetcher(), today)
     with pytest.raises(FetchError, match="no list of meetings"):
         platforms.escribe_meetings(BOULDER_COUNTY, web.fetcher(), today)
+    for kind, tenant in (("civicclerk", ERIE), ("escribe", BOULDER_COUNTY)):
+        source = make_source(kind, {"tenant": tenant, "bodies": ["Town Council"]})
+        docs, [problem] = _list(source, date(2026, 11, 4), today, web)
+        assert docs == [] and "no list of meetings" in problem
 
 
 def test_a_quiet_week_on_a_portal_is_no_problem(web):
@@ -608,3 +612,16 @@ def test_a_document_behind_a_challenge_page_is_noted_as_before(monkeypatch, web)
     doc = listed.Doc("City Council", date(2026, 11, 2), "Packet", "https://x", "packet")
     _, [line] = listed.read_all([doc], web.fetcher())
     assert line.startswith("NOTE: packet: not read: ")
+
+
+def test_a_clerk_portal_that_breaks_on_a_later_page_keeps_the_meetings_before_it(web):
+    today = date(2026, 11, 10)
+    more = "https://erie.example.gov/more"
+    event = {"eventName": "Town Council", "startDateTime": "2026-11-09T19:00:00Z"}
+    event |= {"categoryName": "Town Council", "publishedFiles": [{"type": "Agenda", "fileId": 7}]}
+    page = json.dumps({"value": [event], "@odata.nextLink": more})
+    web.add(platforms.clerk_events_url(ERIE, today), page, "application/json")
+    web.add(more, "{}", "application/json")
+    source = make_source("civicclerk", {"tenant": ERIE, "bodies": ["Town Council"]})
+    docs, [problem] = _list(source, date(2026, 11, 4), today, web)
+    assert len(docs) == 1 and "no list of meetings" in problem

@@ -100,7 +100,7 @@ def _civicclerk(source: Source, first: date, last: date, fetcher: Fetcher) -> li
     from civiccast_brief.weekly.find import match_body
 
     docs = []
-    for d in platforms.clerk_docs(source.tenant, fetcher, last):
+    for d in platforms.clerk_docs(source.tenant, fetcher, last, _PROBLEMS.get(None)):
         # The category files a document under a body ("General" for Erie's 17 November study
         # session); the event name names it, as the video path's title does.
         if not _listed_body(source, d.body):
@@ -114,7 +114,7 @@ def _civicclerk(source: Source, first: date, last: date, fetcher: Fetcher) -> li
 def _escribe(source: Source, first: date, last: date, fetcher: Fetcher) -> list[Doc]:
     base = platforms.escribe_base(source.tenant)
     docs = []
-    for meeting in platforms.escribe_meetings(source.tenant, fetcher, last):
+    for meeting in platforms.escribe_meetings(source.tenant, fetcher, last, _PROBLEMS.get(None)):
         named = f"{meeting.get('MeetingName')} {meeting.get('MeetingType')}"
         body = _listed_body(source, platforms.escribe_body(named)) or _listed_body(source, named)
         if not body:
@@ -157,10 +157,11 @@ def _civicplus(source: Source, first: date, last: date, fetcher: Fetcher) -> lis
             continue
         host = (urlsplit(page.url).hostname or source.site).lower()
         docs += parse_page(host, page.text)
-    if len(failed) == len(centers):
-        raise failed[0]
     # Many sites have only one of the two, and answer 404 for the other.
-    _PROBLEMS.get().extend(str(exc) for exc in failed if not str(exc).endswith("HTTP 404"))
+    neither = len(failed) == len(centers)
+    _PROBLEMS.get().extend(
+        str(exc) for exc in failed if neither or not str(exc).endswith("HTTP 404")
+    )
     return _keep(source, docs, first, last)
 
 
@@ -262,8 +263,8 @@ def list_docs(
 ) -> list[Doc]:
     """Every document the source lists for its bodies from ``first`` to ``last``.
 
-    ``problems`` gets a line for each part of the source that could not be read. A source that
-    could not be read at all raises."""
+    ``problems`` gets a line for each part of the source that could not be read. A source whose
+    own page does not answer raises."""
     token = _CITY.set(city)
     problems_token = _PROBLEMS.set([] if problems is None else problems)
     try:

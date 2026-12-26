@@ -77,7 +77,7 @@ than claiming a problem, a missing folder, or an unavailable run.
   down, backup failure or age over 26 hours, disk below 10% free, failed weekly runs, failed
   roundups (including article checks), a failed website update (until a later one works), a
   weekly run whose log does not say how it ended 20 hours after it began, meeting documents that
-  could not be fetched, run logs or a desk database that could not be read, roundups held or waiting in review, review items older
+  could not be fetched, parts of a source that could not be read, run logs or a desk database that could not be read, roundups held or waiting in review, review items older
   than three days, and failed, disabled, or missing weekly, desk, or backup tasks. Disabled and
   missing tasks are red problems; a Task Scheduler outage is a single amber unavailable problem
   instead of claiming tasks are missing. Once collected, the empty state is **No problems**.

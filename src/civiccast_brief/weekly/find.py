@@ -162,6 +162,9 @@ class Listers:
     #: What a reader could not read while it read the rest of its source. :func:`find_meetings`
     #: reports each one as that source's problem, as it does a source that could not be read.
     problems: list[str] = field(default_factory=list)
+    #: The parts of a source that could not be read (one page, one document list), each after its
+    #: source's id. They are reported, and do not make the run a failed one.
+    partial: list[str] = field(default_factory=list)
 
 
 def _fold(text: str) -> str:
@@ -1015,6 +1018,7 @@ def find_meetings(
             fetch_first = first
             if reader is _listed or (reader is _primegov and lookback == _MONTH_LOOKBACK):
                 fetch_first = first - lookback
+            known = len(listers.partial)
             try:
                 if reader is _youtube:
                     if index in youtube_errors:
@@ -1032,6 +1036,7 @@ def find_meetings(
             finally:
                 problems += [f"{source.id}: {problem}" for problem in listers.problems]
                 listers.problems.clear()
+                listers.partial[known:] = [f"{source.id}: {p}" for p in listers.partial[known:]]
             if reader is _listed:
                 listed += meetings
                 continue

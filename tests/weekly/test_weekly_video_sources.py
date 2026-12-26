@@ -364,5 +364,19 @@ def test_the_live_readers_report_what_a_listing_could_not_read(monkeypatch):
     monkeypatch.setattr(listed, "list_docs", list_docs)
     source = Source(kind="civicplus", bodies=(COUNCIL,), site="www.example.gov")
     with httpx.Client() as client:
-        _, problems = find_meetings([source], FIRST, LAST, real_listers(client))
-    assert problems == [f"{source.id}: its Archive Center answered HTTP 503"]
+        listers = real_listers(client)
+        _, problems = find_meetings([source], FIRST, LAST, listers)
+    assert problems == [], "the source itself was read"
+    assert listers.partial == [f"{source.id}: its Archive Center answered HTTP 503"]
+
+
+def test_a_granicus_page_that_is_not_the_list_is_a_partial_problem(monkeypatch):
+    from civiccast_brief.meeting import granicus
+    from civiccast_brief.weekly.__main__ import real_listers
+
+    monkeypatch.setattr(granicus, "_fetch", lambda url: "<html>Down for maintenance.</html>")
+    source = Source(kind="granicus", bodies=(COUNCIL,), host="x.granicus.com", view_id=2)
+    with httpx.Client() as client:
+        listers = real_listers(client)
+        assert find_meetings([source], FIRST, LAST, listers) == ([], [])
+    assert len(listers.partial) == 1 and "no meeting could be read" in listers.partial[0]

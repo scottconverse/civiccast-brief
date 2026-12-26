@@ -557,3 +557,18 @@ def test_a_desk_database_that_cannot_be_read_is_a_problem(tmp_path: Path) -> Non
 
     (folder / "desk.db").unlink()  # a city whose desk has nothing yet
     assert _problems(collect_cities(tmp_path, now=NOW, cities=("erie",))) == []
+
+
+def test_a_part_of_a_source_that_was_not_read_is_amber_and_the_run_stays_ok(tmp_path: Path) -> None:
+    text = (
+        "partial source problem: civicplus:x: /Archive.aspx answered HTTP 403\n"
+        "2026-12-20T06:10:00 weekly run exit code 0\n"
+    )
+    _install_log(tmp_path, "erie", "2026-12-20_0600.log", text)
+    collection = collect_cities(tmp_path, now=NOW, cities=("erie",))
+    [problem] = _problems(collection)
+    last_run = collection.cities[0].last_run
+    assert last_run is not None and last_run["status"] == "ok" and not last_run["source_problems"]
+    assert (problem.severity, problem.source) == ("amber", "run")
+    assert problem.message == "Erie: 1 part of its sources could not be read - Dec 20"
+    assert problem.reason == "civicplus:x: /Archive.aspx answered HTTP 403"

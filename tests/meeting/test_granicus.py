@@ -362,3 +362,12 @@ def test_a_meeting_list_with_only_coming_meetings_is_empty(monkeypatch):
     row = '<tr class="listingRow"><td class="listItem" headers="Name">ZAB</td></tr>'
     monkeypatch.setattr(G, "_fetch", lambda url: row)
     assert G.list_clips("berkeley.granicus.com", 2) == []
+
+
+@pytest.mark.parametrize(
+    "says",
+    ["There are no archived meetings.", "No <b>meetings</b> found", "No upcoming events"],
+)
+def test_a_page_that_says_there_are_no_meetings_is_an_empty_list(monkeypatch, says):
+    monkeypatch.setattr(G, "_fetch", lambda url: f"<html><body><p>{says}</p></body></html>")
+    assert G.list_clips("berkeley.granicus.com", 2) == []

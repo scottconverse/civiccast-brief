@@ -104,7 +104,7 @@ def real_listers(client: Any) -> Listers:
     pages = PageFetcher(client)
 
     def documents(source: Any, first: date, last: date) -> list[Any]:
-        return listed.list_docs(source, first, last, pages, listers.city, problems=listers.problems)
+        return listed.list_docs(source, first, last, pages, listers.city, problems=listers.partial)
 
     def read_listed(docs: Any) -> tuple[dict[str, Any], list[str]]:
         return listed.read_all(docs, pages)
@@ -138,13 +138,20 @@ def real_listers(client: Any) -> Listers:
     def vimeo(account: str, first: date, last: date) -> list[Any]:
         return vimeo_lister(client, account).list_videos(first, last)
 
+    def granicus_clips(host: str, view_id: int) -> list[Any]:
+        try:
+            return granicus.list_clips(host, view_id)
+        except granicus.NoMeetingList as exc:
+            listers.partial.append(str(exc))
+            return []
+
     channel = channel_lister(client)
     listers = Listers(
         primegov=primegov,
         primegov_agenda=primegov_agenda,
         primegov_documents=primegov_documents,
         youtube=channel.list_videos,
-        granicus=granicus.list_clips,
+        granicus=granicus_clips,
         granicus_agenda=granicus_agenda,
         cablecast=cablecast.list_shows,
         civicclerk=civicclerk,
@@ -299,6 +306,8 @@ def _week(
         print(f"{name}: {unfinished} unfinished meeting(s) from before {first} to try again")
     for problem in problems:
         print(f"source problem: {problem}", file=sys.stderr)
+    for problem in dict.fromkeys(listers.partial):
+        print(f"partial source problem: {problem}", file=sys.stderr)
     if settings.transcribe_youtube:
         video_key = f"youtube:{settings.transcribe_youtube}"
         meetings = [

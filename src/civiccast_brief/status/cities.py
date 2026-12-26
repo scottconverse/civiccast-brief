@@ -488,6 +488,7 @@ def _log_summary(folder: Path, city: str, now: datetime, cache: LogCache) -> dic
             "meeting_failures": list(newest.meeting_failures),
             "meeting_evidence": newest.meeting_evidence,
             "source_problems": list(newest.source_problems),
+            "partial_problems": list(newest.partial_problems),
             "document_problems": list(newest.document_problems),
             "traceback": newest.traceback,
             "log": str(newest.path or ""),
