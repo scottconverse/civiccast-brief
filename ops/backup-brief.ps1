@@ -72,9 +72,10 @@ function Get-RetentionKeep([string]$dir, [datetime]$now) {
 
 function Get-FolderMb([string]$path) {
     if (-not (Test-Path -LiteralPath $path)) { return 0.0 }
-    $bytes = (Get-ChildItem -LiteralPath $path -Recurse -File -ErrorAction SilentlyContinue |
-              Measure-Object -Property Length -Sum).Sum
-    if (-not $bytes) { return 0.0 }
+    # Measure-Object has no Sum at all when it is given no file.
+    $files = @(Get-ChildItem -LiteralPath $path -Recurse -File -ErrorAction SilentlyContinue)
+    if ($files.Count -eq 0) { return 0.0 }
+    $bytes = ($files | Measure-Object -Property Length -Sum).Sum
     return [math]::Round($bytes / 1MB, 2)
 }
 
@@ -202,6 +203,14 @@ if ($DryRun) {
 }
 
 # ---------------------------------------------------------------- run
+
+# Whatever goes wrong, last night's OK must not stay as the last result.
+trap {
+    $line = "FAIL {0} {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm'), ($_.Exception.Message -replace '\s+', ' ')
+    Write-Host $line
+    if (-not $DryRun) { Set-Content -LiteralPath $lastFile -Value $line -ErrorAction SilentlyContinue }
+    exit 1
+}
 
 try {
     New-Item -ItemType Directory -Force -Path $dailyDir | Out-Null

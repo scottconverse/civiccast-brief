@@ -166,3 +166,25 @@ def test_a_dry_run_writes_nothing(box: Box) -> None:
     assert done.returncode == 0, done.stderr
     assert "weekly-erie" in done.stdout and str(box.accounts) in done.stdout
     assert not box.dest.exists()
+
+
+def test_a_backup_that_copies_nothing_is_recorded_as_failed(box: Box) -> None:
+    shutil.rmtree(box.erie)
+    box.accounts.unlink()
+    box.dest.mkdir()
+    (box.dest / "last-result.txt").write_text("OK 2026-12-24 23:00 800", encoding="utf-8")
+
+    done = box.run()
+
+    assert done.returncode == 1
+    assert box.result.startswith("FAIL ") and "no city folders" in box.result
+    assert "Backup finish" in (box.dest / "backup.log").read_text(encoding="utf-8")
+
+
+def test_an_error_nobody_planned_for_is_recorded_as_failed(box: Box) -> None:
+    (box.dest / "daily").mkdir(parents=True)
+    (box.dest / "last-result.txt").write_text("OK 2026-12-24 23:00 800", encoding="utf-8")
+    (box.dest / "backup.log").mkdir()  # the log cannot be written
+
+    assert box.run().returncode == 1
+    assert box.result.startswith("FAIL ") and "backup.log" in box.result
