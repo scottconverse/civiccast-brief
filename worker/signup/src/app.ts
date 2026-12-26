@@ -6,9 +6,9 @@
 
 import { keyedHash, open, seal, signToken, subscriptionId, verifyToken } from "./crypto";
 import type { AppEnv, CityConfig } from "./env";
-import { parseFeed } from "./feed";
+import { type FeedItem, parseFeed } from "./feed";
 import { escapeHtml, page, STYLE } from "./html";
-import { CONFIRM_DAYS, confirmMail, episodeMail } from "./mail";
+import { CONFIRM_DAYS, confirmMail, episodeMail, wasRefused } from "./mail";
 
 export const LIMITS = {
   subscribesPerAddressPerHour: 5,
@@ -84,13 +84,13 @@ async function readForm(request: Request): Promise<FormData | null> {
   if (!type.startsWith("application/x-www-form-urlencoded") && !type.startsWith("multipart/form-data")) {
     return new FormData();
   }
-  const text = await request.text();
-  if (text.length > MAX_BODY) return null;
+  const body = await request.arrayBuffer();
+  if (body.byteLength > MAX_BODY) return null;
   if (type.startsWith("multipart/form-data")) {
-    return new Request(request.url, { method: "POST", headers: { "Content-Type": type }, body: text }).formData();
+    return new Request(request.url, { method: "POST", headers: { "Content-Type": type }, body }).formData();
   }
   const form = new FormData();
-  for (const [k, v] of new URLSearchParams(text)) form.append(k, v);
+  for (const [k, v] of new URLSearchParams(new TextDecoder().decode(body))) form.append(k, v);
   return form;
 }
 
@@ -295,14 +295,35 @@ export interface SenderReport {
 interface Due {
   city: string;
   guid: string;
-  title: string;
-  link: string;
-  description: string;
   sid: string;
   email_sealed: string;
 }
 
-/** Reads each city feed and emails confirmed subscribers about episodes that appeared after they confirmed. */
+/**
+ * Records that a mail is about to go out, and says whether this run may send it. Brevo's key
+ * against repeats lasts 15 to 30 minutes and the send_email binding has none here, so each mail
+ * goes out at most once: a run that dies mid-send leaves "sending", which is never retried. The claim also asks for
+ * consent again, because the reader may have unsubscribed since the run began.
+ */
+async function claim(db: D1Database, d: Due, now: string): Promise<boolean> {
+  const claimed = await db
+    .prepare(
+      `INSERT INTO deliveries (city, guid, subscription_id, status, at, attempts)
+       SELECT ?, ?, id, 'sending', ?, 1 FROM subscriptions WHERE id = ? AND status = 'confirmed'
+       ON CONFLICT (city, guid, subscription_id) DO UPDATE SET
+         status = 'sending', at = excluded.at, attempts = deliveries.attempts + 1
+         WHERE deliveries.status = 'failed' AND deliveries.attempts < ?`,
+    )
+    .bind(d.city, d.guid, now, d.sid, LIMITS.maxAttempts)
+    .run();
+  return claimed.meta.changes > 0;
+}
+
+/**
+ * Reads each city feed and emails confirmed subscribers about episodes that appeared after they
+ * confirmed. Only what the feed holds now is mailed, in its current words: an episode taken off
+ * the site stops, and a feed that cannot be read holds its mail for a later run.
+ */
 export async function runSender(
   env: AppEnv,
   fetcher: (url: string, init?: RequestInit) => Promise<Response> = fetch,
@@ -311,6 +332,7 @@ export async function runSender(
   const db = env.DB;
   const now = iso(nowMs);
   const report: SenderReport = { newItems: 0, sent: 0, failed: 0, feedErrors: [] };
+  const onSite = new Map<string, FeedItem>();
   await db.prepare("DELETE FROM rate_hits WHERE at < ?").bind(nowMs - 2 * DAY * 1000).run();
 
   for (const [slug, city] of Object.entries(env.CITIES)) {
@@ -323,6 +345,7 @@ export async function runSender(
       report.feedErrors.push(`${slug}: ${(err as Error).message}`);
       continue;
     }
+    for (const item of items) onSite.set(`${slug} ${item.guid}`, item);
     const state = await db.prepare("SELECT city FROM feed_state WHERE city = ?").bind(slug).first();
     const inserts = items.map((i) =>
       db
@@ -340,24 +363,32 @@ export async function runSender(
 
   const due = await db
     .prepare(
-      `SELECT f.city, f.guid, f.title, f.link, f.description, s.id AS sid, s.email_sealed
+      `SELECT f.city, f.guid, s.id AS sid, s.email_sealed
        FROM feed_items f
        JOIN feed_state st ON st.city = f.city AND f.seen_at > st.baseline_at
        JOIN subscriptions s ON s.city = f.city AND s.purpose = 'episodes' AND s.status = 'confirmed' AND s.confirmed_at < f.seen_at
        LEFT JOIN deliveries d ON d.city = f.city AND d.guid = f.guid AND d.subscription_id = s.id
        WHERE f.seen_at > ? AND (d.status IS NULL OR (d.status = 'failed' AND d.attempts < ?))
+         AND EXISTS (SELECT 1 FROM json_each(?) onsite WHERE onsite.value = f.city || ' ' || f.guid)
        ORDER BY f.seen_at, s.id
        LIMIT ?`,
     )
-    .bind(iso(nowMs - LIMITS.deliverWindowDays * DAY * 1000), LIMITS.maxAttempts, LIMITS.maxSendsPerRun)
+    .bind(
+      iso(nowMs - LIMITS.deliverWindowDays * DAY * 1000),
+      LIMITS.maxAttempts,
+      JSON.stringify([...onSite.keys()]),
+      LIMITS.maxSendsPerRun,
+    )
     .all<Due>();
 
   for (const d of due.results) {
-    const city = Object.hasOwn(env.CITIES, d.city) ? env.CITIES[d.city] : undefined;
-    if (!city) continue;
-    let status: "sent" | "failed" = "sent";
+    const city = env.CITIES[d.city];
+    const item = onSite.get(`${d.city} ${d.guid}`);
+    if (!city || !item || !(await claim(db, d, now))) continue;
+    let status: "sending" | "sent" | "failed" = "sent";
     let messageId: string | null = null;
     let error: string | null = null;
+    let handedOver = false;
     try {
       const email = await open(env.EMAIL_KEY, d.email_sealed, d.sid);
       const token = await signToken(env.TOKEN_KEY, {
@@ -366,7 +397,8 @@ export async function runSender(
         issued_at: Math.floor(nowMs / 1000),
       });
       const unsubscribeUrl = `${env.PUBLIC_URL}/unsubscribe?t=${encodeURIComponent(token)}`;
-      const mail = episodeMail(city, d, unsubscribeUrl);
+      const mail = episodeMail(city, item, unsubscribeUrl);
+      handedOver = true;
       const sent = await env.EMAIL.send({
         to: email,
         from: { email: env.FROM_EMAIL, name: city.title },
@@ -382,20 +414,17 @@ export async function runSender(
       report.sent += 1;
     } catch (err) {
       const e = err as { code?: string; message?: string };
-      status = "failed";
+      // "sending" is never retried: the mail may have gone out.
+      status = !handedOver || wasRefused(err) ? "failed" : "sending";
       error = `${e.code ?? "error"}: ${e.message ?? ""}`.slice(0, 500);
       report.failed += 1;
       console.error("episode email failed", d.city, d.guid, e.code, e.message);
     }
     await db
       .prepare(
-        `INSERT INTO deliveries (city, guid, subscription_id, status, message_id, error, at, attempts)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-         ON CONFLICT (city, guid, subscription_id) DO UPDATE SET
-           status = excluded.status, message_id = excluded.message_id, error = excluded.error,
-           at = excluded.at, attempts = deliveries.attempts + 1`,
+        "UPDATE deliveries SET status = ?, message_id = ?, error = ? WHERE city = ? AND guid = ? AND subscription_id = ?",
       )
-      .bind(d.city, d.guid, d.sid, status, messageId, error, now)
+      .bind(status, messageId, error, d.city, d.guid, d.sid)
       .run();
   }
   return report;

@@ -110,6 +110,13 @@ describe("scheduled newsletter sender", () => {
     expect((await runNewsletterSender(h.env,fetcher,T+180000)).sent).toBe(0);
     expect(h.sent).toHaveLength(1);
   });
+  it("leaves no unsettled claim for a reader who unsubscribes while the run is under way", async () => {
+    await subscribe("one@example.org");
+    await subscribe("two@example.org");
+    h.onSent = async () => void (await h.env.DB.prepare("UPDATE subscriptions SET status = 'unsubscribed'").run());
+    expect((await runNewsletterSender(h.env,fetcher,T+120000)).sent).toBe(1);
+    expect((await h.env.DB.prepare("SELECT status FROM newsletter_deliveries").all()).results).toEqual([{status:"sent"}]);
+  });
   it("claims concurrent runs atomically", async () => {
     await subscribe();
     await Promise.all([runNewsletterSender(h.env,fetcher,T+120000),runNewsletterSender(h.env,fetcher,T+120000)]);

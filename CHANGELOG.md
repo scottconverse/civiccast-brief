@@ -231,6 +231,16 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - Held has tabs (All, Did not run, Held, Old stories), and a list page shows up to 200 rows.
 - The story page's back button names the list the story belongs to.
 
+### Email, install and supply chain
+
+- Episode emails: each one is recorded before it is sent, so a run that stops halfway cannot send
+  it twice. If the mail service gives no clear answer, the email is not tried again. This needs the
+  new database step `0003_delivery_claims.sql` before the sign-up Worker is deployed.
+- An episode taken off the site is no longer mailed to readers still waiting for it, a corrected
+  title goes out as corrected, and mail waits while a city's feed cannot be read. A reader who
+  unsubscribes during a run gets nothing more from that run.
+- The sign-up form's size limit counts bytes, not characters.
+
 ## 1.1.1 — 2026-12-07
 
 Upgrading with Setup now stops the running editor desk first, so the desk restarts on the new

@@ -98,3 +98,15 @@ export function episodeMail(city: CityConfig, item: FeedItem, unsubscribeUrl: st
   );
   return { subject, text, html };
 }
+
+/**
+ * Whether the mail service clearly refused a mail, so trying again cannot send it twice.
+ * A timeout, a server error or a missing answer says nothing: the mail may have gone out.
+ */
+export function wasRefused(error: unknown): boolean {
+  const { status, code } = error as { status?: number; code?: string };
+  return (
+    (typeof status === "number" && status >= 400 && status < 500 && status !== 408) ||
+    ["E_RATE_LIMIT_EXCEEDED", "E_RECIPIENT_NOT_ALLOWED"].includes(code ?? "")
+  );
+}

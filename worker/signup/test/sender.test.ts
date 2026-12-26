@@ -86,6 +86,81 @@ describe("sender", () => {
     expect(await runSender(h.env, fetcher(), T0 + 30 * MIN)).toMatchObject({ newItems: 1, sent: 0 });
   });
 
+  /** Two confirmed readers and one new episode in the feed; nothing sent yet. */
+  async function twoReadersOneEpisode() {
+    await subscriber("one@example.org", T0, "198.51.100.1");
+    await subscriber("two@example.org", T0, "198.51.100.2");
+    await runSender(h.env, fetcher(), T0 + MIN);
+    items = [{ guid: "new", title: "New" }, ...items];
+  }
+  const unsubscribeAll = () => h.env.DB.prepare("UPDATE subscriptions SET status = 'unsubscribed'").run();
+  const deliveries = async () =>
+    (await h.env.DB.prepare("SELECT status, attempts FROM deliveries").all<{ status: string; attempts: number }>()).results;
+
+  it("records the send before it happens, so a run that dies does not send again", async () => {
+    await twoReadersOneEpisode();
+    let recorded: unknown;
+    h.onSent = async () => {
+      recorded = await deliveries();
+      throw new Error("the connection dropped after the mail was accepted");
+    };
+    expect(await runSender(h.env, fetcher(), T0 + 15 * MIN)).toMatchObject({ sent: 0, failed: 2 });
+    expect(recorded).toContainEqual({ status: "sending", attempts: 1 });
+    h.onSent = null;
+    expect(await runSender(h.env, fetcher(), T0 + 30 * MIN)).toMatchObject({ sent: 0, failed: 0 });
+    expect(h.sent).toHaveLength(2);
+    expect(await deliveries()).toEqual([
+      { status: "sending", attempts: 1 },
+      { status: "sending", attempts: 1 },
+    ]);
+  });
+
+  it("sends once when two runs overlap", async () => {
+    await twoReadersOneEpisode();
+    await Promise.all([runSender(h.env, fetcher(), T0 + 15 * MIN), runSender(h.env, fetcher(), T0 + 15 * MIN)]);
+    expect(h.sent.map((m) => m.to).sort()).toEqual(["one@example.org", "two@example.org"]);
+  });
+
+  it("does not mail a reader who unsubscribes while the run is under way", async () => {
+    await twoReadersOneEpisode();
+    h.onSent = async () => void (await unsubscribeAll());
+    expect(await runSender(h.env, fetcher(), T0 + 15 * MIN)).toMatchObject({ sent: 1, failed: 0 });
+    expect(await deliveries()).toEqual([{ status: "sent", attempts: 1 }]);
+  });
+
+  it("stops mailing an episode that was taken off the site", async () => {
+    await twoReadersOneEpisode();
+    h.failWith = { code: "E_RATE_LIMIT_EXCEEDED" };
+    await runSender(h.env, fetcher(), T0 + 15 * MIN);
+    h.failWith = null;
+    const [withdrawn, ...rest] = items;
+    items = rest;
+    expect(await runSender(h.env, fetcher(), T0 + 30 * MIN)).toMatchObject({ sent: 0, failed: 0 });
+    // Put back, it goes out.
+    items = [withdrawn, ...rest];
+    expect(await runSender(h.env, fetcher(), T0 + 45 * MIN)).toMatchObject({ sent: 2 });
+  });
+
+  it("holds the mail while the feed cannot be read", async () => {
+    await twoReadersOneEpisode();
+    h.failWith = { code: "E_RATE_LIMIT_EXCEEDED" };
+    await runSender(h.env, fetcher(), T0 + 15 * MIN);
+    h.failWith = null;
+    const down = async () => new Response("no", { status: 500 });
+    expect(await runSender(h.env, down, T0 + 30 * MIN)).toMatchObject({ sent: 0, failed: 0 });
+    expect(await runSender(h.env, fetcher(), T0 + 45 * MIN)).toMatchObject({ sent: 2 });
+  });
+
+  it("mails the corrected title, not the first one it saw", async () => {
+    await twoReadersOneEpisode();
+    h.failWith = { code: "E_RATE_LIMIT_EXCEEDED" };
+    await runSender(h.env, fetcher(), T0 + 15 * MIN);
+    h.failWith = null;
+    items[0] = { guid: "new", title: "Corrected" };
+    await runSender(h.env, fetcher(), T0 + 30 * MIN);
+    expect(h.sent.map((m) => m.subject)).toEqual(Array(2).fill("New on CivicCast Brief: Longmont: Corrected"));
+  });
+
   it("reports a feed that cannot be read and keeps going", async () => {
     const r = await runSender(h.env, async () => new Response("no", { status: 500 }), T0);
     expect(r.feedErrors).toEqual(["longmont: HTTP 500"]);
