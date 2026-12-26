@@ -1611,7 +1611,7 @@ def _publish_stories(
     for old in folder.glob("*.json"):
         if old.name not in wanted:
             old.unlink()
-            state.data["withdrawing"] = True
+            _open_withdrawal(state)
             log.append((f"{old.stem}: story is no longer published; removed from the site", False))
     return log
 
@@ -1911,7 +1911,7 @@ def _drop_unpublished_episodes(
             _withdraw_page(site, state, page.stem, keep_media)
             log.append((f"{page.stem}: another page of a withdrawn episode; removed", False))
     if log:
-        state.data["withdrawing"] = True
+        _open_withdrawal(state)
     state.save()
     return log
 
@@ -1937,7 +1937,7 @@ def _drop_unpublished_stories(
             continue
         log.append((f"{meeting_id}: story is no longer published; taken out of {name}", False))
     if log:
-        state.data["withdrawing"] = True
+        _open_withdrawal(state)
         state.save()
     return log
 
@@ -2314,6 +2314,12 @@ def _drop_left_out(
         log.append((f"{meeting_id}: {line}", True))
     state.save()
     return log
+
+
+def _open_withdrawal(state: State) -> None:
+    """Something was withdrawn: only a deploy of a build made after this moment takes it off."""
+    state.data["withdrawing"] = True
+    state.data["withdrawal_built"] = ""
 
 
 def _settle_withdrawal(site: Site, state: State) -> None:

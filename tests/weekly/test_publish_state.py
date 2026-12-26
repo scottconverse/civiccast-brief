@@ -701,6 +701,19 @@ def test_a_kill_after_a_deploy_that_worked_is_not_taken_for_deployed(real):
     assert _online(real) == []
 
 
+def test_a_deploy_of_an_older_build_does_not_close_a_newer_kill(real):
+    _kill_with_the_other_beyond_repair(real)
+    _script_run(real, "deploy exit code 1")
+    real.publish(("episode", EPISODE, "h1"), ("episode", OTHER, "h2"))
+    _script_run(real, "upload failed")
+    real.publish(("episode", EPISODE, "h1"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(real, "_build", lambda argv: 1)
+        _script_run(real, "deploy exit code 0")  # another script put the older build online
+    assert _script_run(real, "deploy exit code 0").site_built
+    assert _online(real) == []
+
+
 def test_a_run_that_no_deploy_follows_does_not_wait_for_one(real):
     _kill_with_the_other_beyond_repair(real)
     W.locked_publish(W.Report(), real.steps(), real.settings, None)
