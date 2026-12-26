@@ -169,6 +169,8 @@ copy kept at `C:\dev\civiccast-brief-scratch\backup\backup-brief.ps1`.
   `INCOMPLETE` copy never takes the place of a good one.
 - `backup.log` has every run. Before an upgrade or restore, check that `last-result.txt`
   records `OK` for the intended snapshot and that the expected city's files are present.
+- Only one backup runs at a time. A second one started meanwhile does nothing and ends with exit
+  code 1; the first one writes the result.
 - It runs under PowerShell 7 and under Windows PowerShell 5.1.
 - `-DryRun` shows what it would do; `-Source` and `-Dest` point it somewhere else for a test.
 

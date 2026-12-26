@@ -162,6 +162,20 @@ function Move-IntoPlace {
 
 # ---------------------------------------------------------------- start
 
+# One backup at a time, from here to the end: two would clear and swap each other's copies.
+# Windows lets go of the open file when the process ends, however it ends, so the file that a
+# dead run leaves blocks nobody.
+if (-not $DryRun) {
+    New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+    $lockFile = Join-Path $Dest '.backup.lock'
+    try { $lock = [System.IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [System.IO.IOException] {
+        # The running backup writes the result; this one touches nothing.
+        Write-Host "another backup is running; this one did nothing ($lockFile is in use)"
+        exit 1
+    }
+}
+
 Write-Log ("=== Backup start {0} ===" -f $stamp.ToString('yyyy-MM-dd HH:mm'))
 
 if (-not (Test-Path -LiteralPath $Source -PathType Container)) {
@@ -360,4 +374,5 @@ else {
 }
 Set-Content -LiteralPath $lastFile -Value $line
 
+$lock.Dispose()
 if ($overall -eq 'OK') { exit 0 } else { exit 1 }

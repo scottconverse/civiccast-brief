@@ -220,3 +220,47 @@ def test_incomplete_copies_take_no_place_among_the_newest_good_ones(box: Box) ->
     _, left = _copies(box, incomplete=recent)
     # Today's and the 29 good ones before the five incomplete, which are still the newest there is.
     assert {today - timedelta(days=back) for back in range(35)} <= left
+
+
+def test_a_second_backup_leaves_the_running_one_alone_and_a_dead_one_blocks_nobody(
+    box: Box,
+) -> None:
+    assert box.run().returncode == 0
+    before = box.result
+    partial = box.day.with_name(f".partial-{box.day.name}")
+    partial.mkdir()
+    lock = str(box.dest / ".backup.lock").replace("'", "''")
+    hold = f"$f = [IO.File]::Open('{lock}', 'OpenOrCreate', 'ReadWrite', 'None'); 'held'; sleep 60"
+    running = subprocess.Popen(
+        [box.shell, "-NoProfile", "-NonInteractive", "-Command", hold],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert running.stdout is not None and running.stdout.readline().strip() == "held"
+        second = box.run()
+        assert second.returncode == 1
+        assert "another backup is running" in second.stdout
+        assert partial.is_dir() and box.result == before
+    finally:
+        running.kill()
+        running.wait()
+
+    assert (box.dest / ".backup.lock").exists()
+    assert box.run().returncode == 0
+    assert not partial.exists()
+
+
+def test_two_backups_at_once_leave_one_whole_copy(box: Box) -> None:
+    for number in range(300):
+        (box.erie / f"{number}.txt").write_text("x", encoding="utf-8")
+    both = [
+        subprocess.Popen(box.command(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for _ in range(2)
+    ]
+    for process in both:
+        process.communicate(timeout=120)
+    assert 0 in [process.returncode for process in both]
+    assert box.result.startswith("OK ")
+    assert len(list((box.day / "weekly-erie").iterdir())) == 302
+    assert [p.name for p in (box.dest / "daily").iterdir()] == [box.day.name]
