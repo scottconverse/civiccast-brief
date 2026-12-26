@@ -30,8 +30,9 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - A Granicus or Cablecast page cut off on the way is reported as that page not fetched, and a cut-off
   Cablecast caption part is asked for again. A cut-off thumbnail is not kept as a story's picture.
 - A recording that is transcribed here is measured against the length its media states. One that is
-  more than a minute and more than 5% short is refused, the meeting is reported as failed and the
-  next run fetches it again. When the media states no length, the log says so and the run goes on.
+  more than a minute and more than 5% short is refused when there were read errors or a second try
+  ends somewhere else; the meeting is reported as failed and the next run fetches it again. A
+  complete recording with less sound than picture is used, and the log says so. When the media states no length, the log says so and the run goes on.
 
 ### Story checking
 

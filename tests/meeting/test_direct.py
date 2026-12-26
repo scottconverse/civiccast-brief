@@ -286,26 +286,34 @@ CUT = b"[http @ 0] Stream ends prematurely at 2400257, should be 4800514\n"
 GUESS = b"[mp3 @ 0] Estimating duration from bitrate, this may be inaccurate\n"
 
 
-def _fetch_audio(tmp_path, monkeypatch, *, got_s: int, said: bytes, track: bytes = b"3600.0\n"):
-    """fetch_audio over an ffmpeg that writes ``got_s`` seconds and says ``said``, and an ffprobe
-    that says ``track`` is the length of the recording's sound."""
+def _fetch_audio(
+    tmp_path, monkeypatch, *, got_s: int, said: bytes, track: bytes = b"3600.0\n", again_s: int = 0
+):
+    """fetch_audio over an ffmpeg that writes ``got_s`` seconds (``again_s`` from the second try
+    on) and says ``said``, and an ffprobe that says ``track`` is the length of the sound."""
+    lengths = iter([got_s])
 
     def run(argv, **_):
         if argv[0] == "ffprobe":
             return subprocess.CompletedProcess(argv, 0, stdout=track, stderr=b"")
         with wave.open(argv[-1], "wb") as out:
             out.setparams((1, 2, 10, 0, "NONE", ""))
-            out.writeframes(b"\0\0" * 10 * got_s)
+            out.writeframes(b"\0\0" * 10 * next(lengths, again_s or got_s))
         return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=said)
 
     monkeypatch.setattr(direct.subprocess, "run", run)
     return direct.fetch_audio("https://cdn.test/9.mp4", tmp_path, "meeting-9")
 
 
+PART = b"[in#0/mov @ 0] stream 1, offset 0x27f99f: partial file\n"
+LOST = b"[in#0 @ 0] Failed to open segment 7 of playlist 0\n"
+
+
 @pytest.mark.parametrize(
     ("said", "track"),
-    [(HOUR, b"3600.0\n"), (HOUR, b"N/A\n"), (GUESS + HOUR + CUT, b""), (CUT, b"")],
-    ids=["mp4", "no track length", "guessed length, cut answer", "no length, cut answer"],
+    [(HOUR + CUT, b"3600.0\n"), (HOUR + PART, b""), (HOUR + LOST, b""), (GUESS + HOUR + CUT, b"")]
+    + [(CUT, b"")],
+    ids=["cut answer", "cut file", "lost parts", "guessed length, cut answer", "no length"],
 )
 def test_a_recording_cut_off_on_the_way_is_refused_and_not_kept(tmp_path, monkeypatch, said, track):
     """ffmpeg ends with exit code 0 when the connection drops or the file stops short."""
@@ -316,8 +324,8 @@ def test_a_recording_cut_off_on_the_way_is_refused_and_not_kept(tmp_path, monkey
 
 @pytest.mark.parametrize(
     ("got_s", "said", "track"),
-    [(3600, HOUR, b""), (3450, HOUR, b""), (1800, HOUR, b"1800.5\n"), (3600, HOUR + CUT, b"")],
-    ids=["whole", "a little short", "the sound ends before the picture", "only the end bytes"],
+    [(3600, HOUR, b""), (3450, HOUR, b""), (3600, HOUR + CUT, b"")],
+    ids=["whole", "a little short", "only the end bytes"],
 )
 def test_a_whole_recording_is_kept(tmp_path, monkeypatch, capsys, got_s, said, track):
     assert _fetch_audio(tmp_path, monkeypatch, got_s=got_s, said=said, track=track).exists()
@@ -330,3 +338,39 @@ def test_a_recording_with_no_stated_length_is_kept_and_the_log_says_so(
 ):
     assert _fetch_audio(tmp_path, monkeypatch, got_s=1800, said=said).exists()
     assert "the source states no length" in capsys.readouterr().out
+
+
+GAP = b"size=   12498KiB time=01:00:00.00 bitrate= 170.6kbits/s\n"
+
+
+@pytest.mark.parametrize(
+    ("said", "track"),
+    [(HOUR, b"1800.5\n"), (HOUR + GAP, b"3600.0\n"), (HOUR, b"3600.0\n"), (HOUR, b"N/A\n")],
+    ids=[
+        "the sound track is shorter",
+        "a gap",
+        "the same twice",
+        "no track length, the same twice",
+    ],
+)
+def test_a_complete_recording_with_less_sound_than_picture_is_kept_and_reported(
+    tmp_path, monkeypatch, capsys, said, track
+):
+    assert _fetch_audio(tmp_path, monkeypatch, got_s=1800, said=said, track=track).exists()
+    said_line = capsys.readouterr().out
+    assert "30 min of sound for a recording of 60 min" in said_line and "meeting-9" in said_line
+    assert [p.name for p in tmp_path.iterdir()] == ["meeting-9.wav"]
+
+
+def test_a_short_download_that_the_second_try_completes_is_the_second_one(tmp_path, monkeypatch):
+    wav = _fetch_audio(tmp_path, monkeypatch, got_s=1800, said=HOUR, again_s=3600)
+    with wave.open(str(wav), "rb") as audio:
+        assert audio.getnframes() == 36000
+    assert [p.name for p in tmp_path.iterdir()] == ["meeting-9.wav"]
+
+
+@pytest.mark.parametrize("again_s", [1200, 2400])
+def test_a_short_download_of_another_length_each_time_is_refused(tmp_path, monkeypatch, again_s):
+    with pytest.raises(direct.DirectError, match="is not whole"):
+        _fetch_audio(tmp_path, monkeypatch, got_s=1800, said=HOUR, again_s=again_s)
+    assert list(tmp_path.iterdir()) == []
