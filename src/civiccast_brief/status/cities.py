@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 from civiccast_brief.review import plain
 from civiccast_brief.review.store import DID_NOT_RUN, SiteChange, _row_to_item
+from civiccast_brief.station.runner import under_way
 from civiccast_brief.status.log_parser import (
     LogSummary,
     ModelCall,
@@ -25,6 +26,8 @@ from civiccast_brief.weekly.on_site import OnSite
 
 _LOG_NAME = re.compile(r"^(publish-)?\d{4}-\d{2}-\d{2}_\d{4}\.log$")
 _WEEKLY_LOG = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{4}\.log$")
+#: The desk queues the site update a moment after it records the press.
+JUST_PRESSED = timedelta(minutes=2)
 _EMPTY_COUNTS: dict[str, int] = {"published": 0, "held": 0, "review": 0, "killed": 0}
 
 
@@ -346,18 +349,24 @@ def _did_not_run(conn: sqlite3.Connection, now: datetime) -> tuple[list[dict[str
     return out, held
 
 
-def _not_on_site(conn: sqlite3.Connection, site: OnSite) -> list[dict[str, str]]:
-    """The changes made on the desk that its update of the public site failed to put there, and
-    that the site still does not show. The desk itself says the same of each item."""
+def _not_on_site(conn: sqlite3.Connection, site: OnSite, now: datetime) -> list[dict[str, str]]:
+    """The changes made on the desk that the public site does not show, and that nothing is working
+    on: the update failed, its process died, or none ever started. The desk itself says the same
+    of each item."""
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'site_changes'").fetchone():
         return []  # a desk from before the desk updated the site
     missing: list[dict[str, str]] = []
-    for row in conn.execute("SELECT * FROM site_changes WHERE state = 'failed' ORDER BY id"):
+    busy = under_way(conn, now)
+    for row in conn.execute("SELECT * FROM site_changes WHERE state != 'done' ORDER BY id"):
         change = SiteChange(**dict(row))
         found = conn.execute("SELECT * FROM items WHERE id = ?", (change.item_id,)).fetchone()
         if found is None:
             continue
         item = _row_to_item(found)
+        pressed = _moment(item.updated_at)
+        just_pressed = pressed is not None and now - pressed < JUST_PRESSED
+        if change.state != "failed" and (busy or just_pressed):
+            continue
         line = plain.site_line(change, item, site, going="")
         if line is not None and line.state == "failed":
             missing.append({"title": item.title, "reason": line.text})
@@ -465,7 +474,7 @@ def _desk_summary(
             "review_older_than_3d": review_old,
             "review_items": review_items,
             "published_episodes": published_episodes,
-            "off_site": _not_on_site(conn, site),
+            "off_site": _not_on_site(conn, site, now),
         }
     finally:
         conn.close()

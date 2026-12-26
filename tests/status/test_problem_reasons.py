@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
-from datetime import UTC, datetime
+import subprocess
+import sys
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
 from fastapi.testclient import TestClient
 
 from civiccast_brief.review.store import ALWAYS, ReviewStore
+from civiccast_brief.station.runner import Schedule, Station
 from civiccast_brief.status.app import create_app
 from civiccast_brief.status.audience import not_connected
 from civiccast_brief.status.cities import CityData, _desk_summary, collect_cities
@@ -635,13 +641,11 @@ def test_a_failed_deploy_by_the_desk_is_a_problem_until_the_site_has_the_change(
     assert _problems(collect_cities(tmp_path, now=NOW, cities=("erie",))) == []
 
 
-def test_a_change_from_the_desk_that_worked_or_waits_is_no_problem(tmp_path: Path) -> None:
+def test_a_change_from_the_desk_that_worked_is_no_problem(tmp_path: Path) -> None:
     folder = tmp_path / "weekly-erie"
     folder.mkdir()
-    for state in ("done", "waiting"):
-        (folder / "desk.db").unlink(missing_ok=True)
-        _desk_with_change(folder, state=state, reason="")
-        assert _problems(collect_cities(tmp_path, now=NOW, cities=("erie",))) == []
+    _desk_with_change(folder, state="done", reason="")
+    assert _problems(collect_cities(tmp_path, now=NOW, cities=("erie",))) == []
 
 
 def test_a_killed_weekly_run_is_over_once_a_later_publish_worked(tmp_path: Path) -> None:
@@ -651,4 +655,65 @@ def test_a_killed_weekly_run_is_over_once_a_later_publish_worked(tmp_path: Path)
     messages = [p.message for p in _problems(collect_cities(tmp_path, now=NOW, cities=("erie",)))]
     assert "Erie: the last weekly run did not finish - Dec 19" in messages
     _install_log(tmp_path, "erie", name, "2026-12-20T09:05:30 publish exit code 0\n\n")
+    assert _problems(collect_cities(tmp_path, now=NOW, cities=("erie",))) == []
+
+
+def _kill_on_a_live_site(folder: Path, state: str, *, minutes_ago: float) -> None:
+    """A story that is on the site and was killed on the desk; its change is in ``state``."""
+    folder.mkdir()
+    text = _desk_with_change(folder, state="done", reason="")
+    _write_state(folder, on_site={"at": "2026-12-10T10:00:00+00:00", "items": {"article:m1": text}})
+    pressed = (NOW - timedelta(minutes=minutes_ago)).isoformat()
+    with closing(sqlite3.connect(folder / "desk.db")) as conn, conn:
+        conn.execute("UPDATE items SET status = 'killed', updated_at = ?", (pressed,))
+        conn.execute("UPDATE site_changes SET wanted = 'off', state = ?", (state,))
+
+
+def _station(folder: Path, *, pid: int | None = None, queued: bool = False) -> None:
+    """The desk's record of its runs: one ``running`` in process ``pid``, or a queued publish."""
+    steps = [["x"]]
+    Station(folder / "desk.db", steps, Schedule.parse("monday", "06:00", "America/Denver"))
+    with closing(sqlite3.connect(folder / "desk.db")) as conn, conn:
+        if pid is not None:
+            conn.execute(
+                "INSERT INTO station_runs (trigger, started_at, status, pid)"
+                " VALUES ('manual', ?, 'running', ?)",
+                ((NOW - timedelta(hours=1)).isoformat(), pid),
+            )
+        if queued:
+            conn.execute(
+                "INSERT INTO station_meta (key, value) VALUES ('publish_requested', ?)",
+                (NOW.isoformat(),),
+            )
+
+
+def _ended_pid() -> int:
+    process = subprocess.Popen([sys.executable, "-c", ""])
+    process.wait()
+    return process.pid
+
+
+@pytest.mark.parametrize("state", ["updating", "waiting"])
+@pytest.mark.parametrize("station", ["none", "idle", "its process died"])
+def test_a_kill_that_nothing_works_on_any_more_is_a_problem(
+    tmp_path: Path, state: str, station: str
+) -> None:
+    folder = tmp_path / "weekly-erie"
+    _kill_on_a_live_site(folder, state, minutes_ago=60)
+    if station != "none":
+        _station(folder, pid=_ended_pid() if station == "its process died" else None)
+    [problem] = _problems(collect_cities(tmp_path, now=NOW, cities=("erie",)))
+    assert problem.severity == "red"
+    assert problem.message == "Erie: a change made on the desk is not on the website"
+    assert problem.reason.startswith("NOT off the site")
+
+
+@pytest.mark.parametrize("state", ["updating", "waiting"])
+@pytest.mark.parametrize("station", ["running", "queued", "just pressed"])
+def test_a_kill_that_is_being_worked_on_is_no_problem(
+    tmp_path: Path, state: str, station: str
+) -> None:
+    folder = tmp_path / "weekly-erie"
+    _kill_on_a_live_site(folder, state, minutes_ago=0.5 if station == "just pressed" else 60)
+    _station(folder, pid=os.getpid() if station == "running" else None, queued=station == "queued")
     assert _problems(collect_cities(tmp_path, now=NOW, cities=("erie",))) == []
