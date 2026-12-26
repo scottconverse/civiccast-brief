@@ -106,14 +106,13 @@ def _rules(out: Path) -> list[str]:
 def test_a_page_the_site_no_longer_has_goes_to_the_home_page(tmp_path: Path) -> None:
     episodes = _episodes(tmp_path)
     out = tmp_path / "site"
-    here = ["episodes/2026-10-20-example-council", f"stories/{STORY_ID}"]
+    here = ["/episodes/2026-10-20-example-council/", f"/stories/{STORY_ID}/", "/boards/"]
     # The episode was killed; the story of the same meeting is still on the site.
-    past = [f"episodes/{STORY_ID}", "stories/old", *here]
+    past = [f"/episodes/{STORY_ID}/", "/boards/old/", *here]
     build_site(episodes, out, BASE_URL, now=NOW, past_pages=past)
     assert _rules(out) == [
         f"/episodes/{STORY_ID}/ / 302",
-        f"/episodes/{STORY_ID}/transcript/ / 302",
-        "/stories/old/ / 302",
+        "/boards/old/ / 302",
     ]
     assert (out / "stories" / STORY_ID / "index.html").is_file()
     build_site(episodes, out, BASE_URL, now=NOW, past_pages=here)
@@ -123,7 +122,7 @@ def test_a_page_the_site_no_longer_has_goes_to_the_home_page(tmp_path: Path) -> 
 def test_a_past_page_of_a_site_under_a_path_goes_to_that_site_s_home(tmp_path: Path) -> None:
     out = tmp_path / "site"
     build_site(
-        _episodes(tmp_path), out, "https://example.org/brief", now=NOW, past_pages=["stories/old"]
+        _episodes(tmp_path), out, "https://example.org/brief", now=NOW, past_pages=["/stories/old/"]
     )
     assert _rules(out) == ["/stories/old/ /brief/ 302"]
 
@@ -131,7 +130,7 @@ def test_a_past_page_of_a_site_under_a_path_goes_to_that_site_s_home(tmp_path: P
 def test_the_newest_past_pages_stay_within_the_host_s_limit(tmp_path: Path) -> None:
     episodes = _episodes(tmp_path, story_id="2026-10-20-example-council")
     out = tmp_path / "site"
-    past = [f"stories/s{number}" for number in range(MAX_REDIRECTS + 5)]
+    past = [f"/stories/s{number}/" for number in range(MAX_REDIRECTS + 5)]
     build_site(episodes, out, BASE_URL, now=NOW, past_pages=past)
     rules = _rules(out)
     assert len(rules) == MAX_REDIRECTS

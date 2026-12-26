@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import shutil
-from collections.abc import Collection, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -177,10 +177,8 @@ def _write_assets(site: SiteInput, out_dir: Path) -> int:
     return count + 1
 
 
-def _redirects(
-    site: SiteInput, urls: Urls, past_pages: Iterable[str], on_site: Collection[str]
-) -> list[str]:
-    """The rules for hosts that read a _redirects file.
+def _redirects(site: SiteInput, urls: Urls, past_pages: Iterable[str], out_dir: Path) -> list[str]:
+    """The rules for hosts that read a _redirects file, for the pages now in ``out_dir``.
 
     Cloudflare Pages can serve its old copy of a removed page for a week, but it follows a rule
     first. So each page the site had and has no longer goes to the home page, for now (302: it can
@@ -188,14 +186,9 @@ def _redirects(
     the page itself. A story's old address goes to its episode page; past the limit those give
     way, because that address also has a page that forwards."""
     home = urls.href("/")
-    rules: list[str] = []
-    for past in dict.fromkeys(past_pages):
-        page = urls.page_path(past)
-        if page in on_site:
-            continue
-        rules.append(f"{page} {home} 302")
-        if past.startswith("episodes/"):
-            rules.append(f"{urls.page_path(past, 'transcript')} {home} 302")
+    rules = [
+        f"{page} {home} 302" for page in past_pages if not (out_dir / _page_file(page)).is_file()
+    ]
     rules += [
         f"{urls.page_path('stories', story_id)} {urls.page_path('episodes', story_id)} 301"
         for story_id in site.merged_stories
@@ -225,8 +218,8 @@ def build_site(
     so a fault in every file cannot empty it. ``allow_empty`` builds the empty site, for when an
     item was withdrawn: that must leave the site whatever the other files hold.
 
-    ``past_pages`` are the pages the site ever had, such as "episodes/<id>", the latest change
-    first. The address of one that is not in this build goes to the home page (_redirects)."""
+    ``past_pages`` are the paths of the pages the site ever had, such as "/episodes/<id>/", the
+    most wanted rule first. One that is not in this build goes to the home page (_redirects)."""
     urls = Urls.from_base(base_url)
     site = with_own_name_fixes(load_site_input(episodes_dir))
     lost = tuple(entry for entry in site.excluded if entry[0].startswith(EPISODES_KEY))
@@ -285,12 +278,13 @@ def build_site(
     write_file(out_dir, "feed.xml", build_feed(site.city, urls, site.episodes, stamp))
     write_file(out_dir, HEADERS_PATH, HEADERS_FILE)
     files += 5
-    if rules := _redirects(site, urls, past_pages, {spec.path for spec in pages}):
-        write_file(out_dir, REDIRECTS_PATH, "\n".join(rules) + "\n")
-        files += 1
 
     publisher_files, publisher_excluded = publisher_pages.export(out_dir, site.city, stamp)
     files += publisher_files
+    # After every page but the home page is written: a page in this build gets no rule.
+    if rules := _redirects(site, urls, past_pages, out_dir):
+        write_file(out_dir, REDIRECTS_PATH, "\n".join(rules) + "\n")
+        files += 1
     write_file(out_dir, HOME_PAGE, home)
 
     return BuildReport(

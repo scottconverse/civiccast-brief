@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 
 from civiccast_brief.file_lock import held
-from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.site import cli as site_cli
 from civiccast_brief.site.build import MARKER as SITE_MARKER
 from civiccast_brief.site.model import usable_episode
@@ -741,12 +740,13 @@ def test_an_episode_killed_before_the_rules_existed_gets_one_at_the_next_update(
     assert _rules(real) == []
     real.publish(both[1])
     real.run()
+    assert _online(real) == [_page(OTHER)]
     shutil.rmtree(real.settings.site.out)
     state = real.state()
-    del state["story_names"]  # the state of the version before
+    del state["pages"]  # the state of the version before
     (real.work / STATE_NAME).write_text(json.dumps(state), encoding="utf-8")
 
-    want = [f"/episodes/{_page(EPISODE)}/ / 302", f"/episodes/{_page(EPISODE)}/transcript/ / 302"]
+    want = [f"/episodes/{_page(EPISODE)}/transcript/ / 302", f"/episodes/{_page(EPISODE)}/ / 302"]
     for _ in range(2):  # and at every update after it
         assert real.run().failed == 0
         assert _rules(real) == want
@@ -770,17 +770,48 @@ def test_a_rule_survives_an_update_that_stopped_in_its_site_build(real):
     assert f"/episodes/{_page(EPISODE)}/ / 302" in _rules(real)
 
 
-def test_the_page_last_changed_on_the_desk_comes_first(tmp_path, monkeypatch):
-    times = iter(f"2026-12-01T09:00:{second:02d}-07:00" for second in range(60))
-    monkeypatch.setattr("civiccast_brief.review.store._now", lambda: next(times))
-    db = tmp_path / "desk.db"
-    with ReviewStore(db) as store:
-        items = [
-            store.add_item(meeting_id=name, title=name, meeting_date="2026-12-01", script="hi")
-            for name in ("first", "second")
-        ]
-        store.kill(items[1].id)
-        store.kill(items[0].id)
+def test_a_board_and_a_month_that_leave_with_their_last_item_get_a_rule(real):
+    for meeting in (EPISODE, OTHER):
+        real.meeting(meeting)
+    real.publish(("episode", EPISODE, "h1"), ("episode", OTHER, "h1"))
+    real.spoiled = {"board": "Water Board", "meeting_date": "2026-09-08"}
+    real.run()
+    out = real.settings.site.out
+    gone = ["/boards/water-board/", "/archive/2026-09/"]
+    file = real.settings.site.episodes / f"{_page(OTHER)}.json"
+    other = json.loads(file.read_text("utf-8"))
+    file.write_text(
+        json.dumps({**other, "board": "City Council", "meeting_date": "2026-10-20"}), "utf-8"
+    )
+    assert all((out / page.strip("/") / "index.html").is_file() for page in gone)
+
+    real.publish(("episode", OTHER, "h1"))
+    # The build is cut off after it cleared the folder: the kept record still has the pages.
+    build, real._build = real._build, lambda argv: shutil.rmtree(out) or 1
+    assert real.run().failed
+    real._build = build
+    real.run()
+    rules = _rules(real)
+    assert set(rules) >= {f"{page} / 302" for page in gone}
+    assert rules[0].startswith("/episodes/")  # the killed page itself comes first
+    sources = [rule.split()[0] for rule in rules]
+    assert "/" not in sources
+    assert not [page for page in sources if (out / page.strip("/") / "index.html").is_file()]
+
+
+def test_the_items_that_left_last_come_first(tmp_path):
     state = W.State(tmp_path / STATE_NAME)
-    state.data |= {"names": {"first": ["a"], "second": ["b"], "unknown": ["c"]}, "story_names": {}}
-    assert W._past_pages(state, db) == ["episodes/a", "episodes/b", "episodes/c"]
+    state.data |= {"names": {"m": ["a"]}, "pages": ["/stories/b/", "/boards/x/", "/episodes/c/"]}
+    site = _site(tmp_path)
+    (site.out / "topics" / "trees").mkdir(parents=True)
+    for page in ("index.html", "topics/trees/index.html"):
+        (site.out / page).write_text("page", encoding="utf-8")
+    W._keep_pages(site, state)
+    assert W._past_pages(state) == [
+        "/episodes/a/transcript/",
+        "/episodes/a/",
+        "/episodes/c/",
+        "/stories/b/",
+        "/topics/trees/",
+        "/boards/x/",
+    ]

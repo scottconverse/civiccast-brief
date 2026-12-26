@@ -131,7 +131,7 @@ PUBLISH_KEYS = (
     "withdrawing",
     "withdrawal_built",
     "names",
-    "story_names",
+    "pages",
     "story_missing",
     "story_from",
     "stories_from",
@@ -2101,7 +2101,7 @@ def publish(
     for meeting_id, name in built.items():
         if name not in names.setdefault(meeting_id, []):
             names[meeting_id].append(name)
-    _keep_story_names(site, state)
+    _keep_pages(site, state)
     log += _drop_unpublished_episodes(
         site,
         state,
@@ -2280,7 +2280,7 @@ def publish(
     if state.data["withdrawing"]:
         argv.append("--allow-empty")
     past_pages = settings.work / PAST_PAGES_NAME
-    past_pages.write_text(json.dumps(_past_pages(state, settings.db)), encoding="utf-8")
+    past_pages.write_text(json.dumps(_past_pages(state)), encoding="utf-8")
     argv += ["--past-pages", str(past_pages)]
     state.save()
     try:
@@ -2294,37 +2294,35 @@ def publish(
         why = "; ".join(f"{name}: {why}" for name, why in said.items())
         message = f"not built, so it stays as it was: no file can be used: {why}"
         raise SiteKept(message, log) from exc
+    _keep_pages(site, state)
     state.data["withdrawal_built"] = datetime.now().astimezone().isoformat()
     log.append((f"site: built into {site.out}", False))
     return log + _drop_left_out(site, state, items, left_out)
 
 
-def _keep_story_names(site: Site, state: State) -> None:
-    """Keep the page name of each story the last build had, before this one removes any: the
-    story's file is the only other place that has it."""
-    names: dict[str, list[str]] = state.data.setdefault("story_names", {})
-    for meeting_id in state.data.get("stories_from", {}):
-        name = _file_id(site.episodes / STORIES_DIR / f"{slug(meeting_id)}.json")
-        if name and name not in names.setdefault(meeting_id, []):
-            names[meeting_id].append(name)
+def _keep_pages(site: Site, state: State) -> None:
+    """Keep the path of every page the site ever had, the ones it has now last. Called before a
+    build clears the last one's folder, and after each build that worked.
+
+    An episode killed before this was kept is only in ``names``."""
+    now = {
+        f"/{page.parent.relative_to(site.out).as_posix()}/"
+        for page in site.out.glob("*/**/index.html")
+    }
+    kept: list[str] = state.data.get("pages", [])
+    known = {*kept, *now}
+    for name in dict.fromkeys(name for names in state.data["names"].values() for name in names):
+        if (page := f"/episodes/{name}/") not in known:
+            kept = [*kept, page, f"{page}transcript/"]
+    state.data["pages"] = [page for page in kept if page not in now] + sorted(now)
 
 
-def _past_pages(state: State, db: Path) -> list[str]:
-    """Every episode and story page the site ever had, the one last changed on the desk first."""
-    changed: dict[tuple[str, str], str] = {}
-    if db.is_file():
-        with ReviewStore(db) as store:
-            changed = {(i.kind, i.meeting_id): i.updated_at for i in store.list_items()}
-    pages = [
-        (changed.get((kind, meeting_id), ""), f"{section}/{name}")
-        for kind, section, key in (
-            ("episode", "episodes", "names"),
-            ("article", STORIES_DIR, "story_names"),
-        )
-        for meeting_id, names in state.data[key].items()
-        for name in names
-    ]
-    return [page for _, page in sorted(pages, reverse=True)]
+def _past_pages(state: State) -> list[str]:
+    """Every page the site ever had: episodes and stories first, and of each kind the one that
+    was on the site last."""
+    items = ("/episodes/", f"/{STORIES_DIR}/")
+    newest_first = state.data["pages"][::-1]
+    return sorted(newest_first, key=lambda page: not page.startswith(items))
 
 
 def _left_out(file: Path) -> dict[str, str]:
