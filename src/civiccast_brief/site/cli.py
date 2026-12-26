@@ -59,6 +59,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="build the site even when damaged files leave it no page "
         "(without this, the old site is kept)",
     )
+    build.add_argument(
+        "--past-pages",
+        type=Path,
+        help='JSON list of the pages the site ever had ("episodes/<id>", "stories/<id>"), the '
+        "latest change first; one that is not in this build redirects to the home page",
+    )
     home = commands.add_parser("home", help="write the civiccastbrief.org home page")
     home.add_argument(
         "--cities",
@@ -128,6 +134,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             fetch_media=stills.media_still if args.stills else None,
             publisher_db=args.publisher_db,
             allow_empty=args.allow_empty,
+            past_pages=json.loads(args.past_pages.read_text("utf-8")) if args.past_pages else (),
         )
     except InputError as exc:
         if isinstance(exc, NoPageLeft):

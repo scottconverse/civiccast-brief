@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from civiccast_brief.file_lock import held
+from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.site import cli as site_cli
 from civiccast_brief.site.build import MARKER as SITE_MARKER
 from civiccast_brief.site.model import usable_episode
@@ -719,3 +720,67 @@ def test_a_run_that_no_deploy_follows_does_not_wait_for_one(real):
     W.locked_publish(W.Report(), real.steps(), real.settings, None)
     assert _online(real) == []
     assert real.state()["withdrawing"] is False
+
+
+# ----- the address of a page that was taken off --------------------------------------------------
+
+
+def _rules(desk) -> list[str]:
+    file = desk.settings.site.out / "_redirects"
+    return file.read_text("utf-8").splitlines() if file.is_file() else []
+
+
+def test_an_episode_killed_before_the_rules_existed_gets_one_at_the_next_update(real):
+    """Nederland, Dec 2026: the episode is gone from the state's ``built``, the episodes folder
+    and the last build; only ``names`` still has it."""
+    for meeting in (EPISODE, OTHER):
+        real.meeting(meeting)
+    both = [("episode", EPISODE, "h1"), ("episode", OTHER, "h1")]
+    real.publish(*both)
+    real.run()
+    assert _rules(real) == []
+    real.publish(both[1])
+    real.run()
+    shutil.rmtree(real.settings.site.out)
+    state = real.state()
+    del state["story_names"]  # the state of the version before
+    (real.work / STATE_NAME).write_text(json.dumps(state), encoding="utf-8")
+
+    want = [f"/episodes/{_page(EPISODE)}/ / 302", f"/episodes/{_page(EPISODE)}/transcript/ / 302"]
+    for _ in range(2):  # and at every update after it
+        assert real.run().failed == 0
+        assert _rules(real) == want
+
+    real.publish(*both)
+    real.run()
+    assert _online(real) == sorted([_page(EPISODE), _page(OTHER)])
+    assert _rules(real) == []
+
+
+def test_a_rule_survives_an_update_that_stopped_in_its_site_build(real):
+    for meeting in (EPISODE, OTHER):
+        real.meeting(meeting)
+    real.publish(("episode", EPISODE, "h1"), ("episode", OTHER, "h1"))
+    real.run()
+    real.publish(("episode", OTHER, "h1"))
+    build, real._build = real._build, lambda argv: 1
+    assert real.run().failed
+    real._build = build
+    real.run()
+    assert f"/episodes/{_page(EPISODE)}/ / 302" in _rules(real)
+
+
+def test_the_page_last_changed_on_the_desk_comes_first(tmp_path, monkeypatch):
+    times = iter(f"2026-12-01T09:00:{second:02d}-07:00" for second in range(60))
+    monkeypatch.setattr("civiccast_brief.review.store._now", lambda: next(times))
+    db = tmp_path / "desk.db"
+    with ReviewStore(db) as store:
+        items = [
+            store.add_item(meeting_id=name, title=name, meeting_date="2026-12-01", script="hi")
+            for name in ("first", "second")
+        ]
+        store.kill(items[1].id)
+        store.kill(items[0].id)
+    state = W.State(tmp_path / STATE_NAME)
+    state.data |= {"names": {"first": ["a"], "second": ["b"], "unknown": ["c"]}, "story_names": {}}
+    assert W._past_pages(state, db) == ["episodes/a", "episodes/b", "episodes/c"]

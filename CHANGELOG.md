@@ -4,6 +4,11 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+### A killed page stays down
+
+- The address of an episode, transcript or story that was taken off the site now goes to the home
+  page. Before, Cloudflare could show its old copy of the page for up to a week.
+
 ### Problems are reported
 
 - eScribe: one meeting whose video page cannot be read no longer hides the county's other meetings.
