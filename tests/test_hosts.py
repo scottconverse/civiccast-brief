@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from civiccast_brief.hosts import host_allowed
 from civiccast_brief.review.hub import make_hub_app
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.review.web import make_desk_app
@@ -69,6 +70,24 @@ def test_the_setting_adds_names_and_keeps_this_computer(door, monkeypatch):
     assert ask(door, "127.0.0.1:8765") == 200
     assert ask(door, "evil.example") == 400
     assert ask(door, "") == 400
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "desk.example.org:8443",
+        "https://desk.example.org",
+        "https://Desk.Example.org:8443/desk/",
+        "x.example.org , http://desk.example.org/",
+    ],
+)
+def test_the_setting_may_be_written_as_an_address(monkeypatch, written):
+    monkeypatch.setenv(SETTING, written)
+    assert host_allowed("desk.example.org")
+    assert host_allowed("desk.example.org:443")
+    assert not host_allowed("evil.example")
+    assert not host_allowed("https")
+    assert not host_allowed("https://desk.example.org")
 
 
 def test_a_status_page_put_on_the_network_answers_to_any_name():

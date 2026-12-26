@@ -17,7 +17,7 @@ import ipaddress
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Final
 from urllib.parse import urlsplit
 from urllib.request import getproxies
 
@@ -63,9 +63,21 @@ class Page:
         return json.loads(self.content.decode("utf-8-sig"))
 
 
+#: IPv6 addresses that hold an IPv4 one: NAT64 (how an IPv6-only network reaches the IPv4
+#: internet), and an old form nothing public uses.
+_NAT64: Final = ipaddress.ip_network("64:ff9b::/96")
+_IPV4_COMPATIBLE: Final = ipaddress.ip_network("::/96")
+
+
 def _is_public(address: str) -> bool:
     ip = ipaddress.ip_address(address)
-    ip = getattr(ip, "ipv4_mapped", None) or ip
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip in _IPV4_COMPATIBLE or ip.is_site_local:
+            return False
+        if ip in _NAT64:
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        else:
+            ip = ip.ipv4_mapped or ip
     return ip.is_global and not ip.is_multicast
 
 

@@ -66,6 +66,12 @@ class Net(httpcore.NetworkBackend):
         "fe80::1%4",
         "fd00::1",
         "::ffff:127.0.0.1",
+        "::127.0.0.1",
+        "::8.8.8.8",
+        "fec0::1",
+        "64:ff9b::7f00:1",
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b::e000:1",
     ],
 )
 def test_a_public_name_at_an_address_that_is_not_public_is_refused(address):

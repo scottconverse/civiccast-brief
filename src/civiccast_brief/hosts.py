@@ -21,11 +21,21 @@ REFUSAL: Final = (
 )
 
 
+def _name(text: str) -> str:
+    """The name in "name", "name:port" or "[address]:port", in lower case."""
+    if text.startswith("["):
+        return text[1:].partition("]")[0].lower()
+    return text.rsplit(":", 1)[0].lower()
+
+
 def host_allowed(header: str) -> bool:
-    """Whether a Host header (a name, with or without a port) is one to answer."""
-    if header.startswith("["):
-        name = header[1:].partition("]")[0]
-    else:
-        name = header.rsplit(":", 1)[0]
-    added = (part.strip().lower() for part in os.environ.get(DESK_HOSTS_ENV, "").split(","))
-    return bool(name) and name.lower() in LOOPBACK_HOSTS.union(added)
+    """Whether a Host header (a name, with or without a port) is one to answer.
+
+    The setting's names may also be written as addresses ("https://desk.example.org:8443/").
+    """
+    name = _name(header)
+    added = {
+        _name(part.strip().rpartition("://")[2].partition("/")[0])
+        for part in os.environ.get(DESK_HOSTS_ENV, "").split(",")
+    }
+    return bool(name) and name in LOOPBACK_HOSTS | added
