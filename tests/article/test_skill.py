@@ -197,6 +197,8 @@ def test_the_writer_may_run_the_check_script_only_and_not_change_it() -> None:
     ]  # fmt: skip
     denied = _values(command, "--disallowedTools")
     assert {"Edit(./scripts/**)", "Edit(./SKILL.md)", "WebFetch", "WebSearch"} <= set(denied)
+    # The CLI runs read-only git without a rule, and git shows any file of a checkout.
+    assert {"Bash(git *)", "PowerShell(git *)"} <= set(denied)
 
 
 def _started(monkeypatch, agent, tmp_path) -> tuple[list[str], dict[str, str]]:
@@ -244,6 +246,7 @@ def test_every_assignment_says_which_tools_the_writer_has(brief) -> None:
     )
     assert f"exactly as: {skill.AUDIT_COMMAND}" in prompt
     assert "You cannot run scripts of your own" in prompt
+    assert "Do not change folder" in prompt
 
 
 def _run_with(monkeypatch, tmp_path, directory):
@@ -279,6 +282,19 @@ def test_a_changed_skill_file_stops_the_run_before_the_writer_starts(monkeypatch
     assert (run.ok, calls) == (False, [])
     assert "are not the ones PIN.json lists" in run.error
     assert str(copy) in run.error
+
+
+def test_a_run_folder_that_is_in_use_fails_that_meeting_with_a_reason(monkeypatch, tmp_path):
+    def in_use(path, *args, **kwargs):
+        if not kwargs.get("ignore_errors"):
+            raise PermissionError(13, "The file is in use by another process", str(path))
+
+    (tmp_path / "run" / "scripts").mkdir(parents=True)
+    monkeypatch.setattr(skill.shutil, "rmtree", in_use)
+    run, calls = _run_with(monkeypatch, tmp_path, skill.skill_dir({}))
+    assert (run.ok, calls) == (False, [])
+    assert run.error.startswith(f"the story writer was not started: {tmp_path / 'run'} could not ")
+    assert "in use by another process" in run.error
 
 
 def test_a_file_an_earlier_run_left_beside_the_check_script_is_gone(monkeypatch, tmp_path):

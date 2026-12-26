@@ -109,7 +109,7 @@ SIGNED_OUT_RE: Final = re.compile(
     r"|oauth session expired"
     r"|oauth token (?:has )?(?:been )?(?:expired|revoked)"
     r"|not logged in"
-    r"|please run /login"
+    r"|(?<!\S)run /login\b"
     r"|invalid authentication credentials",
     re.IGNORECASE,
 )

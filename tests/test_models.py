@@ -285,6 +285,7 @@ SIGN_IN_FAILURES = [
     "OAuth token has been revoked",
     "Not logged in · Please run /login",
     "please run /login",
+    "Login expired · Run /login to sign in again",
     "API Error: 401 Invalid authentication credentials",
 ]
 
@@ -293,6 +294,18 @@ SIGN_IN_FAILURES = [
 def test_sign_in_failures_are_signed_out(text):
     assert M.is_signed_out(text)
     assert M.backup_reason(text) == "signed_out"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Residents whose login expired can run a new search, the clerk said.",
+        "The utility portal login expired. Run times for the No. 9 bus were cut.",
+        "Voters may run/login at the kiosk.",
+    ],
+)
+def test_words_of_a_story_are_not_a_sign_in_failure(text):
+    assert not M.is_signed_out(text)
 
 
 def test_backup_reason_names_a_usage_limit_and_leaves_other_failures_alone():

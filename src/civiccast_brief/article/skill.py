@@ -169,6 +169,7 @@ def _tool_lines() -> list[str]:
         (
             "- You cannot run scripts of your own, any other program, or anything on the web. A "
             "refused call stays refused: do not try it another way. Do not write helper scripts. "
+            "Do not change folder: the audit script runs only from your working folder. "
             "Read a long file in parts and write a long file with Write, then Edit."
         ),
         "",
@@ -281,7 +282,16 @@ AGENT_TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", *SHELLS)
 #: ``Edit`` rules cover every tool that writes a file, and a command's ``>`` too.
 AGENT_ALLOWED = ("Edit(./**)", *(f"{shell}({AUDIT_COMMAND})" for shell in SHELLS))
 #: The check script is run, so a writer that could change it could run anything.
-AGENT_DENIED = ("Edit(./scripts/**)", "Edit(./SKILL.md)", "WebFetch", "WebSearch", "mcp__*")
+#: The CLI runs read-only git without a rule, and when the run folder is inside a checkout, git
+#: shows every file of it. Other ways to call git (``git.exe``, a full path) match no rule.
+AGENT_DENIED = (
+    "Edit(./scripts/**)",
+    "Edit(./SKILL.md)",
+    *(f"{shell}(git *)" for shell in SHELLS),
+    "WebFetch",
+    "WebSearch",
+    "mcp__*",
+)
 
 
 def _agent_command(model: str) -> list[str]:
@@ -289,7 +299,10 @@ def _agent_command(model: str) -> list[str]:
 
     The meeting text it reads comes from the internet, so words in it could try to steer it.
     ``--restricted`` keeps the file tools in the folder and ignores the owner's own settings;
-    ``dontAsk`` refuses what no rule allows, since nobody is there to answer a question."""
+    ``--permission-prompts none`` refuses what no rule allows, since nobody is there to answer.
+    ``dontAsk`` would do that too, but the CLI goes back to its default mode when ``agent_env``
+    tells it to keep credentials from commands. Without a rule the CLI still runs commands it
+    counts as read-only, some of which describe this PC (``tasklist``, ``ipconfig /all``)."""
     return [
         "-p",
         "--restricted",
@@ -897,6 +910,17 @@ def _failure_reason(out: str, err: str) -> str:
         return (err or out).strip()[-300:]
 
 
+def _lay_out(directory: Path, folder: Path) -> None:
+    """Put the skill's own files in the run folder, in place of an earlier run's."""
+    scripts = folder / "scripts"
+    # Python looks for modules beside the script first, so nothing an earlier run left stays there.
+    if scripts.exists():
+        shutil.rmtree(scripts)
+    scripts.mkdir(parents=True)
+    for name in REQUIRED_FILES:
+        shutil.copyfile(directory / name, folder / name)
+
+
 def run_skill(
     *,
     folder: Path,
@@ -931,12 +955,14 @@ def run_skill(
                 "ones PIN.json lists. Restore that folder from the release"
             ),
         )
-    folder.mkdir(parents=True, exist_ok=True)
-    # Python looks for modules beside the script first, so nothing an earlier run left stays there.
-    shutil.rmtree(folder / "scripts", ignore_errors=True)
-    (folder / "scripts").mkdir()
-    for name in REQUIRED_FILES:
-        shutil.copyfile(directory / name, folder / name)
+    try:
+        _lay_out(directory, folder)
+    except OSError as exc:
+        return SkillRun(
+            False,
+            folder,
+            error=f"the story writer was not started: {folder} could not be made ready: {exc}",
+        )
     transcript = "" if brief else format_transcript(title, date, media, segments)
     (folder / "transcript.txt").write_text(transcript, encoding="utf-8", newline="\n")
     (folder / "documents.txt").write_text(documents, encoding="utf-8", newline="\n")
