@@ -268,3 +268,56 @@ def test_the_desk_starter_works_in_a_folder_with_any_letters_in_its_name():
     starter = TEXT[TEXT.index("$lines = @(") : TEXT.index("Set-Content -Path $launcher")]
     assert starter.count(r"%~dp0.venv\Scripts\python.exe") == 2
     assert "$" not in starter.removeprefix("$lines")
+
+
+def _junction(link: Path, target: Path) -> None:
+    import _winapi
+
+    link.parent.mkdir(parents=True, exist_ok=True)
+    _winapi.CreateJunction(str(target), str(link))
+
+
+@on_windows
+def test_a_shipped_file_the_user_edited_is_set_aside(tmp_path):
+    app = _install(tmp_path, "v1", {"city/city.json": "v1", "src/a.py": "v1"})
+    _write(app, {"city/city.json": "my edit"})
+    _install(tmp_path, "v2", {"city/city.json": "v2", "src/a.py": "v2"})
+    assert _files(app)["city/city.json"] == "v2"
+    (aside,) = tmp_path.glob("app-before-*")
+    assert _files(aside) == {"city/city.json": "my edit"}
+
+
+@on_windows
+def test_a_file_of_the_user_named_like_a_new_folder_is_set_aside(tmp_path):
+    app = _install(tmp_path, "v1", {})
+    _write(app, {"new": "mine"})
+    _install(tmp_path, "v2", {"new/f.py": "v2"})
+    assert _files(app)["new/f.py"] == "v2"
+    (aside,) = tmp_path.glob("app-before-*")
+    assert _files(aside) == {"new": "mine"}
+
+
+@on_windows
+def test_a_reinstall_never_goes_through_a_link(tmp_path):
+    app = _install(tmp_path, "v1", {"city/city.json": "v1"})
+    outside = tmp_path / "outside"
+    _write(outside, {"city.json": "v1", "other.txt": "mine"})
+    shutil.rmtree(app / "city")
+    _junction(app / "city", outside)
+    _install(tmp_path, "v2", {"city/city.json": "v2"})
+    # The file outside has the shipped words, so only the link rule keeps it.
+    assert _files(outside) == {"city.json": "v1", "other.txt": "mine"}
+    assert (app / "city" / "city.json").read_text(encoding="utf-8") == "v2"
+    assert not (app / "city").is_junction()
+
+
+@on_windows
+def test_a_file_list_without_checksums_still_works(tmp_path):
+    app = _install(tmp_path, "v1", {"src/old.py": "v1", "src/same.py": "same"})
+    names = ["pyproject.toml", r".hidden\x", r"src\old.py", r"src\same.py"]
+    (app / ".installed-files.txt").write_text("\n".join(names), encoding="utf-8")
+    _install(tmp_path, "v2", {"src/same.py": "same"})
+    assert set(_files(app)) == {"pyproject.toml", ".hidden/x", "src/same.py"}
+    # Nobody can tell whether these were edited, so they are kept beside the app.
+    (aside,) = tmp_path.glob("app-before-*")
+    assert _files(aside) == {".hidden/x": "v1", "src/old.py": "v1"}

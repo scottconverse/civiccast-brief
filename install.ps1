@@ -83,47 +83,71 @@ function Get-CheckedFile([string]$what, [string]$uri, [string]$file, [string]$wa
     }
 }
 
-# Replace the code in $app with the code in $from. Only files an earlier install put there are
-# deleted; the list of them is kept in $app. Files of the user stay, and one that stands where a
-# new code file goes is moved to a folder beside $app. So is an install from before that list.
+# Replace the code in $app with the code in $from. $app holds a list of the files an install put
+# there, each with its SHA-256. Only such a file that is still the same is deleted. What the user
+# added or changed is never deleted: when it is in the way it goes to a folder beside $app, and so
+# does an install from before that list. Nothing is deleted or written through a link.
 function Install-Code([string]$from, [string]$app) {
     $app = [IO.Path]::GetFullPath($app).TrimEnd('\')
+    $from = (Get-Item -LiteralPath $from).FullName
     $list = Join-Path $app '.installed-files.txt'
     $aside = "$app-before-$(Get-Date -Format yyyyMMdd-HHmmss)"
+    while (Test-Path -LiteralPath $aside) { $aside += 'x' }
+    function Test-Link([string]$path) {
+        return [bool]((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)
+    }
+    function Move-Aside([string]$name) {
+        $kept = Join-Path $aside $name
+        New-Item -ItemType Directory -Force (Split-Path $kept) | Out-Null
+        Move-Item -LiteralPath (Join-Path $app $name) -Destination $kept
+    }
+    # The first part of a path in $app that is a link, or a file where a folder is needed; or nothing.
+    function Get-Block([string]$name) {
+        $part = ''
+        foreach ($piece in (Split-Path $name) -split '\\' | Where-Object { $_ }) {
+            $part = if ($part) { Join-Path $part $piece } else { $piece }
+            $path = Join-Path $app $part
+            if (-not (Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue)) { return }
+            if ((Test-Link $path) -or (Test-Path -LiteralPath $path -PathType Leaf)) { return $part }
+        }
+    }
     New-Item -ItemType Directory -Force $app | Out-Null
-    if (Test-Path -LiteralPath $list) {
-        foreach ($name in Get-Content -LiteralPath $list -Encoding UTF8) {
+    if ((Test-Path -LiteralPath $list) -and -not (Test-Link $list)) {
+        foreach ($line in Get-Content -LiteralPath $list -Encoding UTF8) {
+            $hash, $name = if ($line -match '^([0-9A-F]{64})  (.+)$') { $Matches[1], $Matches[2] } else { '', $line }
             $old = [IO.Path]::GetFullPath((Join-Path $app $name))
-            if ($old.StartsWith("$app\") -and (Test-Path -LiteralPath $old -PathType Leaf)) {
-                Remove-Item -LiteralPath $old -Force
-            }
+            if (-not $old.StartsWith("$app\")) { continue }
+            $name = $old.Substring($app.Length + 1)
+            if ((Get-Block $name) -or -not (Test-Path -LiteralPath $old -PathType Leaf) -or (Test-Link $old)) { continue }
+            # A list without checksums cannot say whether the user changed the file; the new code can.
+            $new = Join-Path $from $name
+            if (-not $hash -and (Test-Path -LiteralPath $new -PathType Leaf)) { $hash = (Get-FileHash -LiteralPath $new).Hash }
+            if ((Get-FileHash -LiteralPath $old).Hash -eq $hash) { Remove-Item -LiteralPath $old -Force }
+            else { Move-Aside $name }
         }
     } else {
-        $there = @(Get-ChildItem -LiteralPath $app -Force | Where-Object { $_.Name -ne '.venv' })
+        $there = @(Get-ChildItem -LiteralPath $app -Force | Where-Object { $_.Name -ne '.venv' } | ForEach-Object { $_.Name })
         $project = Join-Path $app 'pyproject.toml'
         $isEarlier = (Test-Path -LiteralPath $project) -and ((Get-Content -LiteralPath $project -Raw) -match 'name = "civiccast-brief"')
         if ($there -and -not $isEarlier) {
             throw "$app already holds other files; pick an empty folder with -AppDir"
         }
-        if ($there) {
-            New-Item -ItemType Directory $aside | Out-Null
-            $there | Move-Item -Destination $aside
-        }
+        $there | ForEach-Object { Move-Aside $_ }
     }
-    $from = (Get-Item -LiteralPath $from).FullName
     $names = @(Get-ChildItem -LiteralPath $from -Recurse -Force -File | ForEach-Object { $_.FullName.Substring($from.Length + 1) })
     foreach ($name in $names) {
-        $theirs = Join-Path $app $name
-        if (Test-Path -LiteralPath $theirs) {
-            $kept = Join-Path $aside $name
-            New-Item -ItemType Directory -Force (Split-Path $kept) | Out-Null
-            Move-Item -LiteralPath $theirs -Destination $kept
-        }
+        $block = Get-Block $name
+        if ($block) { Move-Aside $block }
+        elseif (Test-Path -LiteralPath (Join-Path $app $name)) { Move-Aside $name }
     }
-    # The list goes first, so a run that is cut off here can be run again.
-    Set-Content -LiteralPath $list -Value $names -Encoding UTF8
+    # The list goes in before the code, so a run that is cut off here can be run again. It replaces
+    # the old one whole, so it is not written through a link either.
+    $lines = $names | ForEach-Object { "$((Get-FileHash -LiteralPath (Join-Path $from $_)).Hash)  $_" }
+    if (Test-Path -LiteralPath "$list.new") { Remove-Item -LiteralPath "$list.new" -Force }
+    Set-Content -LiteralPath "$list.new" -Value $lines -Encoding UTF8
+    Move-Item -LiteralPath "$list.new" -Destination $list -Force
     Get-ChildItem -LiteralPath $from -Force | Copy-Item -Destination $app -Recurse -Force
-    if (Test-Path -LiteralPath $aside) { Note "files that were in the way are now in $aside; delete that folder when you do not need them" }
+    if (Test-Path -LiteralPath $aside) { Note "files you added or changed that were in the way, or an older install, are now in $aside; delete that folder when you do not need them" }
 }
 
 $steps = @(
