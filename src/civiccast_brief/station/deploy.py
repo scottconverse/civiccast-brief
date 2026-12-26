@@ -239,13 +239,21 @@ def _clean(text: str, token: str | None) -> str:
     return text.replace(token, "****") if token else text
 
 
+def _inside(folder: Path, path: Path) -> bool:
+    """Whether a path is below a folder once ``..`` and links are followed."""
+    return folder.resolve() in path.resolve().parents
+
+
 def sync_folder(source: Path, out: Path, say: Callable[[str], None], what: str) -> None:
-    """Make ``out`` hold ``source``'s files; remove only files an earlier sync wrote."""
+    """Make ``out`` hold ``source``'s files; remove only files an earlier sync wrote.
+
+    The file list lies in ``out``, where others may write, and a folder in ``out`` can be a link.
+    So no name is written or removed unless it really is a place inside ``out``."""
     out.mkdir(parents=True, exist_ok=True)
     manifest = out / MANIFEST
     try:
-        before = set(json.loads(manifest.read_text(encoding="utf-8")))
-    except (OSError, ValueError):
+        before = {str(name) for name in json.loads(manifest.read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError):
         before = set()
     now: set[str] = set()
     copied = 0
@@ -255,6 +263,8 @@ def sync_folder(source: Path, out: Path, say: Callable[[str], None], what: str) 
             continue
         now.add(name)
         target = out / name
+        if not _inside(out, target):
+            raise DeployError(f"{what}: {target} leads outside {out}; nothing is copied there")
         same_size = target.is_file() and target.stat().st_size == path.stat().st_size
         if same_size and md5(target) == md5(path):
             continue
@@ -264,7 +274,7 @@ def sync_folder(source: Path, out: Path, say: Callable[[str], None], what: str) 
     removed = 0
     for name in sorted(before - now):
         gone = out / name
-        if gone.is_file():
+        if gone.is_file() and _inside(out, gone):
             gone.unlink()
             removed += 1
     manifest.write_text(json.dumps(sorted(now), indent=1), encoding="utf-8")

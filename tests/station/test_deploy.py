@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sys
 import time
 from pathlib import Path
@@ -149,6 +150,41 @@ def test_a_folder_deploy_mirrors_the_build_and_keeps_the_host_s_own_files(tmp_pa
     assert (files / "new.mp3").is_file()  # the media folder inside the web root stays
 
 
+@pytest.mark.parametrize("absolute", [False, True])
+def test_a_folder_deploy_never_removes_a_file_outside_the_folder(tmp_path, absolute):
+    site, _ = _built(tmp_path)
+    web, mine = tmp_path / "web", tmp_path / "mine.txt"
+    web.mkdir()
+    mine.write_text("mine", encoding="utf-8")
+    name = str(mine) if absolute else "../mine.txt"
+    (web / deploy.MANIFEST).write_text(json.dumps([name, "gone.html"]), encoding="utf-8")
+    (web / "gone.html").write_text("old", encoding="utf-8")
+    deploy.sync_folder(site, web, lambda _line: None, "site")
+    assert mine.read_text(encoding="utf-8") == "mine"
+    assert not (web / "gone.html").exists()
+
+
+def test_a_folder_deploy_does_not_copy_through_a_link_that_leads_outside(tmp_path):
+    site, _ = _built(tmp_path)
+    web, other = tmp_path / "web", tmp_path / "other"
+    web.mkdir()
+    other.mkdir()
+    _link_folder(web / "episodes", other)
+    with pytest.raises(deploy.DeployError, match="outside"):
+        deploy.sync_folder(site, web, lambda _line: None, "site")
+    assert list(other.iterdir()) == []
+
+
+def _link_folder(link: Path, target: Path) -> None:
+    """A folder link; on Windows a junction, which needs no special rights."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
 def test_the_station_cli_deploys_to_a_folder(tmp_path, capsys):
     site, media = _built(tmp_path)
     out = tmp_path / "www"
@@ -232,3 +268,9 @@ def test_a_wrangler_that_hangs_is_stopped_with_everything_it_started(tmp_path):
     assert time.monotonic() - began < 30
     if sys.platform == "win32":
         assert not parent_alive(int(pid.read_text()))
+
+
+def test_the_deploy_and_the_sign_up_worker_use_one_wrangler():
+    package = Path(__file__).parents[2] / "worker" / "signup" / "package.json"
+    pinned = json.loads(package.read_text(encoding="utf-8"))["devDependencies"]["wrangler"]
+    assert pinned == deploy.WRANGLER_VERSION

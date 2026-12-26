@@ -240,6 +240,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   title goes out as corrected, and mail waits while a city's feed cannot be read. A reader who
   unsubscribes during a run gets nothing more from that run.
 - The sign-up form's size limit counts bytes, not characters.
+- Putting the site in a web folder never writes or deletes outside that folder, even when the file
+  list there was changed or a folder in it is a link to somewhere else.
 
 ## 1.1.1 — 2026-12-07
 
