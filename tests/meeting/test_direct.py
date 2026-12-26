@@ -173,6 +173,16 @@ def test_captions_are_read_up_to_the_limit_and_not_past_it(monkeypatch):
         direct._fetch("https://cdn.test/9.vtt")
 
 
+@pytest.mark.parametrize("address", NOT_WEB)
+def test_a_meeting_with_captions_still_needs_a_web_address_for_its_media(
+    tmp_path, monkeypatch, address
+):
+    monkeypatch.setattr(direct, "_fetch", lambda url: pytest.fail("the captions were read"))
+    with pytest.raises(direct.DirectError, match="not a web address"):
+        direct.capture(address, "https://cdn.test/9.vtt", tmp_path / "raw")
+    assert not (tmp_path / "raw").exists()
+
+
 def answer_once(answer: bytes) -> str:
     """The address of a server on this computer that sends ``answer`` once and hangs up."""
     server = socket.create_server(("127.0.0.1", 0))

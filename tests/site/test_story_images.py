@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 from site_support import BASE_URL, FIXTURES, NOW
 
 from civiccast_brief.site import graphics, stills
@@ -101,6 +102,25 @@ def test_a_blank_frame_is_skipped_for_the_next_moment() -> None:
     assert seen == [100.0, 145.0]  # the blank first moment was skipped
 
 
+@pytest.mark.parametrize(
+    "address",
+    [
+        "file:///C:/Users/x/local.mp4",
+        "C:/Users/x/local.mp4",
+        "/Users/x/local.mp4",
+        "/\\server/share/x.mp4",
+        r"\\server\share\x.mp4",
+        "//server/share/x.mp4",
+    ],
+)
+def test_a_still_is_never_taken_from_a_file_or_a_network_path(address: str) -> None:
+    def runner(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
+        pytest.fail(f"{argv[0]} was run")
+
+    # pytest.fail raises past media_still's own "never raises".
+    assert stills.media_still(address, 5.0, runner=runner) is None
+
+
 def test_looks_blank_catches_one_colour_frames() -> None:
     assert stills.looks_blank(_probe(blank=True))
     assert not stills.looks_blank(_probe(blank=False))
@@ -154,6 +174,17 @@ def test_direct_media_gets_a_frame_cached_and_served_from_the_site(tmp_path: Pat
     assert f'src="/assets/stills/{key}.jpg"' in home
     assert (out / "assets/stills" / f"{key}.jpg").read_bytes() == JPEG
     assert (episodes / "stills" / f"{key}.jpg").is_file()  # kept for the next build
+
+
+@pytest.mark.parametrize("address", ["/media/superior/meeting.mp4", "/Users/x/local.mp4"])
+def test_media_on_the_site_itself_costs_the_picture_and_not_the_story(
+    tmp_path: Path, address: str
+) -> None:
+    episodes = _episodes(tmp_path, video_url=None, media_url=address)
+    out = tmp_path / "site"
+    report = build_site(episodes, out, BASE_URL, now=NOW, fetch_media=stills.media_still)
+    assert report.stories == 1
+    assert "/assets/topics/budget.svg" in (out / "index.html").read_text(encoding="utf-8")
 
 
 def test_a_build_with_no_ffmpeg_still_works_and_uses_the_graphic(tmp_path: Path) -> None:

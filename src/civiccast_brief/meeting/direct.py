@@ -75,15 +75,18 @@ class DirectCapture:
     transcribed: bool = False
 
 
-def _need_web_address(url: str) -> None:
-    """Stop unless ``url`` is http or https. A listing gives the address, and a ``file:`` address
-    or a network path would read this computer or send its sign-in to another one."""
+def is_web_address(url: str) -> bool:
+    """Whether ``url`` is http or https. A listing gives the address, and a ``file:`` address or
+    a network path would read this computer or send its sign-in to another one."""
     try:
         parts = urlsplit(url)
-        web = parts.scheme in ("http", "https") and bool(parts.hostname)
+        return parts.scheme in ("http", "https") and bool(parts.hostname)
     except ValueError:
-        web = False
-    if not web:
+        return False
+
+
+def _need_web_address(url: str) -> None:
+    if not is_web_address(url):
         raise DirectError(f"{url} is not a web address (http or https), so it was not opened")
 
 
@@ -117,6 +120,9 @@ def capture(
     ``media_url`` is transcribed on this machine; a meeting with no media address cannot run.
     """
     name = meeting_id or "meeting"
+    if media_url:
+        # Checked also when there are captions: the site takes its picture from this address.
+        _need_web_address(media_url)
     if not captions_url:
         if not media_url:
             raise DirectError(f"{name} cannot run: {NO_MEDIA}")
