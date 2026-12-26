@@ -1,6 +1,6 @@
 # Technical guide
 
-This guide covers operator and developer essentials for CivicCast Brief 1.1.1. System boundaries are in [Architecture](architecture.md). Setup is in [Set up a city](set-up-a-city.md). Operations are in [Operations](../ops/README.md). Staging is in [Staging](staging.md). Release acceptance is in [release acceptance](release-1.0-acceptance.md). User guidance is in [User manual](user-manual.md). The public project page is [Website](https://scottconverse.github.io/civiccast-brief/). The project names eight Colorado cities at [Live sites](https://civiccastbrief.org) for Longmont, Boulder, Louisville, Lafayette, Lyons, Nederland, Superior and Erie, Colo.
+This guide covers operator and developer essentials for CivicCast Brief 1.2.0. System boundaries are in [Architecture](architecture.md). Setup is in [Set up a city](set-up-a-city.md). Operations are in [Operations](../ops/README.md). Staging is in [Staging](staging.md). The run PC's status page is in [Status dashboard](status-dashboard.md). Email is in [Email sign-up](email-signup.md) and [Publisher newsletter](publisher-newsletter.md). The checks made for 1.0.0 are in [1.0 release acceptance](release-1.0-acceptance.md). User guidance is in [User manual](user-manual.md). The public project page is [Website](https://scottconverse.github.io/civiccast-brief/). The project names eight Colorado cities at [Live sites](https://civiccastbrief.org) for Longmont, Boulder, Louisville, Lafayette, Lyons, Nederland, Superior and Erie, Colo.
 
 The 1.0.0 release had annotated object `d1cdbcbd10ec72b7461b4f6becf057d6e5192f8e` which peeled to `9447328f4e2d94787fd5c8a5ba797a067125cdd9`. [Pinned source](https://github.com/scottconverse/civiccast-brief/commit/9447328f4e2d94787fd5c8a5ba797a067125cdd9) · [Windows release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.0.0)
 
@@ -20,11 +20,21 @@ Supported entry points include city setup and checks.
 
 Use [Set up a city](set-up-a-city.md) for the desk Find page and model picks.
 
-A bounded weekly run uses `--time-budget-hours` with default 6 and `0` for none. The run stops starting new meetings after the budget and leaves unreached meetings for the next run. On one PC weekly runs take turns for Claude.
+A bounded weekly run uses `--time-budget-hours` with default 6 and `0` for none. The run stops starting new meetings after the budget and leaves unreached meetings for the next run. On one PC weekly runs take turns for Claude. When Claude is at its usage limit or signed out, the step runs on DeepSeek through Ollama.
 
 `python -m civiccast_brief.weekly run --city cities/yourcity --work runs/weekly --db desk.db --first 2026-12-01 --last 2026-12-01 --transcribe-youtube ABCDEFGHIJK --review-only`
 
 `python -m civiccast_brief.weekly run --city cities/yourcity --work runs/weekly --db desk.db --limit 1 --review-only`
+
+## The check against the record
+
+After the code checks, a separate model check reads every printed line of a story, and every spoken line and chapter title of a script, beside the meeting's captions, document pages and recorded votes. It is always `deepseek-v4.1-flash:1214-cloud` through Ollama. Claude normally writes the story. When DeepSeek wrote the text (most audio scripts by default, and a story when Claude is not available), the same model checks it, in a separate call. It must copy the words that prove the line, and code looks for those words in the record it was shown. Whether they prove the line is the model's judgment; code does not check that. Findings are saved in `story-check.json` and `script-check.json`.
+
+A story with a fault is written once more with the exact faults named. What still fails is cut, and what is left is read again. A fault in the headline, the line under it or the first paragraph holds the story. When the model does not answer, the item is "could not be checked", and a later run tries again. `script write`, `script check` and `script repair` exit 4 in that case. The code is in `article/ground.py` and the `script` package.
+
+## From a desk press to the site
+
+Publish, Unpublish, Kill, and Save or Redraft on a published item queue a site update that starts about 30 seconds later, when the city has a website (`site.json`, or the city's own `weekly-<city>.ps1`). A redraft puts a published item back in review, so it comes off the site until the new draft is published. The update runs `python -m civiccast_brief.station publish cloudflare` or `publish folder`. The desk says "Off the site" or "This version is on the site" only after the deploy worked. A deploy that hangs is stopped after 15 minutes. A failed update is tried again after 30 minutes, up to three times. On Cloudflare the address of a page that was taken off goes to the home page.
 
 ## Redo a meeting
 
@@ -36,7 +46,7 @@ A bounded weekly run uses `--time-budget-hours` with default 6 and `0` for none.
 
 ## Document-only meetings (written briefs)
 
-Off by default. With `--document-briefs`, a meeting the sources list with documents but no video (an agenda, packet or minutes) becomes a short written brief instead of "not run". A meeting whose documents hold readable minutes is a "From the minutes" brief (what the body decided, with each vote's tally as the minutes print it); one with only an agenda or packet is a "From the agenda" brief (what the body is scheduled to consider). The brief is written by the same report-local-news skill and the same checks as a meeting story, with these differences: there is no transcript, every paragraph must cite a document page, and an agenda-only brief that states an outcome (approved, passed, voted, denied, adopted and the like) fails its check. A failed brief stays in review with the exact reason; a meeting with no readable documents is logged and the run continues. The brief is staged as the ordinary `article` desk item (its id is the meeting's state key), auto-publishes when its checks pass unless `--review-only`, and reaches the site through the existing stories path, labelled with its source. It is not part of the audio roundup. `weekly-state.json` records it as `done` with `"brief": "agenda"` or `"minutes"`, so it is not written twice.
+Off by default. With `--document-briefs`, a meeting the sources list with documents but no video (an agenda, packet or minutes) becomes a short written brief instead of "not run". A meeting whose documents hold readable minutes is a "From the minutes" brief (what the body decided, with each vote's tally as the minutes print it); one with only an agenda or packet is a "From the agenda" brief (what the body is scheduled to consider). The brief is written by the same report-local-news skill and the same checks as a meeting story, with these differences: there is no transcript, every paragraph must cite a document page, and an agenda-only brief that states an outcome (approved, passed, voted, denied, adopted and the like) fails its check. In a weekly run a brief that still fails is held as **Did not run**, with the reason; a meeting with no readable documents is logged and the run continues. The brief is staged as the ordinary `article` desk item (its id is the meeting's state key), auto-publishes when its checks pass unless `--review-only`, and reaches the site through the existing stories path, labelled with its source. It is not part of the audio roundup. `weekly-state.json` records it as `done` with `"brief": "agenda"` or `"minutes"`, so it is not written twice.
 
 `python -m civiccast_brief.weekly run --city cities/lafayette --work runs/weekly --db desk.db --days 14 --document-briefs`
 

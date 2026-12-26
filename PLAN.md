@@ -1,5 +1,9 @@
 # CivicCast Brief — build plan
 
+> This is the first plan, kept as history. The program has changed since: items that pass their checks
+> publish on their own, and the voices, models and web addresses are different. For what it does now, see
+> [README](README.md), the [user manual](docs/user-manual.md) and the [changelog](CHANGELOG.md).
+
 Drafted 2026-11-05 from a read of bozeman.civiccast.ai, civiccast.ai and eleven scottconverse repos
 (civiccast-native, civiccast, TownReporter, TownRecord, CivicNewspaper, textflowkit, Describer-Workbench,
 civic-scanner, civic-newsroom, civic-transparency-toolkit, opinionforge-ai) plus the Craft Anything rebuild.
@@ -36,7 +40,7 @@ underwriting, live server features. (Multi-city and analytics moved in scope on 
 
 ## 2. Target machine
 
-Primary: Windows 11, NVIDIA RTX 5070 Ti 16 GB (Blackwell, compute 12.0, needs a PyTorch CUDA 12.8+ wheel), 32 GB RAM. Test box: nvideablackwell (Ryzen 7 7800X3D, driver 610.88).
+Primary: Windows 11, NVIDIA RTX 5070 Ti 16 GB (Blackwell, compute 12.0, needs a PyTorch CUDA 12.8+ wheel), 32 GB RAM. Test box: the GPU test PC (Ryzen 7 7800X3D, driver 610.88).
 Secondary: Windows on AMD integrated graphics (Halo class) — CPU-only voice (Kokoro); other engines not checked.
 Capture runs on the operator's own machine (YouTube blocks data centres; TownRecord spec §2).
 
@@ -47,11 +51,11 @@ or use a smaller writer model. Decide in Phase 2.
 
 | Box | CPU / GPU | RAM | Role |
 |---|---|---|---|
-| nvideablackwell | Ryzen 7 7800X3D / RTX 5070 Ti 16 GB | 32 GB | primary voice + GPU tests |
-| halo | Ryzen AI Max (Strix Halo) / Radeon 8060S | 64 GB | dev box, CPU-only voice test |
-| beelink64gb | Ryzen 7 255 / Radeon 780M | 48 GB | spare |
-| r7 | Ryzen 7 8745HS / Radeon 780M | 32 GB | low-end AMD check |
-| r9-machine | Ryzen 9 7940HS / Radeon 780M | 26 GB | spare |
+| the GPU test PC | Ryzen 7 7800X3D / RTX 5070 Ti 16 GB | 32 GB | primary voice + GPU tests |
+| dev PC | Ryzen AI Max (Strix Halo) / Radeon 8060S | 64 GB | dev box, CPU-only voice test |
+| spare PC 1 | Ryzen 7 255 / Radeon 780M | 48 GB | spare |
+| spare PC 2 | Ryzen 7 8745HS / Radeon 780M | 32 GB | low-end AMD check |
+| spare PC 3 | Ryzen 9 7940HS / Radeon 780M | 26 GB | spare |
 
 ## 3. Stack
 
@@ -92,7 +96,7 @@ Each phase ends only when its "done when" is shown, not claimed.
 
 ### Phase 0 — Repo and baseline (S)
 - Create `scottconverse/civiccast-brief`: README (scope, family, target machine), Apache-2.0, `.gitignore`, CI with docs-only filter, this plan as PLAN.md.
-- On nvideablackwell: confirm PyTorch sees the GPU, record driver and CUDA versions.
+- On the GPU test PC: confirm PyTorch sees the GPU, record driver and CUDA versions.
 - Run TownRecord's tests and one Longmont capture to learn what works today.
 - Done when: the repo exists, the GPU check passes, and a written note lists what TownRecord does and does not do today.
 
@@ -177,8 +181,8 @@ Each phase ends only when its "done when" is shown, not claimed.
 
 ## 9. First three actions
 1. Create the repo (Phase 0).
-2. Run the GPU check on nvideablackwell.
-3. Install Kokoro and Dia2 in a scratch folder on nvideablackwell and render the test script (Phase 1 start).
+2. Run the GPU check on the GPU test PC.
+3. Install Kokoro and Dia2 in a scratch folder on the GPU test PC and render the test script (Phase 1 start).
 
 ## 10. News-site expansion (Scott, 2026-11-08)
 

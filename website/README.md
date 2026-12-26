@@ -5,7 +5,7 @@ by `.github/workflows/pages.yml` on every push to `main` that changes `website/`
 
 Plain HTML and CSS. No build step and no JavaScript.
 
-The page describes version 1.1.1. The code is the source of truth: the podcast hosts are
+The page describes version 1.2.0. The code is the source of truth: the podcast hosts are
 Pat and Alex, and the weekly voice chain is Gemini Flash TTS, then Gemini Flash-Lite TTS,
 then LFM3 locally on the CPU. Dia2 is an optional engine for an NVIDIA GPU.
 
@@ -13,7 +13,7 @@ then LFM3 locally on the CPU. Dia2 is an optional engine for an NVIDIA GPU.
 - `styles.css` holds the colors, fonts and layout. The colors and fonts match the
   published city site (`src/civiccast_brief/site/static/site.css`).
 - `assets/fonts/` holds the self-hosted fonts and their SIL Open Font License files.
-- `assets/shots/` holds the screenshots: the live Longmont site and a local test desk.
+- `assets/shots/` holds the screenshots: the live Longmont site, and a local test desk with sample stories.
 
 ## Run it locally
 

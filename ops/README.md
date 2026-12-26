@@ -10,6 +10,8 @@ Longmont's is `weekly-real`) with:
 
 - `cities\<city>\` — the city settings from `ops/cities/<city>/` (city, roster, rosters, sources).
 - `desk.db` — the editor desk. Nothing reaches a site unless it is published there.
+- `weekly-<city>.ps1` — the city's own copy of `weekly-city.ps1`, which its scheduled task runs. The
+  desk reads the site's addresses, bucket, project and voices from it, so restart the desk after a change.
 - `runs\` — meeting work folders. `live\` — episodes, media, the built site and run logs.
 
 The desk, runs and live folders are data, not code, and are not in this repository.
@@ -28,6 +30,12 @@ The desk, runs and live folders are data, not code, and are not in this reposito
   city's site from what is already published, without a weekly run. It uses the same
   `--audio-engine gemini --audio-fallback-engine lfm3`; add no `--diarize` because it runs no
   meeting.
+- `register-desk-hub.ps1 [-Repo] [-Cities] [-AccountsDb] [-Port]` — point the existing logon task
+  `CivicCast Brief desk` at one desk for all the city folders, without a console window, and restart
+  it. The task must already exist; the script does not make it. The desk never starts these cities'
+  weekly runs.
+- `register-status-task.ps1` — start the [status dashboard](../docs/status-dashboard.md) at logon.
+- `backup-brief.ps1` — the nightly backup ([below](#nightly-backup)).
 - `live-check.ps1 -Cities <json file> -Out <home folder> [-Repo <checkout>] [-NoDeploy]` — check
   that every city's newest run reached its site, show one Windows notification when a city did
   not, then rebuild the home page with `--count-live` and deploy it to Pages
@@ -50,10 +58,17 @@ minutes (the wrapper uploads and deploys after that line); a stitching error lin
 A later hand deploy that put every local item on the site makes a killed run OK. A city with no log
 is skipped. It exits 0 when every city is OK and 1 otherwise.
 
+`build_english_words.py` rebuilds the word list the name check uses. A developer runs it, not the
+weekly jobs.
+
+A press on the desk updates a live site too: about 30 seconds later the desk runs
+`python -m civiccast_brief.station publish cloudflare` for that city. It does so only on the computer
+that has the city's enabled weekly task, and takes turns with the weekly run through `publish.lock`.
+
 `stage.ps1 -Tier Dev|Test -City <city>` runs a change on a copy of a city before the live sites;
 see [../docs/staging.md](../docs/staging.md).
 
-Both read the Cloudflare deploy token from Windows Credential Manager
+The scripts that deploy, and the desk, read the Cloudflare deploy token from Windows Credential Manager
 (`CivicCastBrief/cloudflare-deploy`) and the account ID from the user environment variable
 `CIVICCAST_CF_ACCOUNT_ID`. Neither is stored here.
 
@@ -79,7 +94,8 @@ staff contact details; the city setup writes it again.
    city's `live\logs`. Read both the weekly and deploy exit codes. A deploy can succeed after
    a partial weekly run because it can still serve existing published items.
 2. For a failed meeting, read its `verify-report.json`, `script-report.txt`, and the matching
-   desk item. A failed recap window names its time range. Run the same configuration and date
+   desk item. The findings of the check against the record are in `story-check.json` and
+   `script-check.json`. A failed recap window names its time range. Run the same configuration and date
    window after correcting the cause so the run can use its cached captions and complete recap
    windows. Keep `weekly-state.json` in the work folder.
 3. For a published episode whose audio or site build failed, verify the voice and ffmpeg
@@ -90,7 +106,8 @@ staff contact details; the city setup writes it again.
    the new episode page and audio enclosure. If a public result differs immediately after a
    deploy, compare the deployment-specific Pages URL with the custom domain and check again.
 5. When the last published item is withdrawn, the publisher rebuilds an existing site.
-   Check that the home page loads, the old item URL is gone, and search and the feed are empty.
+   Check that the home page loads, the old item URL goes to the home page, and search and the feed
+   are empty.
    A city that has never built a site still waits for its first published item.
 
 ## Speaker model cache
@@ -172,7 +189,9 @@ copy kept at `C:\dev\civiccast-brief-scratch\backup\backup-brief.ps1`.
 - Only one backup runs at a time. A second one started meanwhile does nothing and ends with exit
   code 1; the first one writes the result.
 - It runs under PowerShell 7 and under Windows PowerShell 5.1.
-- `-DryRun` shows what it would do; `-Source` and `-Dest` point it somewhere else for a test.
+- `-DryRun` shows what it would do; `-Source` and `-Dest` point it somewhere else. Give the status
+  page the same folder as `-Dest` with `--backups`; its own default is `F:\CivicCast-Brief-backups`.
+- After an update of the program, copy the new `backup-brief.ps1` over the copy the task runs.
 
 For a standalone desk installed in `%LOCALAPPDATA%\CivicCastBrief\app`, also back up
 `Documents\CivicCast Brief` while the desk and its weekly job are closed. It contains the desk

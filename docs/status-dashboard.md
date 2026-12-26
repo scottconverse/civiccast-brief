@@ -1,7 +1,7 @@
 # Status dashboard
 
 The status dashboard is a local, read-only mission-control page for CivicCast Brief. Leave it
-open full-screen on `blackwell-5070ti` and it shows what the eight city jobs are doing, what needs
+open full-screen on the run PC and it shows what the eight city jobs are doing, what needs
 attention, and the key operating numbers.
 
 ## Start it
@@ -21,11 +21,18 @@ Open <http://127.0.0.1:8770/>. The defaults are `--port 8770`, `--host 127.0.0.1
 same command with no options uses the production paths. The page is not authenticated; keep the
 default loopback bind unless you intentionally want to expose it on another interface with
 `--host`. On the default bind it answers only to `127.0.0.1`, `localhost` and the names in the
-environment variable `CIVICCAST_DESK_HOSTS`.
+environment variable `CIVICCAST_DESK_HOSTS`. Started on another address with `--host`, it answers to
+any name.
+
+`--backups` must be the folder the nightly backup writes to. `ops/backup-brief.ps1` writes to
+`D:\CivicCast-Brief-backups` unless it is given `-Dest`, so give both the same folder.
+
+The page is made for the PC that runs the eight Colorado sites: the city names and the disks it
+watches (C: and F:) are fixed in the code.
 
 For a console-free manual run, use `.venv\Scripts\pythonw.exe` with the same arguments.
 
-## Register the logon task (do not run during setup)
+## Register the logon task
 
 `ops/register-status-task.ps1` registers a per-user scheduled task named **CivicCast Brief
 status** at logon. It runs `pythonw.exe` from the repository's virtual environment, starts when
@@ -35,7 +42,7 @@ a failure. A companion task, **CivicCast Brief status page**, opens an Edge app 
 start first. Both tasks run interactively as the signed-in user with limited rights; no password
 is stored.
 
-Run this from an ordinary PowerShell window when you want to install or replace the tasks:
+The installer does not run this script. Run it from an ordinary PowerShell window when you want to install or replace the tasks:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\ops\register-status-task.ps1
@@ -93,7 +100,7 @@ than claiming a problem, a missing folder, or an unavailable run.
 - **Activity timeline**: the last seven days of runs, deploys, and backups plotted on a horizontal
   timeline, plus the next seven days of enabled scheduled city runs, desk, and backup tasks.
 - **Machine**: current total CPU, RAM, GPU utilization, VRAM, GPU temperature, and C:/F: free
-  space, with 24-hour sparklines. The GPU is shared with TownCompute, so the dashboard shows total
+  space, with 24-hour sparklines. Other programs can use the same GPU, so the dashboard shows total
   machine use and does not attribute GPU use to CivicCast.
 - **Model usage**: calls, input/output tokens, and model seconds per provider and model for today,
   seven days, and thirty days, parsed from the city logs. It also shows the thirty-day Claude
@@ -156,9 +163,8 @@ reads the read-only token from Windows Credential Manager target
 6. Create the token and copy it once. Do not save it in a file, repository, command history, log,
    or chat message.
 
-The dashboard queries the existing D1 database
-`a239de37-4415-4950-85bc-c159cf7dbaf6`. That ID is built into the collector; do not put it in the
-API token or in `CIVICCAST_CF_ACCOUNT_ID`.
+The ID of the sign-up Worker's D1 database is built into the collector; do not put it in the API token
+or in `CIVICCAST_CF_ACCOUNT_ID`.
 
 ### 2. Save the token in Windows Credential Manager
 

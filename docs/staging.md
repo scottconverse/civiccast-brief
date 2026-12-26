@@ -132,10 +132,11 @@ The checks live in `ops\stage-lib.ps1` and are tested in `tests\test_stage_scrip
 outbound calls while it works:
 
 - fetches the city's records, captions and media from its public portals;
-- calls the writer model through the local Ollama address (`127.0.0.1:11434`);
+- calls the writer models: Ollama at its local address (`127.0.0.1:11434`), which sends a `-cloud`
+  model's text to Ollama's cloud, and Claude through the `claude` CLI;
 - calls Gemini TTS when the Gemini engine is selected (Dev with `-RealVoice`, and Test);
-- lets the article step run its agent, which is told to use the supplied material only
-  and to send no email or message;
+- lets the article step run its agent, which works only in its run folder, has no web or MCP
+  tools, and is told to use the supplied material only and to send no email or message;
 - downloads site stills.
 
 Upload and deploy are not part of `weekly run`; they are the two steps in

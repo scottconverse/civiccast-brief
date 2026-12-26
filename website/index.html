@@ -33,7 +33,7 @@
       <a href="#status">Status</a>
       <a href="https://github.com/scottconverse/civiccast-brief/blob/main/docs/user-manual.md">Manual</a>
       <a class="gh" href="https://github.com/scottconverse/civiccast-brief">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.2.06 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
         GitHub
       </a>
     </nav>
@@ -43,7 +43,7 @@
 <main id="main">
   <section class="hero" id="top">
     <div class="wrap">
-      <p class="eyebrow"><span class="dot" aria-hidden="true"></span>Version 1.1.1 · open source · Windows 11</p>
+      <p class="eyebrow"><span class="dot" aria-hidden="true"></span>Version 1.2.0 · open source · Windows 11</p>
       <h1>What did your city government <em>just do?</em></h1>
       <p class="lede">Read what your city decided, hear the meeting in a two-host podcast, and follow the evidence.
         CivicCast Brief turns public recordings and city documents into cited reporting, with links to the video timestamp or document page.</p>
@@ -71,7 +71,7 @@
         <li><b>Cited to the second</b><span>Each paragraph links to its moment in the meeting video, or to the packet page it came from.</span></li>
         <li><b>Named only from records</b><span>A speaker gets a name only when a city record prints it. Everyone else stays unknown.</span></li>
         <li><b>Voices that keep working</b><span>Weekly episodes use Gemini Flash TTS, then Flash-Lite, then LFM3 on the CPU. Dia2 can run on a Windows PC with an NVIDIA GPU.</span></li>
-        <li><b>A real city, every week</b><span>Longmont, Colorado runs on it now, from meeting video to published site.</span></li>
+        <li><b>Real cities, every week</b><span>Eight Colorado communities run on it now, from meeting video to published site.</span></li>
       </ul>
     </div>
   </section>
@@ -85,7 +85,7 @@
           packet of hundreds of pages and minutes that come out weeks later. Most towns no longer have a reporter in the room.</p>
         <ul class="problem-list">
           <li><span class="n">1</span><p><strong>Summaries you can check.</strong>A recap is only useful if a reader can see where each sentence came from.</p></li>
-          <li><span class="n">2</span><p><strong>No made-up facts.</strong>A claim, number or name that is not in the meeting's own words or documents is dropped.</p></li>
+          <li><span class="n">2</span><p><strong>No made-up facts.</strong>The checks look for each claim, number and name in the meeting's own words and documents. What they cannot find is cut, or the story is held.</p></li>
           <li><span class="n">3</span><p><strong>Cheap enough for one town.</strong>A static site, a feed and audio made on one Windows PC, with a local CPU voice as the backup.</p></li>
         </ul>
       </div>
@@ -166,8 +166,8 @@
       </ol>
       <ol class="steps steps-2" start="5" style="counter-reset: s 4">
         <li><h3>Write</h3><p>A news story and a two-host podcast script, both written from the recap.</p></li>
-        <li><h3>Check</h3><p>A checker compares every sentence to the record and drops what it cannot find.</p></li>
-        <li><h3>Desk</h3><p>In automatic mode, passing items can publish. Failed checks appear in the editor's Problems list.</p></li>
+        <li><h3>Check</h3><p>A separate model check reads every line of the story and script beside the record and must copy the words that prove it. What it cannot prove is cut, or the story is held.</p></li>
+        <li><h3>Desk</h3><p>In automatic mode, passing items can publish. A stopped story is on the desk with the reason.</p></li>
         <li><h3>Publish</h3><p>Audio with chapters, the static site and the feed, deployed to your host.</p></li>
       </ol>
     </div>
@@ -186,12 +186,12 @@
         <article class="cap">
           <div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg></div>
           <h3>A checker for every draft</h3>
-          <p>Checks compare the recap, story and podcast script with the source record. Editors can open the citations and inspect flagged drafts in the desk.</p>
+          <p>Code checks numbers, names and votes. Then a separate model check, always DeepSeek, reads each line against the captions, documents and votes. Claude normally writes the story; when DeepSeek wrote the text, the same model checks it in a separate call. Checks can miss a mistake, so every citation stays open to editors and readers.</p>
         </article>
         <article class="cap">
           <div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 14h5"/></svg></div>
           <h3>An editor desk in the browser</h3>
-          <p>Sign-in, a control room with Problems and What went out, Edit, Unpublish, Kill and Redraft. A failed item never publishes by itself.</p>
+          <p>One list of the stories that need you, for all your cities. Read a story in place, then Publish, Hold or Kill it. The desk updates the site about 30 seconds later. A failed item never publishes by itself.</p>
         </article>
         <article class="cap">
           <div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M8 7v4M16 7v4M4 10v1M20 10v1"/><path d="M8 21h8"/></svg></div>
@@ -236,18 +236,19 @@
         <div class="screen flip">
           <div class="copy">
             <h3>The editor desk</h3>
-            <p>The control room shows what needs a person, and what already went out.</p>
+            <p>A new install's desk opens on Today: the stories that need a person, and why each one stopped.</p>
             <ul>
-              <li><b>Problems</b>: items that failed a check or still wait for review.</li>
-              <li><b>What went out</b>: everything published, with Edit, Unpublish and Kill.</li>
+              <li><b>Read</b> opens the story in the list. <b>Publish</b>, <b>Hold</b> and <b>Kill</b> are beside it, for one story or many.</li>
+              <li><b>Held</b>, <b>Killed</b> and <b>Published</b> list the rest, with Unpublish for what is out.</li>
+              <li>A press updates the public site, and the desk says when the story is on or off it.</li>
               <li>Every desk page needs a signed-in editor.</li>
             </ul>
           </div>
           <figure class="browser">
             <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>editor desk · 127.0.0.1</span></div>
-            <img src="assets/shots/desk-control-room.webp" width="1600" height="1000" loading="lazy"
-              alt="The CivicCast Brief editor desk control room, with six items under Problems and one auto-published story under What went out.">
-            <figcaption>A local test desk with Longmont meetings.</figcaption>
+            <img src="assets/shots/desk-today.webp" width="1600" height="1000" loading="lazy"
+              alt="The Today page of the CivicCast Brief editor desk: a list of stories waiting for review, each with its city, meeting, the reason it stopped, and Read, Publish, Hold and Kill buttons.">
+            <figcaption>A local test desk with sample stories.</figcaption>
           </figure>
         </div>
       </div>
@@ -264,7 +265,7 @@
         <div class="arch-scroll">
         <svg viewBox="0 0 1100 420" role="img" aria-labelledby="arch-t arch-d">
           <title id="arch-t">CivicCast Brief architecture</title>
-          <desc id="arch-d">Public records (meeting video and captions, agenda, packet and minutes, member lists) feed the weekly run. The weekly run makes a transcript with speakers, a recap, and a story and podcast script, using a writing model through claude -p or Ollama. Checks pass items to the editor desk. Published items get audio from Gemini TTS or a local voice engine, a static site and feed, and are deployed to Cloudflare Pages and R2 or any folder, where readers and podcast apps reach them.</desc>
+          <desc id="arch-d">Public records (meeting video and captions, agenda, packet and minutes, member lists) feed the weekly run. The weekly run makes a transcript with speakers, a recap, and a story and podcast script, using a writing model through claude -p or Ollama. Code and a separate model check test each line, and items go to the editor desk. Published items get audio from Gemini TTS or a local voice engine, a static site and feed, and are deployed to Cloudflare Pages and R2 or any folder, where readers and podcast apps reach them.</desc>
           <defs>
             <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
             <marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-k" d="M0 0L10 5L0 10z"/></marker>
@@ -301,12 +302,12 @@
           <path class="ln" d="M426 190C440 190 440 130 450 130" stroke-dasharray="4 4" marker-end="url(#a)"/>
 
           <rect class="box-p" x="452" y="170" width="296" height="56" rx="10"/>
-          <text class="t" x="468" y="194">Checks</text><text class="s" x="468" y="213">a claim not in the record is dropped</text>
+          <text class="t" x="468" y="194">Checks</text><text class="s" x="468" y="213">code, then a model check, line by line</text>
           <path class="ln-k" d="M517 136V168" marker-end="url(#ak)"/>
           <path class="ln-k" d="M678 136V168" marker-end="url(#ak)"/>
 
           <rect class="box-s" x="452" y="270" width="296" height="64" rx="10"/>
-          <text class="t" x="468" y="296">Editor desk</text><text class="s" x="468" y="317">passed: published · failed: Problems list</text>
+          <text class="t" x="468" y="296">Editor desk</text><text class="s" x="468" y="317">passed: published · failed: held or waiting</text>
           <path class="ln-k" d="M600 226V268" marker-end="url(#ak)"/>
 
           <rect class="box" x="276" y="270" width="150" height="64" rx="10"/>
@@ -332,8 +333,8 @@
         </div>
       </div>
       <div class="arch-notes">
-        <p><b>Python 3.12 with uv.</b> One package with a command per step: city, meeting, script, article, review, audio, site, weekly and station.</p>
-        <p><b>No API key.</b> Claude is called through <code>claude -p</code> on a subscription; other bodies can use any model in Ollama.</p>
+        <p><b>Python 3.12 with uv.</b> One package with a command per step: city, meeting, script, article, review, audio, site, weekly, station and status.</p>
+        <p><b>No API key for writing.</b> Claude is called through <code>claude -p</code> on a subscription; other bodies can use any model in Ollama. When Claude is at its limit or signed out, DeepSeek takes over through Ollama. Gemini audio needs a Google key.</p>
         <p>Read the <a href="https://github.com/scottconverse/civiccast-brief/blob/main/docs/technical-guide.md">technical guide</a> for the pipeline, the editor desk and the station with a PC worker.</p>
       </div>
     </div>
@@ -345,11 +346,11 @@
         <p class="kicker">Quick start</p>
         <h2>Install it on a Windows PC.</h2>
         <ol>
-          <li><p><b>Install.</b> Download and run the signed <code>CivicCastBrief-Setup-1.1.1.exe</code>
-            from the <a href="https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.1/CivicCastBrief-Setup-1.1.1.exe">signed Setup download</a>.
+          <li><p><b>Install.</b> Download and run the signed <code>CivicCastBrief-Setup-1.2.0.exe</code>
+            from the <a href="https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/CivicCastBrief-Setup-1.2.0.exe">signed Setup download</a>.
             It installs uv, Python packages, ffmpeg and yt-dlp for your user, with no administrator rights.
             For the script installer, download and unpack
-            <a href="https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.1/civiccast-brief-install-v1.1.1.zip"><code>civiccast-brief-install-v1.1.1.zip</code></a>
+            <a href="https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/civiccast-brief-install-v1.2.0.zip"><code>civiccast-brief-install-v1.2.0.zip</code></a>
             and run <code>install.cmd</code>.
             The one-line command below does the same from the newest code on <code>main</code>.</p></li>
           <li><p><b>Open the desk.</b> Choose <b>CivicCast Brief desk</b> from the Start menu or run
@@ -361,8 +362,8 @@
           <b>You need</b>
           <ul>
             <li>Windows 11 and Google Chrome</li>
-            <li>Ollama, signed in to an Ollama account, for the default writing model, which runs in Ollama's cloud</li>
-            <li>Claude Code, signed in to a Claude subscription, for the weekly stories and City Council</li>
+            <li>Ollama, signed in to an Ollama account, for the default writing model and the model check, which run in Ollama's cloud</li>
+            <li>Claude Code, signed in to a Claude subscription, version 2.1.259 or later, for the weekly stories and City Council</li>
             <li>A Gemini API key, or the local LFM3 model, for audio; Gemini sends the script to Google</li>
             <li>An NVIDIA GPU only if you choose the Dia2 voice engine</li>
           </ul>
@@ -377,7 +378,7 @@
 <span class="c"># 2. Open the editor desk</span>
 <span class="p">&gt; </span>&amp; "$env:LOCALAPPDATA\CivicCastBrief\app\desk.cmd"
 
-<span class="c"># 4. Run the week for your city</span>
+<span class="c"># 3. Run the week for your city</span>
 <span class="p">&gt; </span>python -m civiccast_brief.weekly run --city cities/yourcity `
     --work runs/weekly --db desk.db --episodes site-in `
     --media media --site-out site `
@@ -423,17 +424,19 @@
   <section class="band alt" id="status">
     <div class="wrap">
       <p class="kicker">Status</p>
-      <h2>What's available in version 1.1.</h2>
-      <p class="intro"><a href="https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.1">Version 1.1.1 release notes and downloads</a>.</p>
-      <p>The November 16 Lyons story, feed and corrected audio are available.</p>
+      <h2>What's available in version 1.2.</h2>
+      <p class="intro"><a href="https://github.com/scottconverse/civiccast-brief/releases/tag/v1.2.0">Version 1.2.0 release notes and downloads</a>.</p>
       <div class="status">
         <div class="col yes">
           <h3>Works today</h3>
           <ul>
             <li>Live reporting sites and podcast feeds for eight Colorado communities.</li>
-            <li>The editor desk with sign-in, auto-publish that holds failed items, Unpublish, Kill and Redraft.</li>
+            <li>One editor desk for all cities, with sign-in, auto-publish that stops failed items, and Publish, Hold, Kill, Unpublish and Redraft.</li>
+            <li>The site follows the desk: an update starts about 30 seconds after a press.</li>
+            <li>A separate model check of every line of a story and its audio script against the record.</li>
+            <li>A nightly backup and a local status page for the PC that runs the cities.</li>
             <li>A weekly run that can resume completed work and report failures for follow-up.</li>
-            <li>Signed Windows Setup tested for clean installation, a seeded upgrade and uninstall.</li>
+            <li>Signed Windows Setup for your user, with no administrator rights.</li>
             <li>Tests on Windows and Ubuntu for every code change.</li>
           </ul>
         </div>
@@ -441,7 +444,7 @@
           <h3>Not yet</h3>
           <ul>
             <li>No Apple Podcasts or Spotify listing. You can subscribe using the RSS address.</li>
-            <li>Email sign-up code exists but is not connected to a sending account, and is not on the Longmont site.</li>
+            <li>Email sign-up works in a small test, but it is not offered on any city site yet. The running Worker sends through Cloudflare, which delivers only to addresses verified in its account; public sending needs a paid Workers plan or Brevo.</li>
             <li>The Hostinger guide has not been run on a Linux server.</li>
             <li>Built and tested for Windows. The Dia2 voice engine needs an NVIDIA GPU; the weekly voice runs on Gemini or LFM3 on the CPU.</li>
             <li>One meeting at a time: no beats, opinion pieces or records requests.</li>
@@ -465,7 +468,7 @@
         <a href="https://github.com/scottconverse/civiccast-brief/blob/main/docs/set-up-a-city.md"><b>Set up a city</b><span>Connect sources and test a meeting.</span></a>
         <a href="https://github.com/scottconverse/civiccast-brief/blob/main/ops/README.md"><b>Technical operations</b><span>Schedules, hosting, backups and recovery.</span></a>
         <a href="https://github.com/scottconverse/civiccast-brief/blob/main/docs/technical-guide.md"><b>Technical guide</b><span>Architecture and how evidence becomes a brief.</span></a>
-        <a href="https://github.com/scottconverse/civiccast-brief/blob/main/docs/release-1.0-acceptance.md"><b>Release acceptance</b><span>Installer and live-city verification.</span></a>
+        <a href="https://github.com/scottconverse/civiccast-brief/blob/main/docs/release-1.0-acceptance.md"><b>1.0 release acceptance</b><span>The installer and live-city checks made for 1.0.0.</span></a>
       </div>
     </div>
   </section>
