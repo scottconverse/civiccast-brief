@@ -124,6 +124,7 @@ REDO_DIR = "redo"
 PUBLISH_KEYS = (
     "built",
     "built_from",
+    "lost_episodes",
     "names",
     "story_missing",
     "story_from",
@@ -1921,11 +1922,16 @@ def _drop_unpublished_stories(
 
 
 def _take_story_out(state: State, path: Path, meeting_id: str) -> bool:
-    """Remove the copy of its story from an episode's file. Whether it had one that can be read."""
-    if not _carries_story(path):
+    """Remove the copy of its story from an episode's file. Whether it had one. A damaged file has
+    none to remove: the site cannot use it either."""
+    try:
+        episode = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
         return False
-    episode = json.loads(path.read_text(encoding="utf-8"))
-    del episode["article"]
+    except OSError as exc:
+        raise StepFailed(f"{path.name} cannot be read now, so its story stays: {exc}") from exc
+    if not isinstance(episode, dict) or not episode.pop("article", None):
+        return False
     text = json.dumps(episode, indent=2, ensure_ascii=False) + "\n"
     path.write_text(text, encoding="utf-8", newline="\n")
     state.data["story_from"].pop(meeting_id, None)
@@ -1961,12 +1967,28 @@ def _roundup_story_changed(state: State, built_file: Path, story: dict[str, Any]
         return False
 
 
-def _published_time(built_file: Path, otherwise: str) -> str:
-    """When a built episode was first published, so giving it a new story does not re-date it."""
+def _published_time(copies: Iterable[Path], otherwise: str) -> str:
+    """When a built episode was first published, from the first of its files that says so, so
+    building it again does not re-date it. A date the site cannot use is not kept."""
+    for path in copies:
+        try:
+            published = json.loads(path.read_text(encoding="utf-8"))["published"]
+            if datetime.fromisoformat(published).tzinfo is not None:
+                return str(published)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            continue
+    return otherwise
+
+
+def _damaged(built_file: Path) -> bool:
+    """Whether a built episode's file is cut off or garbled. One that cannot be read now is not:
+    nothing says its content is bad."""
     try:
-        return str(json.loads(built_file.read_text(encoding="utf-8"))["published"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return otherwise
+        return not isinstance(json.loads(built_file.read_text(encoding="utf-8")), dict)
+    except OSError:
+        return False
+    except (ValueError, RecursionError):
+        return True
 
 
 def in_build(state: State, site: Site, kind: str, meeting_id: str) -> str | None:
@@ -1984,7 +2006,8 @@ def in_build(state: State, site: Site, kind: str, meeting_id: str) -> str | None
     if name is None or not (site.episodes / f"{name}.json").is_file():
         return None
     if kind == "episode":
-        return data.get("built_from", {}).get(meeting_id)
+        lost = meeting_id in data.get("lost_episodes", [])
+        return None if lost else data.get("built_from", {}).get(meeting_id)
     if not _carries_story(site.episodes / f"{name}.json"):
         return None
     return data.get("story_from", {}).get(meeting_id) or ""
@@ -2027,6 +2050,8 @@ def publish(
     built: dict[str, str] = state.data.setdefault("built", {})
     #: The desk content each built episode was built from, so a redraft is built again.
     built_from: dict[str, str | None] = state.data.setdefault("built_from", {})
+    #: Meetings whose episode file the last site build could not use.
+    state.data.setdefault("lost_episodes", [])
     #: Meetings whose episode went on the site without its published story, because assemble
     #: failed with it. Every run tries the story again until one attaches it.
     story_missing: list[str] = state.data.setdefault("story_missing", [])
@@ -2076,13 +2101,17 @@ def publish(
         if meta.get("kind") != "episode":
             continue
         built_file = site.episodes / f"{built.get(meeting_id)}.json"
-        unchanged = (
+        same_text = (
             meeting_id in built
             and built_from.get(meeting_id) == meta.get("content_hash")
             # A file shared with another meeting of the day may hold that meeting, and a file
             # under the old id must move to its own: both are built again.
             and not _needs_new_id(built, ids, meeting_id)
             and built_file.is_file()
+        )
+        # A file the site could not use, or a garbled one, is built again from the same text.
+        unchanged = (
+            same_text and meeting_id not in state.data["lost_episodes"] and not _damaged(built_file)
         )
         story_wanted = meeting_id in articles and (
             meeting_id in story_missing
@@ -2135,6 +2164,7 @@ def publish(
                         "audio",
                     )
             out = folder / "episode.json"
+            first = _published_time((built_file, out), published) if same_text else published
             argv = [
                 "assemble",
                 "--item", str(path),
@@ -2143,7 +2173,7 @@ def publish(
                 "--audio", str(audio),
                 "--media-base-url", site.media_base_url,
                 "--city", site.slug,
-                "--published", _published_time(built_file, published) if unchanged else published,
+                "--published", first,
                 "--out", str(out),
             ]  # fmt: skip
             if meeting_id in ids:
@@ -2230,9 +2260,9 @@ def _drop_left_out(
     """Name each story the site build could not use, and remove its file, or its copy in the
     episode's: the state then says it is not on the site, the desk says why, and the next publish
     builds it again. When the episode's page still shows an older version, the line says that."""
-    if not left_out.is_file():
-        return []
-    said: dict[str, str] = json.loads(left_out.read_text(encoding="utf-8"))
+    said: dict[str, str] = {}
+    if left_out.is_file():
+        said = json.loads(left_out.read_text(encoding="utf-8"))
     log = _name_lost_episodes(site, state, said)
     for _, meta in items:
         meeting_id = str(meta.get("meeting_id"))
@@ -2252,8 +2282,7 @@ def _drop_left_out(
                 f"could not use the new one: {why}"
             )
         log.append((f"{meeting_id}: {line}", True))
-    if log:
-        state.save()
+    state.save()
     return log
 
 
@@ -2261,23 +2290,25 @@ def _name_lost_episodes(
     site: Site, state: State, said: Mapping[str, str]
 ) -> list[tuple[str, bool]]:
     """Name each episode file the site build could not use, as a failure: its page is gone. The
-    state then no longer says the episode is on the site, so the desk says why it is not, and
-    every publish builds the file again. The file itself stays, so a run that cannot build it
-    again reports it again."""
+    state keeps which ones, so the desk says why an episode is not on the site, and the next
+    publish builds the file again. The file itself stays, for its publish date, and so that a run
+    that cannot build it again reports it again."""
     log: list[tuple[str, bool]] = []
     built: dict[str, str] = state.data["built"]
+    lost: list[str] = []
     for key, why in said.items():
         if not key.startswith(EPISODES_KEY):
             continue
         file = key.removeprefix(EPISODES_KEY)
         owners = [meeting_id for meeting_id, name in built.items() if f"{name}.json" == file]
         for meeting_id in owners:
-            state.data["built_from"].pop(meeting_id, None)
+            lost.append(meeting_id)
             # The copy of the story on that page went with it.
             _take_story_out(state, site.episodes / file, meeting_id)
             log.append((f"{meeting_id}: its episode is not on the site: {why}", True))
         if not owners:
             log.append((f"{file}: this episode is not on the site: {why}", True))
+    state.data["lost_episodes"] = lost
     return log
 
 

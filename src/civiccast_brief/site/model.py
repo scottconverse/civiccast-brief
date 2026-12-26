@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import time
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -30,6 +31,9 @@ ROSTER_FILE = "roster.json"
 STORIES_DIR = "stories"
 #: How an episode file that cannot be used is named in ``excluded``: this, then the file's name.
 EPISODES_KEY = "episodes/"
+#: A file another program holds or is still writing is read again after this long, this many times.
+READ_TRIES = 5
+READ_WAIT_S = 0.2
 #: The longest id the site accepts: an episode and a story id is a public address and a media key.
 SLUG_MAX_LENGTH = 80
 #: The most characters of a claim's text and of its quote.
@@ -405,7 +409,8 @@ def load_site_input(directory: Path) -> SiteInput:
     approved are returned in ``excluded`` and are not in ``episodes``. A file that cannot be used
     costs only its own page: ``excluded`` has an episode's as "episodes/<file>", a story's as
     "stories/<file>", and a story inside an episode's file as "<file>", with why. When that leaves
-    no page at all it is an InputError, so a fault in every file cannot empty a site.
+    no page at all it is an InputError, so a fault in every file cannot empty a site. So is a file
+    that cannot be read at this moment (_read_json).
     """
     if not directory.is_dir():
         raise InputError([f"{directory}: not a directory"])
@@ -557,10 +562,27 @@ def _load_story(path: Path, problems: list[str]) -> Story | None:
     )
 
 
+def _read_json(path: Path) -> Any:
+    """The JSON in a file. One that Windows will not let us read says nothing about its content,
+    so it stops the build: the site stays as it is, and no good page leaves it."""
+    for attempt in range(1, READ_TRIES + 1):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            if attempt < READ_TRIES:
+                time.sleep(READ_WAIT_S)
+            elif isinstance(exc, OSError):
+                why = f"{path}: cannot be read now, so nothing was built ({exc})"
+                raise InputError([why]) from exc
+            else:
+                raise
+    raise AssertionError("unreachable")
+
+
 def _read_object(path: Path, problems: list[str]) -> dict[str, Any] | None:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError) as exc:
+        data = _read_json(path)
+    except UnicodeDecodeError as exc:
         problems.append(f"{path}: cannot read ({exc})")
         return None
     except json.JSONDecodeError as exc:

@@ -145,6 +145,36 @@ def test_a_size_that_is_no_number_costs_that_episode_only(episodes_dir: Path) ->
     assert _left_out(episodes_dir, path.name)[1] == "bytes must be a number"
 
 
+@pytest.mark.parametrize("name", ["ep-2026-10-06-example-sample.json", "stories/one.json"])
+@pytest.mark.parametrize("fails", [2, 10_000])
+def test_a_file_that_cannot_be_read_now_is_tried_again_and_then_stops_the_build(
+    episodes_dir: Path, monkeypatch, name: str, fails: int
+) -> None:
+    """A lock is not bad content: leaving the file out would take a good page off the site."""
+    from civiccast_brief.site import model
+
+    path = episodes_dir / name
+    if not path.is_file():
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+    real, tries = Path.read_text, []
+
+    def read_text(self, *args, **kwargs):
+        if self == path:
+            tries.append(1)
+            if len(tries) <= fails:
+                raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(model, "READ_WAIT_S", 0)
+    if fails == 2:
+        assert len(load_site_input(episodes_dir).episodes) == 2
+        return
+    with pytest.raises(InputError, match="cannot be read now, so nothing was built"):
+        load_site_input(episodes_dir)
+
+
 def test_a_site_with_no_usable_episode_or_story_is_refused_not_emptied(episodes_dir: Path) -> None:
     for path in episodes_dir.glob("ep-*.json"):
         path.write_text("{not json", encoding="utf-8")

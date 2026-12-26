@@ -398,6 +398,68 @@ def test_an_episode_the_site_cannot_use_is_a_failure_and_is_built_again(
     assert W.in_build(state, site, "article", meeting) == "a1"
 
 
+@pytest.mark.parametrize("damage", ["{half", None])
+def test_an_episode_built_again_keeps_the_date_it_was_first_published(desk, monkeypatch, damage):
+    """With a new date it would come back as a new episode in the feed."""
+    desk.meeting(EPISODE)
+    desk.publish(("episode", EPISODE, "h1"))
+    publish_site(desk.settings, desk.steps(), "2026-01-01T10:00:00-07:00")
+    page = desk.settings.site.episodes / f"ep-{W.slug(EPISODE)}.json"
+    if damage:
+        page.write_text(damage, encoding="utf-8")
+    with monkeypatch.context() as patch:
+        _leave_out(desk, patch, **{f"episodes/{page.name}": "script is required"})
+        desk.run()
+    built = len(desk.assembled)
+    assert desk.run().failed == 0
+    assert len(desk.assembled) == built + 1
+    assert desk.episode_file(EPISODE)["published"] == "2026-01-01T10:00:00-07:00"
+    desk.run()
+    assert len(desk.assembled) == built + 1  # a good page is left as built
+
+    desk.publish(("episode", EPISODE, "h2"))
+    desk.run()
+    assert desk.episode_file(EPISODE)["published"] == "2026-12-21T10:00:00-07:00"
+
+
+def test_a_date_no_site_can_use_is_not_kept(desk):
+    desk.meeting(EPISODE)
+    desk.publish(("episode", EPISODE, "h1"))
+    desk.run()
+    state = desk.state()
+    state["lost_episodes"] = [EPISODE]
+    (desk.work / STATE_NAME).write_text(json.dumps(state), encoding="utf-8")
+    for file in (
+        desk.settings.site.episodes / f"ep-{W.slug(EPISODE)}.json",
+        desk.work / W.slug(EPISODE) / "episode.json",
+    ):
+        file.write_text(json.dumps({"id": "x", "published": "soon"}), encoding="utf-8")
+    desk.run()
+    assert desk.episode_file(EPISODE)["published"] == "2026-12-21T10:00:00-07:00"
+
+
+def test_a_killed_story_in_a_file_that_cannot_be_read_stops_the_update(desk, monkeypatch):
+    desk.meeting(EPISODE)
+    desk.publish(("episode", EPISODE, "h1"), ("article", EPISODE, "a1"))
+    desk.run()
+    page = desk.settings.site.episodes / f"ep-{W.slug(EPISODE)}.json"
+    real = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        if self == page:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    desk.publish(("episode", EPISODE, "h1"))
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", read_text)
+        report = desk.run()
+    assert not report.site_built
+    assert "cannot be read" in report.problems[0]
+    assert desk.run().site_built
+    assert "article" not in desk.episode_file(EPISODE)
+
+
 def test_a_left_out_page_that_no_item_owns_is_reported_too(desk, monkeypatch):
     desk.meeting(EPISODE)
     desk.publish(("episode", EPISODE, "h1"))
