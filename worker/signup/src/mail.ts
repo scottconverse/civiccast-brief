@@ -98,3 +98,28 @@ export function episodeMail(city: CityConfig, item: FeedItem, unsubscribeUrl: st
   );
   return { subject, text, html };
 }
+
+/**
+ * The send_email codes that say the mail was not taken, for a reason that can pass. Not here:
+ * E_DELIVERY_FAILED and E_INTERNAL_SERVER_ERROR, which do not say what happened to the mail.
+ * developers.cloudflare.com/email-service/api/send-emails/workers-api (read December 25, 2026).
+ */
+const REFUSALS = new Set([
+  "E_RATE_LIMIT_EXCEEDED",
+  "E_DAILY_LIMIT_EXCEEDED",
+  "E_EMAIL_SENDING_NOT_READY",
+  "E_SENDER_DOMAIN_NOT_AVAILABLE",
+  "E_RECIPIENT_NOT_ALLOWED",
+]);
+
+/**
+ * Whether the mail service clearly refused a mail, so trying again cannot send it twice.
+ * A timeout, a server error or a missing answer says nothing: the mail may have gone out.
+ */
+export function wasRefused(error: unknown): boolean {
+  const { status, code } = error as { status?: number; code?: string };
+  return (
+    (typeof status === "number" && status >= 400 && status < 500 && status !== 408) ||
+    REFUSALS.has(code ?? "")
+  );
+}

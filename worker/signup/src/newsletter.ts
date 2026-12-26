@@ -2,6 +2,7 @@
 import type { AppEnv, CityConfig } from "./env";
 import { open, signToken } from "./crypto";
 import { escapeHtml } from "./html";
+import { wasRefused } from "./mail";
 import { LIMITS, type SenderReport } from "./app";
 
 export interface NewsletterIssue {
@@ -79,17 +80,15 @@ export async function runNewsletterSender(
         .bind(issue.id, slug, issue.publish_at, LIMITS.maxAttempts, LIMITS.maxSendsPerRun - attempted)
         .all<{id: string; email_sealed: string}>();
       for (const recipient of recipients.results) {
+        // The claim asks for consent again: the reader may have unsubscribed since the selection.
         const claimed = await env.DB.prepare(`INSERT INTO newsletter_deliveries (city, issue_id, subscription_id, status, attempts, at)
-          VALUES (?, ?, ?, 'sending', 1, ?) ON CONFLICT (city, issue_id, subscription_id) DO UPDATE SET
+          SELECT ?, ?, id, 'sending', 1, ? FROM subscriptions WHERE id = ? AND status = 'confirmed' AND purpose = 'newsletter'
+          ON CONFLICT (city, issue_id, subscription_id) DO UPDATE SET
           status = 'sending', attempts = newsletter_deliveries.attempts + 1, at = excluded.at
           WHERE newsletter_deliveries.status = 'failed' AND newsletter_deliveries.attempts < ?`)
-          .bind(slug, issue.id, recipient.id, now, LIMITS.maxAttempts).run();
+          .bind(slug, issue.id, now, recipient.id, LIMITS.maxAttempts).run();
         if (!claimed.meta.changes) continue;
         attempted++;
-        // Honor a withdrawal of consent between selection and claiming.
-        const active = await env.DB.prepare("SELECT id FROM subscriptions WHERE id = ? AND status = 'confirmed' AND purpose = 'newsletter'")
-          .bind(recipient.id).first();
-        if (!active) continue;
         let acceptedMessageId: string | null = null;
         try {
           const to = await open(env.EMAIL_KEY, recipient.email_sealed, recipient.id);
@@ -110,10 +109,7 @@ export async function runNewsletterSender(
         } catch (error) {
           // A transport timeout, missing acknowledgement or post-send DB failure is ambiguous.
           // Preserve the sending claim for reconciliation instead of risking a duplicate.
-          const rejection = error as {status?: number; code?: string};
-          const explicitlyRejected = !acceptedMessageId && (
-            (typeof rejection.status === "number" && rejection.status >= 400 && rejection.status < 500 && rejection.status !== 408) ||
-            ["E_RATE_LIMIT_EXCEEDED", "E_RECIPIENT_NOT_ALLOWED"].includes(rejection.code ?? ""));
+          const explicitlyRejected = !acceptedMessageId && wasRefused(error);
           await env.DB.prepare("UPDATE newsletter_deliveries SET status = ?, message_id = ?, error = ? WHERE city = ? AND issue_id = ? AND subscription_id = ?")
             .bind(explicitlyRejected ? "failed" : "sending", acceptedMessageId,
               explicitlyRejected ? "delivery rejected" : "delivery ambiguous; operator reconciliation required", slug, issue.id, recipient.id).run();

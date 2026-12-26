@@ -35,7 +35,7 @@ from typing import Final
 from civiccast_brief.speech.windows_process import hidden_process_kwargs, kill_owned_tree
 
 #: The wrangler the repo's worker pins (worker/signup/package.json).
-WRANGLER_VERSION: Final = "4.158.0"
+WRANGLER_VERSION: Final = "4.177.0"
 TOKEN_CREDENTIAL: Final = "CivicCastBrief/cloudflare-deploy"
 #: Where the city scripts read the account id when wrangler's own variable is not set.
 ACCOUNT_ENV: Final = "CIVICCAST_CF_ACCOUNT_ID"
@@ -239,13 +239,27 @@ def _clean(text: str, token: str | None) -> str:
     return text.replace(token, "****") if token else text
 
 
+def _inside(folder: Path, path: Path) -> bool:
+    """Whether a path is below a folder once ``..`` and links are followed."""
+    return folder.resolve() in path.resolve().parents
+
+
+def _file_id(path: Path) -> tuple[int, int]:
+    """The same for two names of one file."""
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino
+
+
 def sync_folder(source: Path, out: Path, say: Callable[[str], None], what: str) -> None:
-    """Make ``out`` hold ``source``'s files; remove only files an earlier sync wrote."""
+    """Make ``out`` hold ``source``'s files; remove only files an earlier sync wrote.
+
+    The file list lies in ``out``, where others may write, and a folder in ``out`` can be a link.
+    So no name is written or removed unless it really is a place inside ``out``."""
     out.mkdir(parents=True, exist_ok=True)
     manifest = out / MANIFEST
     try:
-        before = set(json.loads(manifest.read_text(encoding="utf-8")))
-    except (OSError, ValueError):
+        before = {str(name) for name in json.loads(manifest.read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError):
         before = set()
     now: set[str] = set()
     copied = 0
@@ -255,6 +269,8 @@ def sync_folder(source: Path, out: Path, say: Callable[[str], None], what: str) 
             continue
         now.add(name)
         target = out / name
+        if not _inside(out, target):
+            raise DeployError(f"{what}: {target} leads outside {out}; nothing is copied there")
         same_size = target.is_file() and target.stat().st_size == path.stat().st_size
         if same_size and md5(target) == md5(path):
             continue
@@ -262,12 +278,18 @@ def sync_folder(source: Path, out: Path, say: Callable[[str], None], what: str) 
         shutil.copyfile(path, target)
         copied += 1
     removed = 0
+    # Where letter case does not count, an old name can be the very file just written.
+    kept = {_file_id(out / name) for name in now}
     for name in sorted(before - now):
         gone = out / name
-        if gone.is_file():
+        if gone.is_file() and _inside(out, gone) and _file_id(gone) not in kept:
             gone.unlink()
             removed += 1
-    manifest.write_text(json.dumps(sorted(now), indent=1), encoding="utf-8")
+    # The list is replaced, not written into, so a link in its place is not followed.
+    fresh = out / f"{MANIFEST}.new"
+    fresh.unlink(missing_ok=True)
+    fresh.write_text(json.dumps(sorted(now), indent=1), encoding="utf-8")
+    fresh.replace(manifest)
     say(f"{what}: {copied} file(s) copied, {removed} removed, into {out}")
 
 

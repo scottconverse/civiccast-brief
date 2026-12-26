@@ -5,7 +5,7 @@
 #
 # What it does, in order:
 #   1. Gets the code (when run without a copy) into %LOCALAPPDATA%\CivicCastBrief\app.
-#   2. Installs uv when it is missing (Astral's own installer, for this user only).
+#   2. Installs uv when it is missing (one fixed version, checked against its SHA-256), for this user only.
 #   3. Installs the Python packages with uv; uv brings Python 3.12 itself when the machine has none.
 #   4. Installs ffmpeg when it is missing (winget when there is one, else the gyan.dev build,
 #      checked against its published SHA-256), for this user only.
@@ -38,6 +38,9 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is many times slo
 
 $Repo = 'scottconverse/civiccast-brief'
 $WriterModel = 'deepseek-v4.1-flash:1214-cloud'
+# A new uv version needs its own checksum, from the .sha256 file beside the zip.
+$UvZip = 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip'
+$UvSha256 = '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'
 $FfmpegZip = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
 $ToolsDir = Join-Path $env:LOCALAPPDATA 'CivicCastBrief'
 $script:Missing = @()
@@ -68,6 +71,93 @@ function Add-UserPath([string]$dir) {
 function Invoke-Checked([string]$what, [scriptblock]$block) {
     & $block
     if ($LASTEXITCODE -ne 0) { throw "$what failed with exit code $LASTEXITCODE" }
+}
+
+# The SHA-256 of a file. Get-FileHash is not there when Windows PowerShell is started from
+# PowerShell 7, which hands it a module path of its own.
+function Get-Sha256([string]$path) {
+    $stream = [IO.File]::OpenRead($path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-' }
+    finally { $sha.Dispose(); $stream.Dispose() }
+}
+
+# Download one file, and keep it only when its SHA-256 is the expected one.
+function Get-CheckedFile([string]$what, [string]$uri, [string]$file, [string]$want) {
+    Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $file
+    $got = Get-Sha256 $file
+    if ($got -ne $want) {
+        Remove-Item -LiteralPath $file
+        throw "the $what download does not match its published SHA-256 ($got, expected $want)"
+    }
+}
+
+# Replace the code in $app with the code in $from. $app holds a list of the files an install put
+# there, each with its SHA-256. Only such a file that is still the same is deleted. What the user
+# added or changed is never deleted: when it is in the way it goes to a folder beside $app, and so
+# does an install from before that list. Nothing is deleted or written through a link.
+function Install-Code([string]$from, [string]$app) {
+    $app = [IO.Path]::GetFullPath($app).TrimEnd('\')
+    $from = (Get-Item -LiteralPath $from).FullName
+    $list = Join-Path $app '.installed-files.txt'
+    $aside = "$app-before-$(Get-Date -Format yyyyMMdd-HHmmss)"
+    while (Test-Path -LiteralPath $aside) { $aside += 'x' }
+    function Test-Link([string]$path) {
+        return [bool]((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)
+    }
+    function Move-Aside([string]$name) {
+        $kept = Join-Path $aside $name
+        New-Item -ItemType Directory -Force (Split-Path $kept) | Out-Null
+        Move-Item -LiteralPath (Join-Path $app $name) -Destination $kept
+    }
+    # The first part of a path in $app that is a link, or a file where a folder is needed; or nothing.
+    function Get-Block([string]$name) {
+        $part = ''
+        foreach ($piece in (Split-Path $name) -split '\\' | Where-Object { $_ }) {
+            $part = if ($part) { Join-Path $part $piece } else { $piece }
+            $path = Join-Path $app $part
+            if (-not (Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue)) { return }
+            if ((Test-Link $path) -or (Test-Path -LiteralPath $path -PathType Leaf)) { return $part }
+        }
+    }
+    New-Item -ItemType Directory -Force $app | Out-Null
+    if ((Test-Path -LiteralPath $list) -and -not (Test-Link $list)) {
+        foreach ($line in Get-Content -LiteralPath $list -Encoding UTF8) {
+            $hash, $name = if ($line -match '^([0-9A-F]{64})  (.+)$') { $Matches[1], $Matches[2] } else { '', $line }
+            $old = [IO.Path]::GetFullPath((Join-Path $app $name))
+            if (-not $old.StartsWith("$app\")) { continue }
+            $name = $old.Substring($app.Length + 1)
+            if ((Get-Block $name) -or -not (Test-Path -LiteralPath $old -PathType Leaf) -or (Test-Link $old)) { continue }
+            # A list without checksums cannot say whether the user changed the file; the new code can.
+            $new = Join-Path $from $name
+            if (-not $hash -and (Test-Path -LiteralPath $new -PathType Leaf)) { $hash = Get-Sha256 $new }
+            if ((Get-Sha256 $old) -eq $hash) { Remove-Item -LiteralPath $old -Force }
+            else { Move-Aside $name }
+        }
+    } else {
+        $there = @(Get-ChildItem -LiteralPath $app -Force | Where-Object { $_.Name -ne '.venv' } | ForEach-Object { $_.Name })
+        $project = Join-Path $app 'pyproject.toml'
+        $isEarlier = (Test-Path -LiteralPath $project) -and ((Get-Content -LiteralPath $project -Raw) -match 'name = "civiccast-brief"')
+        if ($there -and -not $isEarlier) {
+            throw "$app already holds other files; pick an empty folder with -AppDir"
+        }
+        # pyproject.toml goes last: it shows a later run that this is an install, if this one is cut off.
+        $there | Sort-Object { $_ -eq 'pyproject.toml' } | ForEach-Object { Move-Aside $_ }
+    }
+    $names = @(Get-ChildItem -LiteralPath $from -Recurse -Force -File | ForEach-Object { $_.FullName.Substring($from.Length + 1) })
+    foreach ($name in $names) {
+        $block = Get-Block $name
+        if ($block) { Move-Aside $block }
+        elseif (Test-Path -LiteralPath (Join-Path $app $name)) { Move-Aside $name }
+    }
+    # The list goes in before the code, so a run that is cut off here can be run again. It replaces
+    # the old one whole, so it is not written through a link either.
+    $lines = $names | ForEach-Object { "$(Get-Sha256 (Join-Path $from $_))  $_" }
+    if (Test-Path -LiteralPath "$list.new") { Remove-Item -LiteralPath "$list.new" -Force }
+    Set-Content -LiteralPath "$list.new" -Value $lines -Encoding UTF8
+    Move-Item -LiteralPath "$list.new" -Destination $list -Force
+    Get-ChildItem -LiteralPath $from -Force | Copy-Item -Destination $app -Recurse -Force
+    if (Test-Path -LiteralPath $aside) { Note "files you added or changed that were in the way, or an older install, are now in $aside; delete that folder when you do not need them" }
 }
 
 $steps = @(
@@ -101,16 +191,7 @@ if ($here -and (Test-Path (Join-Path $here 'pyproject.toml'))) {
     if (Test-Path $unpack) { Remove-Item -Recurse -Force $unpack }
     Expand-Archive -Path $zip -DestinationPath $unpack
     $top = Get-ChildItem $unpack -Directory | Select-Object -First 1
-    New-Item -ItemType Directory -Force $AppDir | Out-Null
-    # Only an empty folder, or an earlier install, is cleared. Anything else is left alone.
-    $earlier = Join-Path $AppDir 'pyproject.toml'
-    $isEarlier = (Test-Path $earlier) -and ((Get-Content $earlier -Raw) -match 'name = "civiccast-brief"')
-    if (-not $isEarlier -and (Get-ChildItem $AppDir -Force | Where-Object { $_.Name -ne '.venv' })) {
-        throw "$AppDir already holds other files; pick an empty folder with -AppDir"
-    }
-    # The code is replaced; the Python environment (.venv) is kept so a reinstall is quick.
-    Get-ChildItem $AppDir -Force | Where-Object { $_.Name -ne '.venv' } | Remove-Item -Recurse -Force
-    Get-ChildItem $top.FullName -Force | Move-Item -Destination $AppDir
+    Install-Code $top.FullName $AppDir
     Remove-Item -Recurse -Force $unpack, $zip
     Ok "code in $AppDir"
 }
@@ -119,14 +200,14 @@ if ($here -and (Test-Path (Join-Path $here 'pyproject.toml'))) {
 Step $steps[1]
 Update-SessionPath
 if (-not (Have 'uv')) {
-    Note "installing uv for this user (https://astral.sh/uv)"
-    # Astral's installer runs in its own PowerShell, so an exit inside it cannot end this script.
-    $uvSetup = Join-Path $env:TEMP 'uv-install.ps1'
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://astral.sh/uv/install.ps1' -OutFile $uvSetup
-    Invoke-Checked 'the uv installer' { powershell -NoProfile -ExecutionPolicy Bypass -File $uvSetup }
-    Remove-Item $uvSetup
+    Note "installing uv for this user from $UvZip"
+    $zip = Join-Path $env:TEMP 'civiccast-brief-uv.zip'
+    Get-CheckedFile 'uv' $UvZip $zip $UvSha256
+    $uvBin = Join-Path $env:USERPROFILE '.local\bin'
+    Expand-Archive -Path $zip -DestinationPath $uvBin -Force
+    Remove-Item $zip
     Update-SessionPath
-    Add-UserPath (Join-Path $env:USERPROFILE '.local\bin')
+    Add-UserPath $uvBin
 }
 if (-not (Have 'uv')) { throw 'uv is still not on PATH after installing it' }
 Ok "uv $((uv --version) -replace '^uv ', '')"
@@ -158,10 +239,8 @@ if (-not ((Have 'ffmpeg') -and (Have 'ffprobe'))) {
     if (-not $installed) {
         Note "downloading ffmpeg from $FfmpegZip"
         $zip = Join-Path $env:TEMP 'ffmpeg-release-essentials.zip'
-        Invoke-WebRequest -UseBasicParsing -Uri $FfmpegZip -OutFile $zip
-        $want = ((Invoke-WebRequest -UseBasicParsing -Uri "$FfmpegZip.sha256").Content | Out-String).Trim().Split()[0].ToLower()
-        $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-        if ($got -ne $want) { Remove-Item $zip; throw "the ffmpeg download does not match its published SHA-256 ($got, expected $want)" }
+        $want = ((Invoke-WebRequest -UseBasicParsing -Uri "$FfmpegZip.sha256").Content | Out-String).Trim().Split()[0]
+        Get-CheckedFile 'ffmpeg' $FfmpegZip $zip $want
         $dest = Join-Path $ToolsDir 'ffmpeg'
         if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
         Expand-Archive -Path $zip -DestinationPath $dest
@@ -214,10 +293,10 @@ $lines = @(
     'if exist "%WORK%\city\city.json" goto singlecity',
     'goto multicities',
     ':singlecity',
-    "`"$python`" -m civiccast_brief.review serve --db `"%WORK%\desk.db`" --city `"%WORK%\city`"",
+    "`"%~dp0.venv\Scripts\python.exe`" -m civiccast_brief.review serve --db `"%WORK%\desk.db`" --city `"%WORK%\city`"",
     'goto done',
     ':multicities',
-    "`"$python`" -m civiccast_brief.review serve --db `"%WORK%\desk.db`" --cities `"%WORK%\cities`"",
+    "`"%~dp0.venv\Scripts\python.exe`" -m civiccast_brief.review serve --db `"%WORK%\desk.db`" --cities `"%WORK%\cities`"",
     ':done'
 )
 Set-Content -Path $launcher -Value $lines -Encoding ascii

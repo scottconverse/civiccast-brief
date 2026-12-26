@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+from calendar import month_name
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import cache
@@ -63,8 +64,8 @@ from civiccast_brief.script.writer import (
 MAX_LINE_WORDS = 45
 #: The longest chapter title the script writer is asked for.
 MAX_TITLE_CHARS = 45
-#: "O'Brien" and "D'Angelo" are one name each.
-_NAME_RE = re.compile(r"\b[A-Z](?:'[A-Z])?[A-Za-z]+(?:'[A-Za-z]+)?\b")
+#: "O'Brien" and "D'Angelo" are one name each. The end of a spelled-out plural ("A-T-Bs") is none.
+_NAME_RE = re.compile(r"\b(?!(?<=[A-Z]-)[A-Z]s\b)[A-Z](?:'[A-Z])?[A-Za-z]+(?:'[A-Za-z]+)?\b")
 _WORD_RE = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
 _DIGIT_RE = re.compile(r"\d")
 _SPOKEN_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?")
@@ -1012,38 +1013,98 @@ def _roster_name_words(roster: Roster | None, cited_texts: list[str]) -> set[str
 _LOOSE_TOKEN_RE = re.compile(r"[a-z0-9]+(?:'[a-z0-9]+)?")
 
 
-def _loose_token(word: str) -> str:
-    """A word's loose form for matching a name across case, a possessive and a plural."""
+@cache
+def _loose_forms(word: str) -> frozenset[str]:
+    """A word and what it is a plural of, without a possessive: "ordinances" and "ordinance".
+
+    "es" goes only where English adds it ("businesses"), so "Jones" is not a form of "Jon"."""
     word = word.lower().replace("’", "'").removesuffix("'s")
+    forms = {word}
     if len(word) > 3 and word.endswith("ies"):
-        return word[:-3] + "y"
-    if len(word) > 2 and word.endswith("es"):
-        return word[:-2]
+        forms.add(word[:-3] + "y")
+    if len(word) > 3 and word.endswith(("ses", "xes", "zes", "ches", "shes", "oes")):
+        forms.add(word[:-2])
     if len(word) > 1 and word.endswith("s") and not word.endswith("ss"):
-        return word[:-1]
-    return word
+        forms.add(word[:-1])
+    return frozenset(forms)
 
 
 def _loose_phrase_in(phrase: str, texts: list[str]) -> bool:
     """Whether ``phrase`` appears in any of ``texts`` as whole words, ignoring case, a
     possessive and a plural ("Business" in the claim's "businesses", "Boulder's" in "Boulder")."""
-    needle = [_loose_token(word) for word in _LOOSE_TOKEN_RE.findall(phrase)]
+    needle = [_loose_forms(word) for word in _LOOSE_TOKEN_RE.findall(phrase.lower())]
     if not needle:
         return False
     for text in texts:
-        hay = [_loose_token(word) for word in _LOOSE_TOKEN_RE.findall(text)]
+        hay = [_loose_forms(word) for word in _LOOSE_TOKEN_RE.findall(text.lower())]
         for start in range(len(hay) - len(needle) + 1):
-            if hay[start : start + len(needle)] == needle:
+            if all(map(frozenset.__and__, needle, hay[start : start + len(needle)])):
                 return True
     return False
+
+
+_MONTHS = tuple(name.lower() for name in month_name)
+#: The captions print a spoken "3/15/27" as one number: "continued to a date certain of 31527".
+_RUN_TOGETHER_DATE_RE = re.compile(r"\bdate(?: certain)?(?: of)? (\d{5,6})\b", re.IGNORECASE)
+
+
+def _run_together_dates(text: str) -> set[str]:
+    """The month, day and year of each such date, when it can be read in one way only."""
+    out: set[str] = set()
+    for digits in _RUN_TOGETHER_DATE_RE.findall(text):
+        month_day, year = digits[:-2], "20" + digits[-2:]
+        splits = [(int(month_day[:n]), int(month_day[n:])) for n in (1, 2)]
+        dates = [(m, d) for m, d in splits if 1 <= m <= 12 and 1 <= d <= 31]
+        if len(dates) == 1:
+            ((month, day),) = dates
+            out |= {_MONTHS[month], str(day), year}
+    return out
+
+
+#: What stands before a place, and not before a person who says or does something.
+_PLACE_BEFORE_RE = re.compile(r"\b(?:at|in|near|along)\s+$", re.IGNORECASE)
+_THE_BEFORE_RE = re.compile(r"\bthe\s+$", re.IGNORECASE)
+
+
+def _is_compound(word: str) -> bool:
+    """Whether a word is two ordinary words in one ("Bikeway"), and no name the word list has."""
+    word = word.lower()
+    ordinary, proper = _english_words()
+    return word not in proper and any(
+        word[:cut] in ordinary and word[cut:] in ordinary for cut in range(3, len(word) - 2)
+    )
+
+
+def _is_topic_word(text: str, word: re.Match[str], topics: list[str], people: People) -> bool:
+    """Whether a capitalised word is one a cited topic uses for a thing or a place.
+
+    Lyons, Dec 7 2026: the topics "Seward preapplication" (a street) and "Neighbor concerns on
+    Bikeway" hold words their claims do not. A topic can name a person too, so the word counts
+    only where the topic prints it in lower case, or where the line uses it as a place ("At
+    Seward,") or a thing ("the Bikeway design"). "Seward said", "at Seward's request", "the
+    Seward family" and a roster member's name stay checked."""
+    name = word.group(0)
+    if people.match(name) is not None:
+        return False
+    ordinary_words = [" ".join(re.findall(r"\b[a-z][a-z'-]*", topic)) for topic in topics]
+    if name.lower() not in _english_words()[1] and _loose_phrase_in(name, ordinary_words):
+        return True
+    if name.endswith("'s") or re.match(r"\s+(?:[A-Z]|family\b)", text[word.end() :]):
+        return False
+    before = text[: word.start()]
+    used_as_thing = _THE_BEFORE_RE.search(before) and _is_compound(name)
+    return bool(
+        (_PLACE_BEFORE_RE.search(before) or used_as_thing) and _loose_phrase_in(name, topics)
+    )
 
 
 def _name_check_text(text: str, cited_texts: list[str], topics: list[str], people: People) -> str:
     """Blank the names a line is entitled to, so only ungrounded ones are checked.
 
-    Two kinds are removed:
+    Three kinds are removed:
     - a place, project or program label a cited topic supplies ("Green Business Breakfast"),
       which is not a record person: its own words may not print in the claim text;
+    - a single word a cited topic uses for a thing or a place (see :func:`_is_topic_word`);
     - any capitalised word already in a cited claim text in a different case, possessive or
       plural form ("Business" for "businesses", "Boulder's" for "Boulder").
     A person's name is never removed here unless the claim text itself carries it: the name
@@ -1064,7 +1125,8 @@ def _name_check_text(text: str, cited_texts: list[str], topics: list[str], peopl
 
     def _mask_cited(match: re.Match[str]) -> str:
         word = match.group(0)
-        return " " * len(word) if _loose_phrase_in(word, cited_texts) else word
+        known = _loose_phrase_in(word, cited_texts) or _is_topic_word(text, match, topics, people)
+        return " " * len(word) if known else word
 
     return _NAME_RE.sub(_mask_cited, text)
 
@@ -1125,13 +1187,14 @@ def _check_line(
     for claim in cited:
         allowed_numbers |= number_atoms(claim.topic)
     for text in cited_texts:
-        allowed_numbers |= _clock_atoms(text) | _spoken_one(text)
+        allowed_numbers |= _clock_atoms(text) | _spoken_one(text) | _run_together_dates(text)
     for missing in sorted(number_atoms(number_text) - allowed_numbers):
         issues.append(
             Issue(number, "error", "number", f"number {missing} is not in the cited claim(s)")
         )
     allowed_words = (
         _claim_words(cited_texts)
+        | set().union(*map(_run_together_dates, cited_texts))
         | SHOW_NAMES
         | _roster_name_words(roster, cited_texts)
         | set(_WORD_RE.findall(recap.city.lower()))

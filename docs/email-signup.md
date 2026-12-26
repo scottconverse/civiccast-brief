@@ -22,7 +22,33 @@ Episodes already in the feed when a city is first added are never emailed. A rea
 
 - 5 sign-ups an hour from one IP address.
 - 3 confirmation emails a day to one address.
-- Up to 25 episode emails per 15-minute run, and up to 3 tries per email.
+- Up to 25 episode emails per 15-minute run, and up to 3 tries per email that the mail service refused.
+- Each episode email goes out at most once per reader. The Worker records it as `sending` before it sends. If the run stops there, or the mail service gives no clear answer, the email may or may not have gone out, so it stays `sending` in `deliveries` and is not tried again.
+- An episode taken off the site is not mailed to the readers still waiting for it, and a corrected title goes out as corrected. While a city's feed cannot be read, its mail waits.
+
+## Emails that may or may not have gone out
+
+Every run writes a line that starts with `sender` to the Worker's log. `unsettled` in it is the
+number of episode emails that have been `sending` for over an hour. The Worker never tries these
+again by itself. To settle them, from `worker/signup`:
+
+1. List them:
+
+   ```bash
+   npx wrangler d1 execute civiccast-brief-signup --remote --command "SELECT city, guid, subscription_id, at, error FROM deliveries WHERE status = 'sending'"
+   ```
+
+2. Look in the mail service's own log (Brevo: Transactional, Logs; Cloudflare: Email Sending) for an
+   email with that episode's title at that time.
+3. If it went out, mark it sent. If it did not, mark it failed; the Worker then tries it again, up to
+   3 tries in all, while the episode is less than 7 days old. Use the values from step 1:
+
+   ```bash
+   npx wrangler d1 execute civiccast-brief-signup --remote --command "UPDATE deliveries SET status = 'sent' WHERE status = 'sending' AND guid = 'GUID' AND subscription_id = 'ID'"
+   ```
+
+   For the second case write `status = 'failed'`. If you cannot tell, mark it sent: one missed email is
+   better than two of the same.
 
 ## Set up a city
 
@@ -38,7 +64,7 @@ script, its endpoint and the font origin. Emails use inline styles only and carr
 
 ## Deploy
 
-From `worker/signup`:
+Apply the migrations before you deploy: the Worker sends no episode email until `0003_delivery_claims.sql` is in. From `worker/signup`:
 
 ```bash
 npm ci

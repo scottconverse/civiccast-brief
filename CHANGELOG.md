@@ -231,6 +231,37 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - Held has tabs (All, Did not run, Held, Old stories), and a list page shows up to 200 rows.
 - The story page's back button names the list the story belongs to.
 
+### Email, install and supply chain
+
+- Episode emails: each one is recorded before it is sent, so a run that stops halfway cannot send
+  it twice. If the mail service gives no clear answer, the email is not tried again. This needs the
+  new database step `0003_delivery_claims.sql` before the sign-up Worker is deployed.
+- An episode taken off the site is no longer mailed to readers still waiting for it, a corrected
+  title goes out as corrected, and mail waits while a city's feed cannot be read. A reader who
+  unsubscribes during a run gets nothing more from that run.
+- The sign-up form's size limit counts bytes, not characters.
+- Putting the site in a web folder never writes or deletes outside that folder, even when the file
+  list there was changed or a folder in it is a link to somewhere else.
+- The sign-up Worker's build tools and the `wrangler` used to deploy are updated (`wrangler` 4.177.0).
+  `npm audit` now finds no known problem; it found five.
+- A change to the story skill (`report-local-news/SKILL.md`) now starts the tests. Changes to
+  documents only still do not. Every GitHub action is fixed to one exact commit.
+- Installing again over an earlier copy no longer deletes files you put in the program folder. Only
+  files the installer put there, and you did not change, are replaced. A program file you changed, or
+  a file of yours in the way of the new code, is moved, not deleted. An install from before this change is moved to a folder
+  beside it, `app-before-<date>`, which you can delete.
+- The installer gets one fixed version of uv and checks it against its SHA-256. It no longer runs a
+  setup script from the web.
+- The script check no longer cuts a true line for a plain word it took for a name: "Ordinances" when
+  the source says "ordinance", a street or project the source's topic names ("At Seward", "the
+  Bikeway design"), or a date the captions ran together ("31527" for March 15, 2027). It also stops
+  accepting a wrong name whose first letter alone differs ("Seaver" for "Weaver").
+- The manual, README and product page now describe the desk as it is (Today, Held, Killed,
+  Published, Cities), say that the default writing model needs an Ollama account, and name the folder
+  the one-line install uses.
+- The desk starter works when the Windows user name has letters such as é. Its path to Python was
+  written with "?" in their place.
+
 ## 1.1.1 — 2026-12-07
 
 Upgrading with Setup now stops the running editor desk first, so the desk restarts on the new

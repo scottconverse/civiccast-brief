@@ -44,7 +44,8 @@ list before publishing a test item.
 - A Windows 11 PC. The program is built and tested on Windows.
 - Google Chrome (some city sites can only be read through it). The `browser` extra
   (installed by `install.ps1`) lets the program drive it.
-- Ollama for the default writing model, and Claude Code signed in to a Claude subscription for the
+- Ollama, signed in to an Ollama account, for the default writing model (it runs in Ollama's cloud,
+  so meeting text is sent there), and Claude Code signed in to a Claude subscription for the
   weekly story writer (the report-local-news skill runs the `claude` CLI).
 - For audio, one of:
   - a Gemini TTS API key (a Google API key kept in `GEMINI_API_KEY` or Windows Credential
@@ -84,7 +85,9 @@ commands are in [part 4](#4-technical-users).
 
 - A Windows 11 PC. The program is built and tested on Windows.
 - Google Chrome. Some city sites can only be read through it.
-- Ollama with the default writer model. This is the model that writes the recap and the script.
+- Ollama with the default writer model. This is the model that writes the recap and the script. It
+  runs in Ollama's cloud, so sign in once with `ollama signin`, then run
+  `ollama pull deepseek-v4.1-flash:1214-cloud`.
 - Claude Code, signed in to a Claude subscription. The weekly story writer runs the `claude` CLI.
 - A voice engine for audio: a Gemini API key, or LFM3 through `llama-tts` on the PC. Dia2 and
   Chatterbox run on a separate Windows PC with an NVIDIA GPU and are optional.
@@ -178,24 +181,30 @@ flowchart TD
 
 You do not need to know any code to edit. Everything here happens in the browser.
 
-### The desk's front page
+### Finding your way
 
-The front page is the control room:
+The desk that `desk.cmd` starts can hold several cities. The menu at the side has a page for each
+kind of story, with the number of stories on it:
 
-- **Problems**: what needs you. Items that failed their checks, items still waiting for review,
-  a decision the site does not show yet ("NOT off the site"), and (on a station) a weekly run
-  that failed.
-- **What went out**: everything published, each with **Edit**, **Unpublish** and **Kill**.
-- On a station, it also shows the last run, the next run and any publish waiting to go out,
-  with **Run now**.
+- **Today**: the front page. Every story in every city that was stopped for review, newest first,
+  each with the reason it stopped. Above the list, the desk names any story whose place on the site
+  is not what you decided ("The site does not show what you decided").
+- **Held**: stories set aside, in three groups: **Did not run**, **Held** and **Old stories**.
+- **Killed** and **Published**: what was stopped for good, and what went out.
+- **Cities**: each city with its counts, **Add a city** and **Set up**.
+- **Settings**: the desk's own settings.
 
-Below that, every item is listed, with a tab for each state.
+**Read** opens a story in the list, and its headline does the same. You can press **Publish**,
+**Hold** or **Kill** on one story, or tick several and use the buttons above the list. Held, Killed
+and Published can show one city only.
 
-Until the desk is set up, the front page also shows a **Set up your city** checklist above the
-list: the city, its sources, a check of those sources, the roster, the models and voices, a test
-run of one meeting, and the weekly schedule. Each step links to the page that does it and ticks
-when the step is really done, so there is nothing to dismiss; the panel goes away when every
-required step is done. Models and voices are marked optional.
+A city's own page, **Items**, shows what is **Waiting for you**, what is **Held**, **What went out**,
+and a list of all items with a tab for each state. Its **Control room** lists **Problems** and, on a
+station, the last and next weekly run. **Set up** *your city* lists the setup steps; each links to the
+page that does it and is ticked when the step is really done.
+
+A desk started for one city only (an install from before the desk held several) opens on that
+Items page and has no side menu.
 
 ### Items and their states
 
@@ -204,20 +213,21 @@ story). Each item is in one state:
 
 | State | Meaning | Reaches the site |
 |---|---|---|
-| review | waiting for an editor | no |
-| held | set aside | no |
-| killed | will not run until it is edited or redrafted | no |
-| published | out on the site | yes |
+| Waiting for review | waiting for an editor | no |
+| Held | set aside | no |
+| Killed | will not run until it is edited or redrafted | no |
+| Published | out on the site | yes |
 
 During an automatic weekly run, an item that passes its checks can publish. A failed check
-leaves the item in review and visible on **Problems**. Use **Test one meeting** or run the
+leaves the item in review, and it is on **Today** with the reason. Use **Test one meeting** or run the
 weekly command with `--review-only` to keep checked results in review for an editor.
 
 ### The buttons
 
 | Button | What it does |
 |---|---|
-| **Save** | Keeps your edits. A published item stays published, so your change goes out. Any other item goes back to review. |
+| **Edit** | Opens the text to change. |
+| **Save** | (while you edit) Keeps your edits. A published item stays published, so your change goes out. Any other item goes back to review. |
 | **Publish** | Puts the item out with its exact saved text, even when it failed its checks. The page shows what the check found before you press it. |
 | **Unpublish** | Holds a published item and takes it off the site. |
 | **Hold** | Sets an item aside before it is published. |
@@ -314,10 +324,10 @@ Each subfolder is one city, and each keeps its own city folder, items and weekly
 `<slug>` is the city's short web name (lowercase letters and digits, single hyphens). The
 desk's own `--db` holds only the accounts: signing in once covers every city.
 
-The home page lists the cities and has an **Add a city** form. Give the city's name and state;
+The **Cities** page lists the cities and has an **Add a city** form. Give the city's name and state;
 the desk makes its folders and opens its Find page with the name and state filled in. Nothing
 else is written into the city folder until you add sources there. On a city's pages, the header's
-**City:** links switch between cities, and **All cities** goes back to the list.
+**City:** links switch between cities, and **All cities** goes back to **Today**.
 
 `--cities` cannot be combined with `--city` or `--work`: each city in the folder has its own city
 folder and work folder. A desk started without `--cities` is a single-city desk, exactly as
@@ -545,7 +555,8 @@ downloaded. A meeting with neither captions nor media stops the run with that re
 A model pick is `provider:model`. `claude:<model>` runs `claude -p` on a Claude subscription
 (signed in with `claude` or `claude setup-token`); the program removes any `ANTHROPIC_API_KEY`
 from that process, so no API key is used. `ollama:<model>` runs through Ollama at
-`127.0.0.1:11434`. The five tasks are `recap`, `judge`, `article`, `script` and `roundup`. Out of
+`127.0.0.1:11434`. A name that ends in `-cloud` runs in Ollama's cloud and needs `ollama signin`; the
+meeting text goes there. A model you pulled without that ending runs on the PC. The five tasks are `recap`, `judge`, `article`, `script` and `roundup`. Out of
 the box City Council uses `claude:claude-opus-5-5` and every other body uses
 `ollama:deepseek-v4.1-flash:1214-cloud`.
 

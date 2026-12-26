@@ -51,12 +51,15 @@ powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/sco
 `pyproject.toml` together), the program installs inside that folder: the Python environment is its
 `.venv` and `desk.cmd` is written there. Run with no copy (the one-line command above), it
 downloads the code into `%LOCALAPPDATA%\CivicCastBrief\app` (`-AppDir` picks another folder),
-replaces the code already there and keeps its `.venv`. The desk's own data, `desk.db` and the
+replaces the code already there and keeps its `.venv`. Files you put in that folder yourself stay;
+one that is in the way of the new code, a program file you changed, and an install by version 1.1.1 or older, is moved to a folder
+named `app-before-<date>` beside it. The desk's own data, `desk.db` and the
 `city` folder, is in `Documents\CivicCast Brief`. When ffmpeg is not installed by winget, the
 script puts it in `%LOCALAPPDATA%\CivicCastBrief\ffmpeg`; yt-dlp goes to
 `%USERPROFILE%\.civiccast-brief\record\runtimes\yt-dlp`.
 
-The script installs uv, the Python
+The script installs uv (one fixed
+version, checked against its SHA-256), the Python
 packages (uv brings Python 3.12 when the machine has none), ffmpeg (with winget, or the gyan.dev
 build checked against its SHA-256) and yt-dlp. It then checks for Chrome and for Ollama with the
 writer model, lists what is still missing, and writes `desk.cmd`, which starts the editor desk
@@ -70,7 +73,7 @@ Brief, so nothing is installed for them. Add `-Diarize` for speaker diarization 
 | Python 3.12 and `uv` | everything | `uv sync` installs the project. |
 | `ffmpeg` on PATH | audio, Granicus audio | |
 | The `browser` extra (Playwright) | cities read in Chrome: Laserfiche WebLink and some city sites | `install.ps1` installs it. With a manual setup run `uv sync --extra browser`. Chrome itself must be installed. |
-| Ollama at `127.0.0.1:11434` with the writer model | recap, script | The default model is `deepseek-v4.1-flash:1214-cloud`. Pass `--model` to use another. City Council's built-in pick is `claude:claude-opus-5-5`, so a Claude sign-in is also needed for it. |
+| Ollama at `127.0.0.1:11434` with the writer model | recap, script | The default model is `deepseek-v4.1-flash:1214-cloud`. It runs in Ollama's cloud: sign in once with `ollama signin`, or its calls are refused. Pass `--model` to use another. City Council's built-in pick is `claude:claude-opus-5-5`, so a Claude sign-in is also needed for it. |
 | Claude Code, signed in to a Claude subscription | the weekly story (`article skill`) | The report-local-news skill runs the `claude` CLI. `article skill --model` picks the CLI model or alias (default `opus`). |
 | yt-dlp, installed by CivicCast Brief | YouTube capture | Run `python -m civiccast_brief tools --test-video <URL>` once, with any public YouTube meeting video that has captions. It installs yt-dlp into `~/.civiccast-brief/record/runtimes/yt-dlp` and makes it active only after it fetches that video's captions. Not needed for a Granicus city. |
 | The `diarize` extra and cached pyannote model | `--diarize` only | Prepare the model cache from the Windows account that runs the weekly job. Without diarization the run can still name speakers from the roll call and records. See [Speaker model cache](../ops/README.md#speaker-model-cache). |

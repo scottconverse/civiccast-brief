@@ -67,6 +67,25 @@ describe("subscribe", () => {
     expect(res.status).toBe(413);
   });
 
+  it("counts the bytes of a body, not its characters", async () => {
+    // 3,000 two-byte characters: under the limit as text, over it on the wire.
+    const body = new TextEncoder().encode(`email=a@example.org&city=longmont&pad=${"\u00e9".repeat(3000)}`);
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(body);
+        controller.close();
+      },
+    });
+    const request = new Request("https://signup.civiccastbrief.org/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", "CF-Connecting-IP": "203.0.113.5" },
+      body: stream,
+    });
+    expect(request.headers.get("Content-Length")).toBeNull();
+    expect((await handleFetch(request, h.env, T0)).status).toBe(413);
+    expect(h.sent).toHaveLength(0);
+  });
+
   it("limits one client to 5 sign-ups an hour", async () => {
     for (let i = 0; i < 5; i++) expect((await signUp(`r${i}@example.org`, T0 + i)).status).toBe(200);
     expect((await signUp("r6@example.org", T0 + 10)).status).toBe(429);

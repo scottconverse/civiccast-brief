@@ -7,20 +7,24 @@ export interface Harness {
   env: AppEnv;
   sent: OutgoingMail[];
   failWith: { code: string } | null;
+  /** Runs after each accepted mail, for what happens while a run is under way. */
+  onSent: ((mail: OutgoingMail) => Promise<void>) | null;
 }
 
 export async function harness(): Promise<Harness> {
   for (const t of ["subscriptions", "rate_hits", "feed_state", "feed_items", "deliveries", "newsletter_issues", "newsletter_deliveries"]) {
     await base.DB.prepare(`DELETE FROM ${t}`).run();
   }
-  const h: Harness = { env: base, sent: [], failWith: null };
+  const h: Harness = { env: base, sent: [], failWith: null, onSent: null };
   h.env = {
     ...base,
     EMAIL: {
       async send(m) {
         if (h.failWith) throw Object.assign(new Error("send failed"), h.failWith);
         h.sent.push(m);
-        return { messageId: `msg-${h.sent.length}` };
+        const messageId = `msg-${h.sent.length}`;
+        await h.onSent?.(m);
+        return { messageId };
       },
     },
   };

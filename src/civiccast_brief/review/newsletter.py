@@ -115,7 +115,7 @@ def render_issue(issue: dict, unsubscribe_url: str = "", *, now: datetime | None
     for index, item in enumerate(issue["items"]):
         parts.append(
             f'<article><p>{"Lead story" if index == 0 else "Also this week"}</p><h2><a href="{e(item["url"], quote=True)}">{e(item["title"])}</a></h2><p>{e(item["dek"])}</p><p>Evidence: '
-            + " Â· ".join(
+            + " · ".join(
                 f'<a href="{e(c["url"], quote=True)}">{e(c["label"])}</a>' for c in item["evidence"]
             )
             + "</p></article>"
