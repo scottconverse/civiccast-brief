@@ -11,14 +11,15 @@ and reported together, so one bad file does not hide the others.
 from __future__ import annotations
 
 import json
-import math
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, urlparse
 
 from civiccast_brief.site import directories
 from civiccast_brief.site.timecode import parse_seconds
@@ -290,6 +291,22 @@ class SiteInput:
     """Ids of stories whose meeting has an episode: the story's address redirects to it."""
 
 
+def _number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        return float(value)
+    except OverflowError:  # a whole number with hundreds of digits
+        return None
+
+
+def _parsed(value: str) -> ParseResult | None:
+    try:
+        return urlparse(value)
+    except ValueError:  # such as "https://[bad"
+        return None
+
+
 class _Checker:
     """Collects problems for one file while reading its fields."""
 
@@ -335,10 +352,11 @@ class _Checker:
         value = self.text(data, key, required=required, limit=2048)
         if not value:
             return None
-        if value.startswith("/") and not value.startswith("//"):
+        # A browser reads "/\\" as "//", which is another site.
+        if value.startswith("/") and not value.startswith(("//", "/\\")):
             return value
-        parsed = urlparse(value)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        parsed = _parsed(value)
+        if parsed is None or parsed.scheme not in ("http", "https") or not parsed.netloc:
             self.fail(key, "must be an http or https address, or a path starting with /")
             return None
         return value
@@ -347,8 +365,8 @@ class _Checker:
         value = self.text(data, key, required=False, limit=2048)
         if not value:
             return None
-        parsed = urlparse(value)
-        if parsed.scheme != "https" or not parsed.hostname:
+        parsed = _parsed(value)
+        if parsed is None or parsed.scheme != "https" or not parsed.hostname:
             self.fail(key, "must be an https address, such as https://signup.example.org/subscribe")
             return None
         return value
@@ -369,7 +387,9 @@ class _Checker:
             return None
         try:
             parsed = datetime.fromisoformat(value)
-        except ValueError:
+            if parsed.tzinfo is not None:
+                parsed.astimezone(UTC)  # the feed needs it; year 1 has none in some timezones
+        except (ValueError, OverflowError):
             self.fail(
                 key, "must be a date and time with a timezone, such as 2026-10-21T09:00:00-06:00"
             )
@@ -390,16 +410,14 @@ class _Checker:
             return None
 
     def number(self, data: dict[str, Any], key: str, *, positive: bool = True) -> float | None:
-        value = data.get(key)
-        # Python reads NaN and Infinity from JSON as numbers.
-        number = isinstance(value, int | float) and not isinstance(value, bool)
-        if not number or not math.isfinite(value):
+        value = _number(data.get(key))
+        if value is None:
             self.fail(key, "must be a number")
             return None
         if positive and value <= 0:
             self.fail(key, "must be greater than zero")
             return None
-        return float(value)
+        return value
 
 
 def load_site_input(directory: Path) -> SiteInput:
@@ -435,7 +453,7 @@ def load_site_input(directory: Path) -> SiteInput:
             continue
         name = f"{EPISODES_KEY}{path.name}"
         faults: list[str] = []
-        episode = _load_episode(path, faults, bad_stories)
+        episode = _checked(partial(_load_episode, path, faults, bad_stories), faults)
         if episode is None:
             said = (
                 fault.removeprefix(f"{path}: ").removeprefix(f"{path.name}: ") for fault in faults
@@ -498,6 +516,18 @@ def _merge_stories(
     return episodes, tuple(alone), tuple(sorted(merged))
 
 
+def _checked[T](load: Callable[[], T | None], problems: list[str]) -> T | None:
+    """What ``load`` made of one file. An error no check foresaw costs that file only, and is
+    named by its kind: it can be a fault of this program as well as of the file."""
+    try:
+        return load()
+    except InputError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported as the reason this file is left out
+        problems.append(f"the check of this file stopped with {type(exc).__name__}: {exc}")
+        return None
+
+
 def _load_stories(directory: Path, city: City, excluded: list[tuple[str, str]]) -> list[Story]:
     stories: list[Story] = []
     if not directory.is_dir():
@@ -506,7 +536,7 @@ def _load_stories(directory: Path, city: City, excluded: list[tuple[str, str]]) 
     for path in sorted(directory.glob("*.json")):
         name = f"{STORIES_DIR}/{path.name}"
         problems: list[str] = []
-        story = _load_story(path, problems)
+        story = _checked(partial(_load_story, path, problems), problems)
         if story is None:
             excluded.append((name, "; ".join(p.removeprefix(f"{name}: ") for p in problems)))
         elif story.id in seen:
@@ -567,7 +597,10 @@ def _read_json(path: Path) -> Any:
     so it stops the build: the site stays as it is, and no good page leaves it."""
     for attempt in range(1, READ_TRIES + 1):
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            # Python reads NaN, Infinity and half of a character pair, but no page can hold them.
+            json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8")
+            return data
         except (OSError, ValueError) as exc:
             if attempt < READ_TRIES:
                 time.sleep(READ_WAIT_S)
@@ -582,10 +615,12 @@ def _read_json(path: Path) -> Any:
 def _read_object(path: Path, problems: list[str]) -> dict[str, Any] | None:
     try:
         data = _read_json(path)
-    except UnicodeDecodeError as exc:
-        problems.append(f"{path}: cannot read ({exc})")
+    except InputError:
+        raise
+    except UnicodeError as exc:
+        problems.append(f"{path}: not good text ({exc})")
         return None
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         problems.append(f"{path}: not valid JSON ({exc})")
         return None
     if not isinstance(data, dict):
@@ -936,11 +971,11 @@ def _transcript(check: _Checker, data: dict[str, Any]) -> tuple[TranscriptLine, 
 
 
 def _start(check: _Checker, item: dict[str, Any], label: str) -> float | None:
-    value = item.get("start_s")
-    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+    value = _number(item.get("start_s"))
+    if value is None or value < 0:
         check.fail(f"{label}.start_s", "must be a number of seconds, 0 or more")
         return None
-    return float(value)
+    return value
 
 
 def _list(check: _Checker, data: dict[str, Any], key: str) -> list[Any]:

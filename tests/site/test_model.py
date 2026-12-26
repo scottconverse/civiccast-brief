@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -142,7 +143,96 @@ def test_a_size_that_is_no_number_costs_that_episode_only(episodes_dir: Path) ->
     data = _episode(path)
     data["audio"]["bytes"] = float("nan")
     _write(episodes_dir, path.name, data)
-    assert _left_out(episodes_dir, path.name)[1] == "bytes must be a number"
+    assert _left_out(episodes_dir, path.name)[1].endswith("not JSON compliant: nan)")
+
+
+def _set(data: dict, path: tuple, value: object) -> None:
+    for key in path[:-1]:
+        data = data[key]
+    data[path[-1]] = value
+
+
+CITE = ("article", "sections", 0, "paragraphs", 0, "cites", 0, "start_s")
+
+
+@pytest.mark.parametrize(
+    ("where", "value", "said"),
+    [
+        (("audio", "bytes"), 10**400, "bytes must be a number"),
+        (("audio", "bytes"), 10**5000, "not valid JSON"),
+        (CITE, float("nan"), "nan"),
+        (CITE, float("inf"), "inf"),
+        (("chapters", 0, "start"), float("nan"), "nan"),
+        (("chapters", 0, "start"), 10**400, "is outside one day"),
+        (("video_url",), "https://[bad", "video_url must be an http or https address"),
+        (("transcript", 0, "text"), "bad \ud800", "surrogates not allowed"),
+        (("headline",), "bad \ud800", "surrogates not allowed"),
+        (("published",), "0001-01-01T00:00:00+14:00", "published must be"),
+    ],
+    ids=lambda value: "" if isinstance(value, int) else None,
+)  # fmt: skip
+def test_a_value_no_page_can_show_costs_that_episode_only(
+    episodes_dir: Path, tmp_path: Path, where: tuple, value: object, said: str
+) -> None:
+    from civiccast_brief.site.build import build_site
+
+    path = episodes_dir / "ep-2026-10-20-example-council.json"
+    data = _episode(path)
+    _set(data, where, value)
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(0)
+    text = json.dumps(data)
+    sys.set_int_max_str_digits(limit)
+    path.write_text(text, encoding="utf-8")
+    report = build_site(episodes_dir, tmp_path / "site", "https://x.example.org")
+    assert said in dict(report.excluded)[f"episodes/{path.name}"]
+    assert report.episodes == 1
+
+
+def test_a_number_too_large_in_a_story_costs_the_story(episodes_dir: Path) -> None:
+    path = episodes_dir / "ep-2026-10-20-example-council.json"
+    data = _episode(path)
+    _set(data, CITE, 10**400)
+    _write(episodes_dir, path.name, data)
+    site = load_site_input(episodes_dir)
+    assert len(site.episodes) == 2
+    assert path.name in dict(site.excluded)
+
+
+@pytest.mark.parametrize("folder", ["", "stories"])
+def test_a_file_nested_too_deep_is_left_out(episodes_dir: Path, folder: str) -> None:
+    file = episodes_dir / folder / "ep-deep.json"
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("[" * 200_000, encoding="utf-8")
+    site = load_site_input(episodes_dir)
+    assert len(site.episodes) == 2
+    assert "RecursionError" in dict(site.excluded)[f"{folder or 'episodes'}/ep-deep.json"]
+
+
+def test_an_error_nobody_foresaw_is_named_by_its_kind(episodes_dir: Path, monkeypatch) -> None:
+    from civiccast_brief.site import model
+
+    real = model._script
+
+    def script(check, data):
+        if check.where == "ep-2026-10-06-example-sample.json":
+            raise TypeError("unhashable type: 'list'")
+        return real(check, data)
+
+    monkeypatch.setattr(model, "_script", script)
+    why = _left_out(episodes_dir, "ep-2026-10-06-example-sample.json")[1]
+    assert why == "the check of this file stopped with TypeError: unhashable type: 'list'"
+
+
+@pytest.mark.parametrize("value", ["/\\server\\share", "//server/share"])
+def test_an_address_a_browser_takes_for_another_site_is_refused(
+    episodes_dir: Path, value: str
+) -> None:
+    path = episodes_dir / "ep-2026-10-20-example-council.json"
+    data = _episode(path)
+    data["video_url"] = value
+    _write(episodes_dir, path.name, data)
+    assert "video_url must be an http or https" in _left_out(episodes_dir, path.name)[1]
 
 
 @pytest.mark.parametrize("name", ["ep-2026-10-06-example-sample.json", "stories/one.json"])

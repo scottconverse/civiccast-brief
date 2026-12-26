@@ -398,7 +398,7 @@ def test_an_episode_the_site_cannot_use_is_a_failure_and_is_built_again(
     assert W.in_build(state, site, "article", meeting) == "a1"
 
 
-@pytest.mark.parametrize("damage", ["{half", None])
+@pytest.mark.parametrize("damage", ["{half", "[" * 200_000, None])
 def test_an_episode_built_again_keeps_the_date_it_was_first_published(desk, monkeypatch, damage):
     """With a new date it would come back as a new episode in the feed."""
     desk.meeting(EPISODE)
@@ -467,12 +467,13 @@ def test_a_left_out_page_that_no_item_owns_is_reported_too(desk, monkeypatch):
     assert desk.run().problems == ["by-hand.json: this episode is not on the site: not valid JSON"]
 
 
-def test_a_broken_page_does_not_stop_a_killed_story_from_leaving_the_site(desk):
+@pytest.mark.parametrize("damage", ["{not json", "[" * 200_000])
+def test_a_broken_page_does_not_stop_a_killed_story_from_leaving_the_site(desk, damage):
     desk.meeting(EPISODE)
     desk.publish(("episode", EPISODE, "h1"), ("article", EPISODE, "a1"))
     desk.run()
     page = desk.settings.site.episodes / f"ep-{W.slug(EPISODE)}.json"
-    page.write_text("{not json", encoding="utf-8")
+    page.write_text(damage, encoding="utf-8")
     desk.publish(("episode", EPISODE, "h1"))
     assert desk.run().site_built
 

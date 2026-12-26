@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 
 _TIMECODE_RE = re.compile(r"^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(\.\d{1,3})?$")
@@ -17,7 +18,7 @@ def parse_seconds(value: object) -> float:
     seconds = _seconds_from(value)
     if seconds is None:
         raise ValueError(f"{value!r} is not a time")
-    if seconds < 0 or seconds >= MAX_SECONDS:
+    if not 0 <= seconds < MAX_SECONDS:  # so that NaN is refused too
         raise ValueError(f"{value!r} is outside one day")
     return seconds
 
@@ -37,7 +38,10 @@ def _seconds_from(value: object) -> float | None:
         seconds = int(hours or 0) * 3600 + int(minutes) * 60 + int(secs)
         return seconds + float(fraction) if fraction else float(seconds)
     if isinstance(value, int | float) and not isinstance(value, bool):
-        return float(value)
+        try:
+            return float(value)
+        except OverflowError:  # a whole number with hundreds of digits
+            return math.inf
     return None
 
 

@@ -572,6 +572,8 @@ def _call(main: Main, argv: list[str], what: str) -> None:
         raise StepFailed(f"{what} failed")
 
 
+#: What reading JSON raises for a garbled file; the last is for one nested too deep.
+GARBLED = (ValueError, RecursionError)
 #: What the last site build could not use, and why.
 LEFT_OUT_NAME = "left-out.json"
 #: In a meeting's folder while its saved script waits to be checked: what was tried by then.
@@ -1625,7 +1627,7 @@ def _rebase_media(site_file: Path, media: Path, media_base_url: str) -> list[tup
     pointing at the old one. A link moves only to a file the media folder holds."""
     try:
         data = json.loads(site_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, *GARBLED):
         return []
     if not isinstance(data, dict):
         return []
@@ -1659,7 +1661,7 @@ def _file_id(path: Path) -> str:
     """The ``id`` a built site file carries, or "" when it is missing or unreadable."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, *GARBLED):
         return ""
     return str(data.get("id") or "") if isinstance(data, dict) else ""
 
@@ -1669,7 +1671,7 @@ def _episode_video(path: Path) -> str:
     meeting's own MP4), else its ``media_url``. Empty when the file or address is missing."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, *GARBLED):
         return ""
     if not isinstance(data, dict):
         return ""
@@ -1735,7 +1737,7 @@ def _meeting_videos(state: State, meeting_ids: Iterable[str]) -> set[str]:
             continue
         try:
             data = json.loads((Path(folder) / "transcript.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, *GARBLED):
             continue  # a roundup, or a brief from documents: it has no video
         if isinstance(data, dict):
             videos.add(meeting_video(data))
@@ -1791,7 +1793,7 @@ def site_items(state: State, site: Site, store: ReviewStore) -> dict[str, str]:
 def _episode_id(path: Path) -> str:
     try:
         return str(json.loads(path.read_text(encoding="utf-8"))["id"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, *GARBLED, KeyError, TypeError):
         return ""
 
 
@@ -1814,7 +1816,7 @@ def _drop_twice_published(
         path = folder / name
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, AttributeError):
+        except (OSError, *GARBLED, AttributeError):
             continue  # a missing or broken file is reported by the site build
         if not isinstance(data, dict) or not isinstance(data.get("id"), str):
             continue
@@ -1926,7 +1928,7 @@ def _take_story_out(state: State, path: Path, meeting_id: str) -> bool:
     none to remove: the site cannot use it either."""
     try:
         episode = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError:
+    except GARBLED:
         return False
     except OSError as exc:
         raise StepFailed(f"{path.name} cannot be read now, so its story stays: {exc}") from exc
@@ -1945,7 +1947,7 @@ def _carries_story(path: Path) -> bool:
     """Whether a built episode's file has a copy of its story."""
     try:
         return bool(json.loads(path.read_text(encoding="utf-8")).get("article"))
-    except (OSError, ValueError, AttributeError):
+    except (OSError, *GARBLED, AttributeError):
         return False
 
 
@@ -1963,7 +1965,7 @@ def _roundup_story_changed(state: State, built_file: Path, story: dict[str, Any]
     try:
         built = json.loads(built_file.read_text(encoding="utf-8"))["published"]
         return datetime.fromisoformat(story["published_at"]) > datetime.fromisoformat(built)
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, *GARBLED, KeyError, TypeError):
         return False
 
 
@@ -1975,7 +1977,7 @@ def _published_time(copies: Iterable[Path], otherwise: str) -> str:
             published = json.loads(path.read_text(encoding="utf-8"))["published"]
             if datetime.fromisoformat(published).tzinfo is not None:
                 return str(published)
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        except (OSError, *GARBLED, KeyError, TypeError):
             continue
     return otherwise
 
@@ -1987,7 +1989,7 @@ def _damaged(built_file: Path) -> bool:
         return not isinstance(json.loads(built_file.read_text(encoding="utf-8")), dict)
     except OSError:
         return False
-    except (ValueError, RecursionError):
+    except GARBLED:
         return True
 
 
