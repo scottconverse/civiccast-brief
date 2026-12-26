@@ -1061,8 +1061,18 @@ def _run_together_dates(text: str) -> set[str]:
     return out
 
 
-#: What stands before a place or a project, and not before a person who says or does something.
-_PLACE_BEFORE_RE = re.compile(r"\b(?:the|at|in|near|along)\s+$", re.IGNORECASE)
+#: What stands before a place, and not before a person who says or does something.
+_PLACE_BEFORE_RE = re.compile(r"\b(?:at|in|near|along)\s+$", re.IGNORECASE)
+_THE_BEFORE_RE = re.compile(r"\bthe\s+$", re.IGNORECASE)
+
+
+def _is_compound(word: str) -> bool:
+    """Whether a word is two ordinary words in one ("Bikeway"), and no name the word list has."""
+    word = word.lower()
+    ordinary, proper = _english_words()
+    return word not in proper and any(
+        word[:cut] in ordinary and word[cut:] in ordinary for cut in range(3, len(word) - 2)
+    )
 
 
 def _is_topic_word(text: str, word: re.Match[str], topics: list[str], people: People) -> bool:
@@ -1070,18 +1080,21 @@ def _is_topic_word(text: str, word: re.Match[str], topics: list[str], people: Pe
 
     Lyons, Dec 7 2026: the topics "Seward preapplication" (a street) and "Neighbor concerns on
     Bikeway" hold words their claims do not. A topic can name a person too, so the word counts
-    only where the topic prints it in lower case, or where the line uses it as a place: "At
-    Seward,", "the Bikeway design". "Seward said" and a roster member's name stay checked."""
+    only where the topic prints it in lower case, or where the line uses it as a place ("At
+    Seward,") or a thing ("the Bikeway design"). "Seward said", "at Seward's request", "the
+    Seward family" and a roster member's name stay checked."""
     name = word.group(0)
     if people.match(name) is not None:
         return False
     ordinary_words = [" ".join(re.findall(r"\b[a-z][a-z'-]*", topic)) for topic in topics]
     if name.lower() not in _english_words()[1] and _loose_phrase_in(name, ordinary_words):
         return True
+    if name.endswith("'s") or re.match(r"\s+(?:[A-Z]|family\b)", text[word.end() :]):
+        return False
+    before = text[: word.start()]
+    used_as_thing = _THE_BEFORE_RE.search(before) and _is_compound(name)
     return bool(
-        _loose_phrase_in(name, topics)
-        and _PLACE_BEFORE_RE.search(text[: word.start()])
-        and not re.match(r"\s+[A-Z]", text[word.end() :])
+        (_PLACE_BEFORE_RE.search(before) or used_as_thing) and _loose_phrase_in(name, topics)
     )
 
 

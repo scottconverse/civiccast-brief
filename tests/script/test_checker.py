@@ -1267,6 +1267,10 @@ def test_a_plain_word_the_cited_claim_supports_is_not_a_name(text, cited):
         # A topic can start with a person's name, so a topic word that acts is still checked.
         ("Seward said preapplication was expected in twenty twenty-seven.", "c39", "Seward"),
         ("A speaker thanked Seward.", "c39", "Seward"),
+        ("Preapplication was expected at Seward's request.", "c39", "Seward"),
+        ("In Seward's view, preapplication was expected.", "c39", "Seward"),
+        ("Preapplication was expected at the Seward family's request.", "c39", "Seward"),
+        ("Preapplication was part of the Seward motion.", "c39", "Seward"),
         ("At Seward Quorbex, preapplication was expected.", "c39", "Seward"),
         ("At Quorbex, preapplication was expected in twenty twenty-seven.", "c39", "Quorbex"),
         ("Neighbors raised concerns about the Quorbex design.", "c191", "Quorbex"),
