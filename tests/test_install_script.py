@@ -8,6 +8,7 @@ real parsers and to pyproject.toml.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import shutil
 import subprocess
@@ -126,3 +127,136 @@ def test_it_parses_and_plans_in_windows_powershell():
         "Chrome and Ollama",
         "desk.cmd",
     ]
+
+
+on_windows = pytest.mark.skipif(
+    sys.platform != "win32" or shutil.which("powershell") is None,
+    reason="runs a part of install.ps1 in Windows PowerShell",
+)
+
+
+def _run_function(name: str, call: str) -> subprocess.CompletedProcess[str]:
+    """Run one function of install.ps1 alone, in the PowerShell a new machine has."""
+    script = f"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$tree = [Management.Automation.Language.Parser]::ParseFile('{SCRIPT}', [ref]$null, [ref]$null)
+foreach ($name in 'Note', '{name}') {{
+    $found = $tree.Find({{ param($n) $n.Name -eq $name -and
+        $n -is [Management.Automation.Language.FunctionDefinitionAst] }}, $true)
+    if (-not $found) {{ throw "install.ps1 has no function $name" }}
+    Invoke-Expression $found.Extent.Text
+}}
+{call}
+"""
+    return subprocess.run(
+        ["powershell", "-NoProfile", "-Command", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+
+
+def _files(folder: Path) -> dict[str, str]:
+    return {
+        path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8").strip()
+        for path in folder.rglob("*")
+        if path.is_file() and path.name != ".installed-files.txt"
+    }
+
+
+def _write(folder: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text, encoding="utf-8")
+
+
+def _install(tmp_path: Path, version: str, files: dict[str, str]) -> Path:
+    """Put one version of the code in the app folder, as a run without a copy does."""
+    new, app = tmp_path / version, tmp_path / "app"
+    _write(new, {"pyproject.toml": 'name = "civiccast-brief"', ".hidden/x": version, **files})
+    done = _run_function("Install-Code", f"Install-Code '{new}' '{app}'")
+    assert done.returncode == 0, done.stderr
+    return app
+
+
+@on_windows
+def test_a_reinstall_replaces_the_code_and_keeps_every_file_of_the_user(tmp_path):
+    app = _install(tmp_path, "v1", {"src/old.py": "v1", "src/main.py": "v1"})
+    _write(app, {".venv/python": "env", "my city/notes.txt": "mine", "src/mine.py": "mine"})
+    _install(tmp_path, "v2", {"src/main.py": "v2", "src/new.py": "v2"})
+    assert _files(app) == {
+        "pyproject.toml": 'name = "civiccast-brief"',
+        ".hidden/x": "v2",
+        "src/main.py": "v2",
+        "src/new.py": "v2",
+        ".venv/python": "env",
+        "my city/notes.txt": "mine",
+        "src/mine.py": "mine",
+    }
+
+
+@on_windows
+def test_a_file_of_the_user_in_the_place_of_a_new_code_file_is_set_aside(tmp_path):
+    app = _install(tmp_path, "v1", {"src/main.py": "v1"})
+    _write(app, {"src/new.py": "mine"})
+    _install(tmp_path, "v2", {"src/new.py": "v2"})
+    assert _files(app)["src/new.py"] == "v2"
+    (aside,) = tmp_path.glob("app-before-*")
+    assert _files(aside) == {"src/new.py": "mine"}
+
+
+@on_windows
+def test_an_install_from_before_the_file_list_is_set_aside_whole(tmp_path):
+    app = tmp_path / "app"
+    _write(app, {"pyproject.toml": 'name = "civiccast-brief"', "mine.txt": "mine", ".venv/p": "e"})
+    _install(tmp_path, "v2", {"src/main.py": "v2"})
+    assert set(_files(app)) == {"pyproject.toml", ".hidden/x", "src/main.py", ".venv/p"}
+    (aside,) = tmp_path.glob("app-before-*")
+    assert _files(aside)["mine.txt"] == "mine"
+
+
+@on_windows
+def test_the_file_list_cannot_name_a_file_outside_the_app_folder(tmp_path):
+    app = _install(tmp_path, "v1", {})
+    mine = tmp_path / "mine.txt"
+    mine.write_text("mine", encoding="utf-8")
+    with (app / ".installed-files.txt").open("a", encoding="utf-8") as listed:
+        listed.write("..\\mine.txt\n")
+    _install(tmp_path, "v2", {})
+    assert mine.read_text(encoding="utf-8") == "mine"
+
+
+@on_windows
+def test_a_folder_with_other_files_is_refused_and_left_alone(tmp_path):
+    app, new = tmp_path / "app", tmp_path / "v1"
+    _write(app, {"mine.txt": "mine"})
+    _write(new, {"pyproject.toml": "x"})
+    done = _run_function("Install-Code", f"Install-Code '{new}' '{app}'")
+    assert done.returncode != 0
+    assert "already holds other files" in done.stderr
+    assert _files(app) == {"mine.txt": "mine"}
+
+
+@on_windows
+def test_a_download_with_the_wrong_checksum_is_refused_and_removed(tmp_path):
+    source, got = tmp_path / "tool.zip", tmp_path / "got.zip"
+    source.write_bytes(b"tool")
+    good = hashlib.sha256(b"tool").hexdigest()
+    call = "Get-CheckedFile 'the tool' '{}' '{}' '{}'"
+    done = _run_function("Get-CheckedFile", call.format(source.as_uri(), got, good))
+    assert done.returncode == 0, done.stderr
+    assert got.read_bytes() == b"tool"
+    bad = _run_function("Get-CheckedFile", call.format(source.as_uri(), got, "0" * 64))
+    assert bad.returncode != 0
+    assert "SHA-256" in bad.stderr
+    assert not got.exists()
+
+
+def test_every_tool_download_is_checked_against_a_checksum():
+    # The code itself comes from the same place as this script, so it has no other checksum.
+    direct = re.findall(r"Invoke-WebRequest -.*", TEXT)
+    allowed = ("https://github.com/$Repo/archive/", "-Uri $uri -OutFile", '"$FfmpegZip.sha256"')
+    assert [line for line in direct if not any(part in line for part in allowed)] == []
+    assert re.search(r"\$UvSha256 = '[0-9a-f]{64}'", TEXT)

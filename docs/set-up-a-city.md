@@ -51,12 +51,15 @@ powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/sco
 `pyproject.toml` together), the program installs inside that folder: the Python environment is its
 `.venv` and `desk.cmd` is written there. Run with no copy (the one-line command above), it
 downloads the code into `%LOCALAPPDATA%\CivicCastBrief\app` (`-AppDir` picks another folder),
-replaces the code already there and keeps its `.venv`. The desk's own data, `desk.db` and the
+replaces the code already there and keeps its `.venv`. Files you put in that folder yourself stay;
+one that is in the way of a code file, and an install by version 1.1.1 or older, is moved to a folder
+named `app-before-<date>` beside it. The desk's own data, `desk.db` and the
 `city` folder, is in `Documents\CivicCast Brief`. When ffmpeg is not installed by winget, the
 script puts it in `%LOCALAPPDATA%\CivicCastBrief\ffmpeg`; yt-dlp goes to
 `%USERPROFILE%\.civiccast-brief\record\runtimes\yt-dlp`.
 
-The script installs uv, the Python
+The script installs uv (one fixed
+version, checked against its SHA-256), the Python
 packages (uv brings Python 3.12 when the machine has none), ffmpeg (with winget, or the gyan.dev
 build checked against its SHA-256) and yt-dlp. It then checks for Chrome and for Ollama with the
 writer model, lists what is still missing, and writes `desk.cmd`, which starts the editor desk
