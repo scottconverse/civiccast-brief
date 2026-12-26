@@ -2,7 +2,18 @@
 
 All notable changes to CivicCast Brief. Versions follow the repository's release tags.
 
-## Unreleased
+## 1.2.0 — 2026-12-26
+
+What an editor gains:
+
+- One desk for all cities. It opens on **Today**, the stories that need a decision, with the reason
+  each one stopped. Read a story in place, then Publish, Hold or Kill it with one press, or tick many.
+- The desk updates the public site itself, starting about 30 seconds after a press, and says when a
+  story is on or off the site. A killed page's address goes to the home page.
+- A second model that did not write the story or the audio script reads every line of it against the
+  meeting's record. A line without proof is repaired or cut, or the story is held.
+- When Claude is at its limit or signed out, the work goes on with DeepSeek.
+- A status page on this PC shows every city's runs, problems and backups, each with its reason.
 
 ### A killed page stays down
 
@@ -11,6 +22,11 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Problems are reported
 
+- New: a status page. `python -m civiccast_brief status` serves it at `http://127.0.0.1:8770`. It
+  shows the city jobs, a ranked list of problems with the reason and the log line each came from, the
+  machine, model use, output and backups. It changes nothing in the cities.
+  `ops/register-status-task.ps1` starts it at logon. It is made for the eight-city run PC. See
+  `docs/status-dashboard.md`.
 - eScribe: one meeting whose video page cannot be read no longer hides the county's other meetings.
   That meeting is named as a source problem and the rest are listed.
 - A source that fails no longer looks like one with no meetings. A CivicWeb meeting whose document
@@ -121,6 +137,18 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Weekly run
 
+- A roundup that fails a check is repaired: paragraphs that fail are dropped, then other lead stories
+  are tried. A story that still fails is held as **Did not run**, with the reason, and does not wait for
+  an editor. Anything an editor edited, held, killed or published is left alone.
+- A failed roundup is tried again by the next runs, for 21 days and at most 3 attempts.
+- A meeting's documents that come without a file type are recognised by their content. A listed document
+  that cannot be read is noted, and a meeting with none that can be read is "not run", not a failure.
+- With `--document-briefs`, no brief is written from a list of emails or memos.
+- A page name that would be longer than the site allows is shortened instead of stopping the site build.
+- An old title that no longer passes its check no longer fails the episode; the dated title is used.
+- No program the weekly run starts opens a console window, and a long run no longer runs out of them.
+- The Cloudflare account id already set in the city's script is kept when `CIVICCAST_CF_ACCOUNT_ID` is
+  not set.
 - The city search and the weekly run's document reader no longer follow a link or a redirect to an
   address that is not on the public internet, such as this computer or a device on its network. A
   web proxy set on the computer still works.
@@ -183,6 +211,9 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Podcast script
 
+- An ordinary word at the start of a sentence ("Still", "By", "Public") is no longer taken for a name.
+- "Did not recall" is no longer ranked as the recall of an official. A word the captions print in lower
+  case is no longer replaced by a similar name, and names in a story's own claims are not flagged.
 - When the script answer runs past the model's output limit, the second try gives the model at most
   60 of the recap's claims (more only when votes and dollar amounts alone are more) and asks for a
   shorter script. Before, it sent every claim again and could fail the same way. This also works
@@ -196,6 +227,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Writer models
 
+- When Claude is at its usage limit, the step runs on DeepSeek through Ollama, and Claude is skipped
+  until the limit resets. The log and receipt say `reason=usage_limit`.
 - The story writer is locked in its run folder. It reads meeting text from the internet, so words in
   that text could try to steer it. Before, it could run any program and saw every variable of the PC,
   keys included. Now it reads and writes only in its folder, cannot change the skill's own files,
@@ -210,13 +243,17 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   changed, no story is written and the error names the folder. A run folder with a file open in
   another program fails that meeting with one clear reason.
 - When Claude is signed out or its login has expired, the step now runs on the DeepSeek backup,
-  as it already did at a usage limit. The log and receipt say `reason=signed_out`;
+  as it does at a usage limit. The log and receipt say `reason=signed_out`;
   `claude auth login` fixes the sign-in. Claude is tried again at the next step.
 - The DeepSeek writer model is now `deepseek-v4.1-flash:1214-cloud` (run
   `ollama pull deepseek-v4.1-flash:1214-cloud`). Picks already saved in `models.json` are not changed.
 
 ### Editor desk
 
+- One desk serves all the cities, also those that run from their own Windows task. It never starts the
+  weekly job of such a city. When two folders hold the same city, it uses the one with the newest items.
+- The desk has a new look, light and dark, on every page, and says why a story stopped in plain words.
+- The desk opens on **Today**: every story that waits for an editor, in every city.
 - The desk can answer to its own name behind a web server: set `CIVICCAST_DESK_HOSTS` to that name
   (several with commas). `127.0.0.1` and `localhost` always work and need no setting. The status page
   now refuses other names too, so a web page cannot read it through a name of its own; a status page
@@ -298,6 +335,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   the one-line install uses.
 - The desk starter works when the Windows user name has letters such as é. Its path to Python was
   written with "?" in their place.
+
+- The installer makes its own checksums, so it also works when it is started from PowerShell 7.
 
 ## 1.1.1 — 2026-12-07
 
