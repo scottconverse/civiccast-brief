@@ -247,7 +247,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - A change to the story skill (`report-local-news/SKILL.md`) now starts the tests. Changes to
   documents only still do not. Every GitHub action is fixed to one exact commit.
 - Installing again over an earlier copy no longer deletes files you put in the program folder. Only
-  files the installer put there are replaced. An install from before this change is moved to a folder
+  files the installer put there, and you did not change, are replaced. A program file you changed, or
+  a file of yours in the way of the new code, is moved, not deleted. An install from before this change is moved to a folder
   beside it, `app-before-<date>`, which you can delete.
 - The installer gets one fixed version of uv and checks it against its SHA-256. It no longer runs a
   setup script from the web.
@@ -258,7 +259,7 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - The manual, README and product page now describe the desk as it is (Today, Held, Killed,
   Published, Cities), say that the default writing model needs an Ollama account, and name the folder
   the one-line install uses.
-- The desk starter works when the Windows user name has letters such as Ã©. Its path to Python was
+- The desk starter works when the Windows user name has letters such as é. Its path to Python was
   written with "?" in their place.
 
 ## 1.1.1 — 2026-12-07

@@ -52,7 +52,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/sco
 `.venv` and `desk.cmd` is written there. Run with no copy (the one-line command above), it
 downloads the code into `%LOCALAPPDATA%\CivicCastBrief\app` (`-AppDir` picks another folder),
 replaces the code already there and keeps its `.venv`. Files you put in that folder yourself stay;
-one that is in the way of a code file, and an install by version 1.1.1 or older, is moved to a folder
+one that is in the way of the new code, a program file you changed, and an install by version 1.1.1 or older, is moved to a folder
 named `app-before-<date>` beside it. The desk's own data, `desk.db` and the
 `city` folder, is in `Documents\CivicCast Brief`. When ffmpeg is not installed by winget, the
 script puts it in `%LOCALAPPDATA%\CivicCastBrief\ffmpeg`; yt-dlp goes to

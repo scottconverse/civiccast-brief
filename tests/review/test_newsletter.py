@@ -265,3 +265,10 @@ eval(code);
 if (row.hidden) throw Error('edition stayed hidden after a later reload');
 """
     subprocess.run([node, "-e", script, str(source)], check=True, timeout=10)
+
+
+def test_the_evidence_links_have_a_clean_separator():
+    links = [{"label": name, "url": f"https://example.org/{name}"} for name in ("one", "two")]
+    item = {"title": "T", "dek": "D", "url": "https://example.org/", "evidence": links}
+    html = render_issue({"masthead": "M", "title": "T", "intro": "I", "items": [item]})["html"]
+    assert ">one</a> \N{MIDDLE DOT} <a" in html
