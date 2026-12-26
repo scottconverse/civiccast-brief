@@ -68,7 +68,7 @@ jobs:
           }
           "signed Setup.exe verified: $hash"
       - name: Hand the verified Setup.exe to the read-only test job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: civiccast-brief-verified-signed-setup
           path: ${{ runner.temp }}\signed-setup\CivicCastBrief-Setup-*.exe
@@ -81,13 +81,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # A dispatch checks out the release tag. A pull request tests the merge result.
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || '' }}
           persist-credentials: false
       - name: Checkout this workflow's own commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Old release tags without installer/ use these templates as a fallback.
           ref: ${{ github.sha }}
@@ -121,7 +121,7 @@ jobs:
           .\.github\scripts\release-assets.ps1 -Tag $env:TAG -OutDir $out
       - name: Get the verified signed Setup.exe
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_sha256 != '' }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: civiccast-brief-verified-signed-setup
           path: ${{ runner.temp }}\setup
@@ -518,7 +518,7 @@ jobs:
           }
       - name: Upload the Setup.exe
         if: ${{ !inputs.signed_sha256 }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           # Only the real exe in runner.temp\setup. The Smart App Control copy built above is in
           # runner.temp\sac-check, which this path cannot match.
@@ -527,7 +527,7 @@ jobs:
           retention-days: 14
       - name: Upload the pinned script assets for release preparation
         if: ${{ github.event_name == 'workflow_dispatch' && !inputs.signed_sha256 }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: civiccast-brief-pinned-install
           path: |

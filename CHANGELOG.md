@@ -244,6 +244,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   list there was changed or a folder in it is a link to somewhere else.
 - The sign-up Worker's build tools and the `wrangler` used to deploy are updated (`wrangler` 4.177.0).
   `npm audit` now finds no known problem; it found five.
+- A change to the story skill (`report-local-news/SKILL.md`) now starts the tests. Changes to
+  documents only still do not. Every GitHub action is fixed to one exact commit.
 
 ## 1.1.1 — 2026-12-07
 
