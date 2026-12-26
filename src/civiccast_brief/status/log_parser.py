@@ -27,6 +27,7 @@ _MEETING_FAILURE = re.compile(
     r"^(\d{4}-\d{2}-\d{2}\s+.+?):\s+(?:brief\s+)?failed:\s*(.+)$",
     re.IGNORECASE,
 )
+_DOCUMENT_PROBLEM = re.compile(r"^(\d{4}-\d{2}-\d{2}\s+.+?):\s+DOCUMENT PROBLEM:\s*(.+)$")
 _TRACEBACK_START = "Traceback (most recent call last):"
 _EXPORT_RESULT = re.compile(r"\b(\d+) exported,\s*(\d+) skipped\b")
 _MINUTES_PENDING = re.compile(r"\bminutes:\s*not published yet\b", re.IGNORECASE)
@@ -111,6 +112,8 @@ class LogSummary:
     minutes_pending: bool = False
     deploy_url: str = ""
     source_problems: list[str] = field(default_factory=list[str])
+    #: "<day> <meeting>: <what> could not be fetched: <why>", one for each document.
+    document_problems: list[str] = field(default_factory=list[str])
     check_failures: list[str] = field(default_factory=list[str])
     check_evidence: str = ""
     meeting_failures: list[str] = field(default_factory=list[str])
@@ -151,6 +154,7 @@ class LogSummary:
             "minutes_pending": self.minutes_pending,
             "deploy_url": self.deploy_url,
             "source_problems": list(self.source_problems),
+            "document_problems": list(self.document_problems),
             "check_failures": list(self.check_failures),
             "check_evidence": self.check_evidence,
             "meeting_failures": list(self.meeting_failures),
@@ -342,7 +346,7 @@ def _meeting_failures(messages: list[str]) -> tuple[list[str], str]:
     seen: set[tuple[str, str]] = set()
     for message in messages:
         match = _MEETING_FAILURE.fullmatch(message)
-        if match is None:
+        if match is None or _DOCUMENT_PROBLEM.match(message):
             continue
         title = match[1].strip()
         reason = match[2].strip()
@@ -470,6 +474,8 @@ def parse_log_lines(
             summary.deploy_url = deploy[1].rstrip(".,)")
         elif problem := _SOURCE_PROBLEM.search(message):
             summary.source_problems.append(problem[1].strip())
+        elif document := _DOCUMENT_PROBLEM.match(message):
+            summary.document_problems.append(f"{document[1]}: {document[2].strip()}")
 
         call = _parse_model_call(message, last_at, source)
         if call is None:

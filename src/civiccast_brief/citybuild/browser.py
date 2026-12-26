@@ -31,6 +31,8 @@ TIMEOUT_MS: Final = 60_000
 SETTLE_MS: Final = 8_000
 #: Seconds between requests to a site, so the reader asks no faster than a person clicks.
 PAUSE_S: Final = 1.0
+#: How a site that turns this program away is reported.
+BLOCKED: Final = "the site stopped Chrome with a challenge page"
 _CHALLENGE: Final = ("just a moment", "attention required", "cf-chl")
 
 #: A link that downloads ``url``, clicked the way a person clicks a document's link. Louisville's
@@ -104,7 +106,7 @@ def _navigation_block(nav: Any, page: Any) -> str:
     except Exception:  # noqa: BLE001 - a page that cannot be read names no block
         return ""
     if challenged(status, text):
-        return f"the site stopped Chrome with a challenge page (HTTP {status})"
+        return f"{BLOCKED} (HTTP {status})"
     return ""
 
 
@@ -190,7 +192,7 @@ class Chrome:
                 raise FetchError(f"{url}: {blocked}") from exc
             raise FetchError(f"{url} did not open in Chrome: {exc}") from exc
         if challenged(response.status, text):
-            raise FetchError(f"{url}: the site stopped Chrome with a challenge page")
+            raise FetchError(f"{url}: {BLOCKED}")
         if response.status != 200:
             raise FetchError(f"{url}: the page's list answered {response.status} in Chrome")
         try:
@@ -208,7 +210,7 @@ class Chrome:
         except Error as exc:
             raise FetchError(f"{url} could not be asked from Chrome: {exc}") from exc
         if challenged(out["status"], out["text"]):
-            raise FetchError(f"{url}: the site stopped Chrome with a challenge page")
+            raise FetchError(f"{url}: {BLOCKED}")
         if out["status"] != 200:
             raise FetchError(f"{url} answered {out['status']} in Chrome")
         try:
@@ -238,7 +240,7 @@ class Chrome:
             raise FetchError(f"{url} is larger than {MAX_BYTES} bytes")
         kind = kind_of_file(content)
         if kind == "text/html" and challenged(403, content.decode("utf-8", errors="replace")):
-            raise FetchError(f"{url}: the site stopped Chrome with a challenge page")
+            raise FetchError(f"{url}: {BLOCKED}")
         return Page(url=url, status=200, content=content, content_type=kind)
 
     def page(self, url: str) -> Page:
@@ -261,7 +263,7 @@ class Chrome:
         except Error as exc:
             raise FetchError(f"{url} did not open in Chrome: {exc}") from exc
         if challenged(status, text):
-            raise FetchError(f"{url}: the site stopped Chrome with a challenge page")
+            raise FetchError(f"{url}: {BLOCKED}")
         if status != 200:
             raise FetchError(f"{url} answered {status} in Chrome")
         return Page(

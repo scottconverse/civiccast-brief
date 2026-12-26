@@ -543,6 +543,23 @@ def build_problems(
                     log=run_log,
                 )
             )
+        documents = _string_list(last_run.get("document_problems"))
+        if documents:
+            plural = "document" if len(documents) == 1 else "documents"
+            day = _day_label(last_run.get("started_at"))
+            problems.append(
+                Problem(
+                    "amber",
+                    54,
+                    f"{city.name}: {len(documents)} meeting {plural} could not be fetched"
+                    + (f" - {day}" if day else ""),
+                    "run",
+                    city.slug,
+                    reason=_clip(documents[0]),
+                    evidence=_clip("; ".join(documents[1:])),
+                    log=run_log,
+                )
+            )
         roundup = city.roundup
         last_roundup_status = str(last_run.get("roundup_status") or "")
         state_roundup_status = str(roundup.get("status") or "")

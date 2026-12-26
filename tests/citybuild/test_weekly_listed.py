@@ -257,7 +257,7 @@ def test_read_all_keeps_every_page_and_reports_what_did_not_read(web):
     assert second["kind"] == "agenda" and len(second["pages"]) == 1
     assert "1. Call to Order" in second["pages"][0]["text"]
     assert lines[0] == f"packet: 2 pages ({packet})"
-    assert lines[2].startswith("NOTE: minutes: not read: ")
+    assert lines[2].startswith("DOCUMENT PROBLEM: minutes could not be fetched: ")
 
 
 def test_a_scanned_laserfiche_document_is_read_past_three_pages_one_page_each(fake, web):  # noqa: F811
@@ -596,3 +596,15 @@ def test_a_quiet_week_on_a_portal_is_no_problem(web):
     _add_clerk_events(web, ERIE, today, [])
     source = make_source("civicclerk", {"tenant": ERIE, "bodies": ["Town Council"]})
     assert _list(source, date(2026, 11, 4), today, web) == ([], [])
+
+
+def test_a_document_behind_a_challenge_page_is_noted_as_before(monkeypatch, web):
+    """Louisville's Laserfiche blocks this program; that is reported by its listing."""
+
+    def blocked(*_):
+        raise FetchError("https://x: the site stopped Chrome with a challenge page")
+
+    monkeypatch.setattr(listed, "_get", blocked)
+    doc = listed.Doc("City Council", date(2026, 11, 2), "Packet", "https://x", "packet")
+    _, [line] = listed.read_all([doc], web.fetcher())
+    assert line.startswith("NOTE: packet: not read: ")

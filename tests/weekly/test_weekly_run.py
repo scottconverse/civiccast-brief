@@ -1003,11 +1003,25 @@ def test_a_documents_fetch_that_breaks_is_reported_and_the_meeting_still_runs(tm
     assert not (folder / "documents.json").exists()
     assert "2026-11-03 City Council Regular Session: done" in report.lines
     assert (
-        "2026-11-03 City Council Regular Session: documents not read: "
+        "2026-11-03 City Council Regular Session: DOCUMENT PROBLEM: "
+        "the meeting's documents could not be fetched: "
         "Cannot send a request, as the client has been closed." in report.lines
     )
     assert ("meeting", "run") in fake.names()
     assert calls == [1]
+    assert report.failed == 0
+
+
+def test_a_failed_meeting_also_says_which_documents_could_not_be_fetched(tmp_path):
+    from dataclasses import replace
+
+    why = "DOCUMENT PROBLEM: packet could not be fetched: HTTP 500"
+    meeting = replace(COUNCIL_MEETING, documents=lambda: ({"documents": []}, [why]))
+    steps = replace(Fake().steps(), meeting=lambda argv: 1)
+    report = run_week(_settings(tmp_path), [meeting], LAST, steps)
+
+    assert report.failed == 1
+    assert f"2026-11-03 City Council Regular Session: {why}" in report.lines
 
 
 STORY = {

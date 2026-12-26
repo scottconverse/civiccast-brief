@@ -113,6 +113,7 @@ from civiccast_brief.weekly.find import (
     Found,
     youtube_link,
 )
+from civiccast_brief.weekly.listed import not_fetched
 from civiccast_brief.weekly.on_site import deployed
 from civiccast_brief.weekly.on_site import key as on_site_key
 from civiccast_brief.weekly.worker import AUDIO, CAPTIONS, WorkerFolder, audio_key
@@ -882,9 +883,9 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
         try:
             data, lines = meeting.documents()
         except Exception as exc:
-            # Not done: no file was written, so the next run tries the portal again and the
-            # meeting is never handed a documents.json that does not exist.
-            entry["documents"] = [f"documents not read: {exc}"]
+            # Not done: no file was written, so the meeting is never handed a documents.json that
+            # does not exist, and a run that has to try the meeting again asks the portal again.
+            entry["documents"] = [not_fetched("the meeting's documents", exc)]
             if meeting.official_record is not None:
                 raise StepFailed(
                     f"corrected meeting's official documents could not be read: {exc}"
@@ -2593,7 +2594,8 @@ def run_week(
             counted += 1
             _record(state, entry, str(exc))
             report.add(f"{meeting.day} {meeting.title}: failed: {exc}", failed=True)
-            for line in [*entry.get("roster", []), *entry.get("links", [])]:
+            lines = [*entry.get("documents", []), *entry.get("roster", []), *entry.get("links", [])]
+            for line in lines:
                 report.add(f"{meeting.day} {meeting.title}: {line}")
             continue
         counted += 1

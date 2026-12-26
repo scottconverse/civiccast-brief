@@ -346,6 +346,11 @@ def read_pages(doc: Doc, fetcher: Fetcher) -> tuple[str, list[str], list[int]]:
     return hashlib.sha256(content).hexdigest(), pages, unread
 
 
+def not_fetched(what: str, exc: Exception) -> str:
+    """The report line for a listed document that did not come. The status page looks for it."""
+    return f"DOCUMENT PROBLEM: {what} could not be fetched: {' '.join(str(exc).split())}"
+
+
 def read_all(docs: Sequence[Doc], fetcher: Fetcher) -> tuple[dict[str, Any], list[str]]:
     """``documents.json`` for one meeting's documents, and a report line for each."""
     documents: list[dict[str, Any]] = []
@@ -354,7 +359,11 @@ def read_all(docs: Sequence[Doc], fetcher: Fetcher) -> tuple[dict[str, Any], lis
         try:
             sha, pages, unread = read_pages(doc, fetcher)
         except FetchError as exc:
-            lines.append(f"NOTE: {doc.what}: not read: {exc}")
+            # A site that blocks this program is reported by its listing.
+            if isinstance(exc, Unreadable) or browser.BLOCKED in str(exc):
+                lines.append(f"NOTE: {doc.what}: not read: {exc}")
+            else:
+                lines.append(not_fetched(doc.what, exc))
             continue
         numbered = [{"page": n, "text": text} for n, text in enumerate(pages, start=1)]
         documents.append({"kind": doc.what, "url": doc.url, "sha256": sha, "pages": numbered})

@@ -34,7 +34,7 @@ from civiccast_brief.record.adapters.base import AdapterError
 from civiccast_brief.record.records import minutes, portal
 from civiccast_brief.record.records.pages import own_footer, printed_footers
 from civiccast_brief.record.repo.rows import RecordPage
-from civiccast_brief.weekly.listed import WHOLE_BYTES
+from civiccast_brief.weekly.listed import WHOLE_BYTES, not_fetched
 
 DOCUMENTS_NAME = "documents.json"
 PACKET = "packet"
@@ -45,8 +45,10 @@ COMPILED = 1
 AHEAD_DAYS = portal.DEFAULT_WINDOW_AHEAD_DAYS
 #: Seconds between two requests to the portal.
 PAUSE_S = 1.0
-#: A document that could not be fetched or read: a line for the report.
-_UNREAD = (AdapterError, PyPdfError, ValueError, OSError)
+#: A document that could not be fetched, and one that came and could not be read: each is a line
+#: for the report.
+_NOT_FETCHED = (AdapterError, OSError)
+_UNREAD = (PyPdfError, ValueError)
 
 
 @dataclass(frozen=True)
@@ -176,6 +178,8 @@ def read_documents(fetcher: Fetcher, meeting: Any, body: str) -> tuple[dict[str,
             read = fetcher.read(packet)
             documents.append(_entry(PACKET, read, range(1, len(read.pages) + 1)))
             lines.append(f"packet: {len(read.pages)} pages")
+        except _NOT_FETCHED as exc:
+            lines.append(not_fetched(PACKET, exc))
         except _UNREAD as exc:
             lines.append(f"packet: not read: {exc}")
 
@@ -190,6 +194,8 @@ def read_documents(fetcher: Fetcher, meeting: Any, body: str) -> tuple[dict[str,
             if entry is not None:
                 documents.append(entry)
             lines.append(f"minutes: {line}")
+    except _NOT_FETCHED as exc:
+        lines.append(not_fetched(MINUTES, exc))
     except _UNREAD as exc:
         lines.append(f"minutes: not read: {exc}")
     return {"format": 1, "documents": documents}, lines

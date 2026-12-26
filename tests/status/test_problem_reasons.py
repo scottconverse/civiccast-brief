@@ -455,3 +455,38 @@ def test_did_not_run_is_shown_for_two_weeks_from_the_first_hold(tmp_path: Path) 
         "Longmont: Roundup did not run"
     ]
     assert desk_problems(datetime(2026, 12, 16, 12, tzinfo=UTC)) == []
+
+
+def _problems(collection: Any) -> list[Any]:
+    names = [city.name for city in collection.cities]
+    return build_problems(
+        cities=collection.cities,
+        tasks=_healthy_tasks(*names),
+        backups=_healthy_backups(),
+        machine={"disk": {}},
+        desk={"ok": True},
+        now=NOW,
+    )
+
+
+def test_a_document_that_could_not_be_fetched_is_an_amber_problem_and_the_run_stays_ok(
+    tmp_path: Path,
+) -> None:
+    line = (
+        "2026-12-15 City Council: DOCUMENT PROBLEM: packet could not be fetched: "
+        "https://x.test/p.pdf: failed: HTTP 500"
+    )
+    note = "2026-12-15 City Council: NOTE: agenda: not read: https://x.test/a is not a document"
+    text = f"2026-12-15 City Council: done\n{line}\n{note}\n2026-12-20T06:10:00 weekly run exit code 0\n"
+    _install_log(tmp_path, "erie", "2026-12-20_0600.log", text)
+
+    collection = collect_cities(tmp_path, now=NOW, cities=("erie",))
+    [problem] = _problems(collection)
+
+    last_run = collection.cities[0].last_run
+    assert last_run is not None and last_run["status"] == "ok"
+    assert last_run["meeting_failures"] == []
+    assert (problem.severity, problem.city) == ("amber", "erie")
+    assert problem.message == "Erie: 1 meeting document could not be fetched - Dec 20"
+    assert problem.reason.startswith("2026-12-15 City Council: packet could not be fetched")
+    assert problem.log.endswith("2026-12-20_0600.log")

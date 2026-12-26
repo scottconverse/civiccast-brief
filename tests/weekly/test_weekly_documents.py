@@ -90,7 +90,7 @@ def test_the_sep_8_meeting_gets_its_draft_minutes_from_the_sep_22_packet(packet_
     data, lines = read_documents(fetcher, meetings[3709], COUNCIL)
 
     # Its own packet (16807) is not on this portal: a line, not a failure.
-    assert lines[0].startswith("packet: not read: ")
+    assert lines[0].startswith("DOCUMENT PROBLEM: packet could not be fetched: ")
     assert "16807" in lines[0] and "404" in lines[0]
     assert lines[1] == "minutes: draft minutes on pages 17-38 of the September 22 packet"
     [minutes] = data["documents"]
@@ -146,7 +146,7 @@ def test_a_packet_over_the_run_limit_is_a_line_not_a_download(packet_sep22):
 
     data, lines = read_documents(fetcher, meetings[3712], COUNCIL)
 
-    assert lines[0].startswith("packet: not read: ")
+    assert lines[0].startswith("DOCUMENT PROBLEM: packet could not be fetched: ")
     assert "1000" in lines[0] or "limit" in lines[0].lower()
     assert all(d["kind"] != "packet" for d in data["documents"])
 
