@@ -1636,6 +1636,7 @@ class Dropped:
     quotes: list[Quote] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)  # blanked headings and dek
     sentences: list[str] = field(default_factory=list)  # cut from a kept paragraph
+    named: list[str] = field(default_factory=list)  # full names put in where a surname stood
 
     def add(self, other: Dropped) -> None:
         self.paragraphs += other.paragraphs
@@ -1643,6 +1644,7 @@ class Dropped:
         self.quotes += other.quotes
         self.texts += other.texts
         self.sentences += other.sentences
+        self.named += other.named
 
     def lines(self) -> list[str]:
         out = [f"dropped paragraph: {p.text[:100]}" for p in self.paragraphs]
@@ -1650,6 +1652,7 @@ class Dropped:
         out += [f"dropped quote: claim {q.claim_id}" for q in self.quotes]
         out += [f"blanked: {t[:100]}" for t in self.texts]
         out += [f"dropped sentence: {t[:100]}" for t in self.sentences]
+        out += [f"named in full: {name}" for name in self.named]
         return out
 
 
@@ -1681,6 +1684,21 @@ def keeps_heading(heading: str, before: Sequence[Paragraph], after: Sequence[Par
     return bool(now) and had <= now
 
 
+def _same_opening(first: str, lead: str) -> bool:
+    """Whether ``lead`` is ``first``, or its first sentences. Only first names may be new in it,
+    put in front of a surname whose introduction was cut."""
+    words, new = iter(first.split()), 0
+    wanted = next(words, None)
+    for word in lead.split():
+        if word == wanted:
+            wanted, new = next(words, None), 0
+        elif word[:1].isupper() and new < 3:
+            new += 1
+        else:
+            return False
+    return new == 0
+
+
 def keeps_headline(before: Article, after: Article) -> bool:
     """Whether a story cut down from ``before`` still carries what its headline is about: it
     keeps the lead paragraph and the headline's words. The check reads only a headline's
@@ -1691,8 +1709,9 @@ def keeps_headline(before: Article, after: Article) -> bool:
         return False
     first, lead = before.paragraphs[0], after.paragraphs[0]
     # By its words: a roundup renames the claim ids of the story it takes a paragraph from.
-    same_lead = " ".join(first.text.split()).startswith(" ".join(lead.text.split()))
-    return same_lead and keeps_heading(after.headline, before.paragraphs, after.paragraphs)
+    return _same_opening(first.text, lead.text) and keeps_heading(
+        after.headline, before.paragraphs, after.paragraphs
+    )
 
 
 def drop_unsupported(
