@@ -321,3 +321,19 @@ def test_a_file_list_without_checksums_still_works(tmp_path):
     # Nobody can tell whether these were edited, so they are kept beside the app.
     (aside,) = tmp_path.glob("app-before-*")
     assert _files(aside) == {".hidden/x": "v1", "src/old.py": "v1"}
+
+
+@on_windows
+def test_an_upgrade_of_an_old_install_that_was_cut_off_can_go_on(tmp_path):
+    app, new = tmp_path / "app", tmp_path / "v2"
+    old = {"pyproject.toml": 'name = "civiccast-brief"', "a.py": "old", "uv.lock": "old"}
+    _write(app, old)
+    _write(new, {"pyproject.toml": 'name = "civiccast-brief"', "a.py": "v2"})
+    call = f"Install-Code '{new}' '{app}'"
+    lock = f"$held = [IO.File]::Open('{app / 'uv.lock'}', 'Open', 'Read', 'None')"
+    assert _run_function("Install-Code", f"{lock}\n{call}").returncode != 0
+    done = _run_function("Install-Code", call)
+    assert done.returncode == 0, done.stderr
+    assert _files(app)["a.py"] == "v2"
+    kept = [_files(aside) for aside in tmp_path.glob("app-before-*")]
+    assert {name: text for files in kept for name, text in files.items()} == old

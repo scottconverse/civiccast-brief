@@ -132,7 +132,8 @@ function Install-Code([string]$from, [string]$app) {
         if ($there -and -not $isEarlier) {
             throw "$app already holds other files; pick an empty folder with -AppDir"
         }
-        $there | ForEach-Object { Move-Aside $_ }
+        # pyproject.toml goes last: it shows a later run that this is an install, if this one is cut off.
+        $there | Sort-Object { $_ -eq 'pyproject.toml' } | ForEach-Object { Move-Aside $_ }
     }
     $names = @(Get-ChildItem -LiteralPath $from -Recurse -Force -File | ForEach-Object { $_.FullName.Substring($from.Length + 1) })
     foreach ($name in $names) {
