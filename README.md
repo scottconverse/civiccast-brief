@@ -103,8 +103,9 @@ has the details.
 
 Not yet:
 
-- The email sign-up Worker (`worker/signup`, double opt-in) is built but not connected to a sending
-  account, and is not on any city site.
+- Email sign-up (`worker/signup`, double opt-in) works in a small test, but it is not offered on any
+  city site yet. The running Worker sends through Cloudflare, which delivers only to addresses
+  verified in its account; public sending needs a paid Workers plan or Brevo.
 - The podcast feed follows the Apple Podcasts and Spotify formats but is not listed in either directory.
 - The cloud station with a Windows PC worker is built; the [Hostinger guide](docs/run-on-hostinger.md)
   has not been run on a Linux server.

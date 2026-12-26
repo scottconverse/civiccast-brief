@@ -779,8 +779,8 @@ captions and makes audio, and sends the files back. Station and PC share one tok
 ### Email sign-up and podcast directories
 
 The email sign-up is a Cloudflare Worker in `worker/signup` (TypeScript, double opt-in). The
-podcast feed follows the Apple Podcasts and Spotify formats. Neither is connected to a real
-sending account or directory listing yet; setup steps are in [email-signup.md](email-signup.md)
+podcast feed follows the Apple Podcasts and Spotify formats. No city site offers the
+sign-up yet, and the feeds are in no directory; setup steps are in [email-signup.md](email-signup.md)
 and [podcast-directories.md](podcast-directories.md).
 
 ### Tests
