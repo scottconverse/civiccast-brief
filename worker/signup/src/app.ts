@@ -290,6 +290,8 @@ export interface SenderReport {
   sent: number;
   failed: number;
   feedErrors: string[];
+  /** Mails still "sending" after an hour: nobody knows whether they went out. See docs/email-signup.md. */
+  unsettled?: number;
 }
 
 interface Due {
@@ -332,6 +334,11 @@ export async function runSender(
   const db = env.DB;
   const now = iso(nowMs);
   const report: SenderReport = { newItems: 0, sent: 0, failed: 0, feedErrors: [] };
+  const old = await db
+    .prepare("SELECT COUNT(*) AS n FROM deliveries WHERE status = 'sending' AND at < ?")
+    .bind(iso(nowMs - 3_600_000))
+    .first<{ n: number }>();
+  report.unsettled = old?.n ?? 0;
   const onSite = new Map<string, FeedItem>();
   await db.prepare("DELETE FROM rate_hits WHERE at < ?").bind(nowMs - 2 * DAY * 1000).run();
 

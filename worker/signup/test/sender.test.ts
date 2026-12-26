@@ -134,6 +134,14 @@ describe("sender", () => {
     expect(await runSender(h.env, fetcher(), T0 + 30 * MIN)).toMatchObject({ sent: 0 });
   });
 
+  it("reports the mails nobody can say went out, once they are old", async () => {
+    await twoReadersOneEpisode();
+    h.failWith = { code: "network_timeout" };
+    expect(await runSender(h.env, fetcher(), T0 + 15 * MIN)).toMatchObject({ failed: 2, unsettled: 0 });
+    expect(await runSender(h.env, fetcher(), T0 + 30 * MIN)).toMatchObject({ unsettled: 0 });
+    expect(await runSender(h.env, fetcher(), T0 + 90 * MIN)).toMatchObject({ unsettled: 2 });
+  });
+
   it("sends once when two runs overlap", async () => {
     await twoReadersOneEpisode();
     await Promise.all([runSender(h.env, fetcher(), T0 + 15 * MIN), runSender(h.env, fetcher(), T0 + 15 * MIN)]);
