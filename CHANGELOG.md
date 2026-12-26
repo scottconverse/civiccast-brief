@@ -84,6 +84,14 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Weekly run
 
+- The city search and the weekly run's document reader no longer follow a link or a redirect to an
+  address that is not on the public internet, such as this computer or a device on its network. A
+  web proxy set on the computer still works.
+- A Word file that unpacks to far more than it says is refused before it can fill the memory.
+- A meeting's video or caption address from CivicClerk, eScribe or Vimeo is opened only when it is
+  http or https, never a file or a network path, also for a story's picture. A caption file over 50 MB, or a recording over 24
+  hours, stops that meeting with the reason. So does a caption file cut off on the way, which is not
+  saved.
 - A script that fails or cannot be checked no longer holds the meeting's story, and a roundup's story
   that fails no longer holds its episode. The story is published without audio; the meeting stays
   unfinished, with the reason, and only the script is tried again. A roundup's story has no page of
@@ -140,6 +148,14 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Editor desk
 
+- The desk can answer to its own name behind a web server: set `CIVICCAST_DESK_HOSTS` to that name
+  (several with commas). `127.0.0.1` and `localhost` always work and need no setting. The status page
+  now refuses other names too, so a web page cannot read it through a name of its own; a status page
+  started on another address with `--host` answers to any name, as before.
+- The limit on sign-in tries from one address can no longer be avoided by sending a made-up address
+  in a header, or by sending many tries at once. A request with a broken Content-Length gets a plain
+  refusal instead of a server error. The 2 MB limit on a form now also holds for one sent without its
+  size.
 - Publish, Unpublish, Kill, and Save on a published item now update the public site about 30 seconds
   later, for every city with a website. Before, a live city's site kept the page until its next
   weekly run. A live city's settings are read from its own `weekly-<city>.ps1`; restart the desk

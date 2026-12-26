@@ -46,6 +46,12 @@ def test_the_worker_api_needs_the_token(setup):
     assert client.get("/worker/jobs").json()[CAPTIONS][0]["video_id"] == "oWZpzjzjwnE"
 
 
+def test_the_worker_reaches_a_station_by_its_own_name_with_no_setting(setup, monkeypatch):
+    monkeypatch.delenv("CIVICCAST_DESK_HOSTS", raising=False)
+    client = setup[0]
+    assert client.get("/worker/jobs", headers={"Host": "desk.example.org"}).status_code == 200
+
+
 def test_arrived_captions_start_the_job_and_arrived_audio_queues_a_publish(setup):
     client, inbox, s, steps = setup
     inbox.want_captions("oWZpzjzjwnE")

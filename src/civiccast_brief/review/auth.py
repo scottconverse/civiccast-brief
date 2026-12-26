@@ -133,6 +133,8 @@ class AccountLockout:
         self.window = window
         self._now = clock
         self._store: dict[str, tuple[int, float]] = {}
+        # Sign-ins run on several threads; one must not overwrite another's count.
+        self._lock = threading.Lock()
 
     def _expired(self, last: float) -> bool:
         return self._now() - last > self.window
@@ -146,14 +148,16 @@ class AccountLockout:
 
     def failure(self, email: str) -> None:
         key = normalise_email(email)
-        entry = self._store.get(key)
-        if entry is None or self._expired(entry[1]):
-            self._store[key] = (1, self._now())
-        else:
-            self._store[key] = (entry[0] + 1, self._now())
+        with self._lock:
+            entry = self._store.get(key)
+            if entry is None or self._expired(entry[1]):
+                self._store[key] = (1, self._now())
+            else:
+                self._store[key] = (entry[0] + 1, self._now())
 
     def success(self, email: str) -> None:
-        self._store.pop(normalise_email(email), None)
+        with self._lock:
+            self._store.pop(normalise_email(email), None)
 
 
 class AddressThrottle:
@@ -164,17 +168,19 @@ class AddressThrottle:
         self.window = window
         self._now = clock
         self._hits: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
 
     def take(self, address: str) -> int | None:
         """Count one try. Seconds to wait when over the limit, else None."""
-        now = self._now()
-        hits = [t for t in self._hits.get(address, []) if now - t < self.window]
-        if len(hits) >= self.limit:
+        with self._lock:
+            now = self._now()
+            hits = [t for t in self._hits.get(address, []) if now - t < self.window]
+            if len(hits) >= self.limit:
+                self._hits[address] = hits
+                return max(1, int(-(-(self.window - (now - hits[0])) // 1)))
+            hits.append(now)
             self._hits[address] = hits
-            return max(1, int(-(-(self.window - (now - hits[0])) // 1)))
-        hits.append(now)
-        self._hits[address] = hits
-        return None
+            return None
 
 
 class DeskAuth:

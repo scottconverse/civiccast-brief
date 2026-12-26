@@ -6,15 +6,20 @@ redirects and reads at most a few megabytes; a meeting document may be larger
 (:data:`DOCUMENT_BYTES`). Requests to YouTube take their turn in the process
 pace (:mod:`civiccast_brief.record.pacing`), and a 429 from YouTube holds every later YouTube
 request instead of asking again.
+
+Links and redirects come from other people's pages, so nothing is asked of an address that is not
+on the public internet: this computer, its network, or a reserved range (:class:`_PublicOnly`).
 """
 
 from __future__ import annotations
 
+import ipaddress
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Final
 from urllib.parse import urlsplit
+from urllib.request import getproxies
 
 import httpx
 
@@ -56,6 +61,59 @@ class Page:
         import json
 
         return json.loads(self.content.decode("utf-8-sig"))
+
+
+#: IPv6 addresses that hold an IPv4 one: NAT64 (how an IPv6-only network reaches the IPv4
+#: internet), and an old form nothing public uses.
+_NAT64: Final = ipaddress.ip_network("64:ff9b::/96")
+_IPV4_COMPATIBLE: Final = ipaddress.ip_network("::/96")
+
+
+def _is_public(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip in _IPV4_COMPATIBLE or ip.is_site_local:
+            return False
+        if ip in _NAT64:
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        else:
+            ip = ip.ipv4_mapped or ip
+    return ip.is_global and not ip.is_multicast
+
+
+def _proxies() -> set[tuple[str, int]]:
+    """The host and port of each web proxy this computer is set to use, as httpx reads them."""
+    found = set()
+    for scheme, value in getproxies().items():
+        if scheme in ("http", "https", "all"):
+            parts = urlsplit(value if "://" in value else f"http://{value}")
+            port = parts.port or (443 if parts.scheme == "https" else 80)
+            found.add((parts.hostname or "", port))
+    return found
+
+
+class _PublicOnly:
+    """Refuses a new connection to an address that is not public, before anything is sent on it.
+
+    This is httpcore's ``trace`` hook. It sees the address each connection really reached, for
+    every redirect too, so a name that resolves to a private address is caught. A proxy the owner
+    set may be on this computer or its network; it is let through and does its own lookups.
+    """
+
+    def __init__(self) -> None:
+        self._target = ("", 0)
+
+    def __call__(self, event: str, info: dict[str, Any]) -> None:
+        if event == "connection.connect_tcp.started":
+            self._target = (info["host"], info["port"])
+        elif event == "connection.connect_tcp.complete":
+            stream = info["return_value"]
+            address = stream.get_extra_info("server_addr")[0]
+            if not _is_public(address) and self._target not in _proxies():
+                stream.close()
+                raise FetchError(
+                    f"{self._target[0]} is at {address}, which is not a public internet address"
+                )
 
 
 @dataclass
@@ -112,7 +170,9 @@ class Fetcher:
             self.asked.append(url)
             self.log(f"{method} {url}")
             assert self.client is not None
-            extra: dict[str, Any] = {} if data is None else {"json": data}
+            extra: dict[str, Any] = {"extensions": {"trace": _PublicOnly()}}
+            if data is not None:
+                extra["json"] = data
             try:
                 with self.client.stream(method, url, **extra) as response:
                     if youtube and response.status_code == pacing.RATE_LIMIT_STATUS:

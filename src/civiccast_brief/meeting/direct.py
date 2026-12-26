@@ -17,6 +17,7 @@ The media address is also what ``--diarize`` asks for audio, as Granicus and Cab
 
 from __future__ import annotations
 
+import http.client
 import subprocess
 import urllib.request
 import wave
@@ -24,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from civiccast_brief.record.captions.parse import CaptionParseError, parse_vtt
 from civiccast_brief.record.stt.textflowkit import (
@@ -36,6 +38,10 @@ from civiccast_brief.speech.windows_process import hidden_process_kwargs
 
 FETCH_TIMEOUT_S = 120
 AUDIO_TIMEOUT_S = 3600
+#: The largest caption file read. A real four-hour meeting's, with a time on each word, is 2 MB.
+CAPTION_BYTES = 50_000_000
+#: The most audio kept: 24 hours of 16 kHz mono WAV. The longest meeting seen is 6 h 15 min.
+AUDIO_BYTES = 24 * 3600 * 16000 * 2
 
 #: The name the audio fetch gives, in the usual crawler form; some video hosts refuse
 #: ffmpeg's own name.
@@ -69,13 +75,36 @@ class DirectCapture:
     transcribed: bool = False
 
 
+def is_web_address(url: str) -> bool:
+    """Whether ``url`` is http or https. A listing gives the address, and a ``file:`` address or
+    a network path would read this computer or send its sign-in to another one."""
+    try:
+        parts = urlsplit(url)
+        return parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        return False
+
+
+def _need_web_address(url: str) -> None:
+    if not is_web_address(url):
+        raise DirectError(f"{url} is not a web address (http or https), so it was not opened")
+
+
 def _fetch(url: str) -> str:
+    _need_web_address(url)
     request = urllib.request.Request(url)
     try:
         with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_S) as response:
-            return response.read().decode("utf-8-sig", errors="replace")
-    except OSError as exc:
+            content = response.read(CAPTION_BYTES + 1)
+            if len(content) <= CAPTION_BYTES:
+                # A read with a size returns a body cut off on the way as if it were whole. A
+                # read of the rest, which is empty for a whole body, raises IncompleteRead.
+                content += response.read()
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         raise DirectError(f"could not fetch {url}: {exc}") from exc
+    if len(content) > CAPTION_BYTES:
+        raise DirectError(f"{url} is larger than {CAPTION_BYTES} bytes, too large for captions")
+    return content.decode("utf-8-sig", errors="replace")
 
 
 def capture(
@@ -91,6 +120,9 @@ def capture(
     ``media_url`` is transcribed on this machine; a meeting with no media address cannot run.
     """
     name = meeting_id or "meeting"
+    if media_url:
+        # Checked also when there are captions: the site takes its picture from this address.
+        _need_web_address(media_url)
     if not captions_url:
         if not media_url:
             raise DirectError(f"{name} cannot run: {NO_MEDIA}")
@@ -215,6 +247,7 @@ def fetch_audio(media_url: str, work_dir: Path, meeting_id: str, *, ffmpeg: str 
     wav = work_dir / f"{meeting_id}.wav"
     if wav.exists() and wav.stat().st_size > 0:
         return wav
+    _need_web_address(media_url)
     part = wav.with_suffix(".part.wav")
     argv = [
         ffmpeg,
@@ -227,7 +260,7 @@ def fetch_audio(media_url: str, work_dir: Path, meeting_id: str, *, ffmpeg: str 
         "-ac",
         "1",
     ]
-    argv += ["-ar", "16000", str(part)]
+    argv += ["-ar", "16000", "-fs", str(AUDIO_BYTES), str(part)]
     try:
         done = subprocess.run(
             argv,
@@ -241,5 +274,9 @@ def fetch_audio(media_url: str, work_dir: Path, meeting_id: str, *, ffmpeg: str 
     if done.returncode != 0 or not part.exists():
         tail = done.stderr.decode("utf-8", errors="replace").strip().splitlines()[-1:]
         raise DirectError(f"audio fetch failed for {meeting_id}: {tail}")
+    if part.stat().st_size >= AUDIO_BYTES:
+        # ffmpeg stopped at the limit, so the end of the recording is missing.
+        part.unlink()
+        raise DirectError(f"the recording of {meeting_id} is longer than 24 hours of audio")
     part.replace(wav)
     return wav

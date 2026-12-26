@@ -50,6 +50,8 @@ from starlette.types import Receive, Scope, Send
 
 from civiccast_brief import city as city_file
 from civiccast_brief import setup_check
+from civiccast_brief.hosts import REFUSAL as HOST_REFUSAL
+from civiccast_brief.hosts import host_allowed
 from civiccast_brief.review import (
     listing,
     plain,
@@ -61,13 +63,12 @@ from civiccast_brief.review import (
 from civiccast_brief.review.auth import SESSION_COOKIE, SESSION_SECONDS, AuthError, DeskAuth
 from civiccast_brief.review.store import STATUSES, DeskItem, HistoryEntry, ReviewError, ReviewStore
 from civiccast_brief.review.web import (
-    MAX_FORM_BYTES,
     SECURITY_HEADERS,
     STATIC_DIR,
     TEMPLATE_DIR,
+    FormLimit,
     _address,
     _cross_site,
-    _host_allowed,
     _redirect,
     _route_path,
     city_desk,
@@ -939,18 +940,17 @@ def make_hub_app(
     app.state.hub = hub
     app.state.token = hub.token
 
+    # Inside the guard, which is added after it: a refusal here gets the security headers too.
+    app.add_middleware(FormLimit)
+
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
-        if not _host_allowed(request):
-            response: Response = PlainTextResponse(
-                "This desk answers only to 127.0.0.1 or localhost.\n", status_code=400
-            )
+        if not host_allowed(request.headers.get("host", "")):
+            response: Response = PlainTextResponse(HOST_REFUSAL, status_code=400)
         elif request.method not in ("GET", "POST", "HEAD"):
             response = PlainTextResponse(
                 "Use GET or POST.\n", status_code=405, headers={"Allow": "GET, POST"}
             )
-        elif int(request.headers.get("content-length") or 0) > MAX_FORM_BYTES:
-            response = PlainTextResponse("The form is too large.\n", status_code=413)
         elif _cross_site(request):
             response = PlainTextResponse(
                 "Forbidden: cross-site request blocked.\n", status_code=403

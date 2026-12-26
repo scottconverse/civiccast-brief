@@ -23,7 +23,8 @@ Three guards keep other pages open in the same browser from using the desk:
     and is made when the app starts. A page on another site cannot read it;
   - a browser request from another site or a sibling subdomain (Sec-Fetch-Site other than
     same-origin or none, unless it is a top-level GET) is refused, as TownReporter refuses it;
-  - the Host header must name 127.0.0.1 or localhost, which stops DNS-rebinding pages.
+  - the Host header must name this computer or a name the owner set (``hosts.py``), which stops
+    DNS-rebinding pages.
 The desk also refuses to be framed, so a page cannot place its buttons over this one.
 """
 
@@ -54,12 +55,16 @@ from fastapi.responses import (
 )
 from jinja2 import Environment, FileSystemLoader
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from civiccast_brief import city as city_file
 from civiccast_brief import models as model_settings
 from civiccast_brief import setup_check
 from civiccast_brief import sources as city_sources
 from civiccast_brief.citybuild.youtube import ChannelError, resolve_channel
+from civiccast_brief.hosts import REFUSAL as HOST_REFUSAL
+from civiccast_brief.hosts import host_allowed
 from civiccast_brief.review import (
     desk,
     listing,
@@ -91,7 +96,6 @@ logger = logging.getLogger(__name__)
 
 BIND_HOST: Final = "127.0.0.1"
 DEFAULT_PORT: Final = 8765
-ALLOWED_HOSTNAMES: Final = frozenset({"127.0.0.1", "localhost"})
 MAX_FORM_BYTES: Final = 2 * 1024 * 1024
 #: Paths a visitor reaches before signing in.
 OPEN_PATHS: Final = frozenset({"/sign-in", "/sign-up", "/static/desk.js"})
@@ -268,17 +272,58 @@ def _cross_site(request: Request) -> bool:
 
 
 def _address(request: Request) -> str:
-    """The visitor's address: Cloudflare's header, then the proxy's, then the socket."""
-    for header in ("cf-connecting-ip", "x-forwarded-for"):
-        value = request.headers.get(header, "").split(",")[0].strip()
-        if value:
-            return value
+    """The visitor's address, which the sign-in throttle counts by.
+
+    No header is read here, because any caller can send one. Behind a web server on this computer
+    :func:`serve` has already put the address that server saw in ``request.client``.
+    """
     return request.client.host if request.client else ""
 
 
-def _host_allowed(request: Request) -> bool:
-    host = request.headers.get("host", "")
-    return host.rsplit(":", 1)[0].lower() in ALLOWED_HOSTNAMES if host else False
+class FormLimit:
+    """Refuses a request body over :data:`MAX_FORM_BYTES`, for the desk and the hub.
+
+    A body that says its size is refused before it is read. One sent in chunks says none, so what
+    arrives is counted, and nothing past the limit is read: the page is told the caller hung up,
+    and what it then answers is replaced by the refusal.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        too_large = PlainTextResponse("The form is too large.\n", status_code=413)
+        size = Headers(scope=scope).get("content-length") or "0"
+        if not re.fullmatch(r"[0-9]{1,18}", size):
+            refusal = PlainTextResponse("The Content-Length is not a size.\n", status_code=400)
+            await refusal(scope, receive, send)
+            return
+        if int(size) > MAX_FORM_BYTES:
+            await too_large(scope, receive, send)
+            return
+        arrived = 0
+
+        async def counted() -> Message:
+            nonlocal arrived
+            if arrived <= MAX_FORM_BYTES:
+                message = await receive()
+                arrived += len(message.get("body", b""))
+            return message if arrived <= MAX_FORM_BYTES else {"type": "http.disconnect"}
+
+        async def answer(message: Message) -> None:
+            if arrived <= MAX_FORM_BYTES:
+                await send(message)
+
+        try:
+            await self.app(scope, counted, answer)
+        except Exception:
+            if arrived <= MAX_FORM_BYTES:
+                raise
+        if arrived > MAX_FORM_BYTES:
+            await too_large(scope, receive, send)
 
 
 def article_from_form(article: Mapping[str, Any], form: Mapping[str, str]) -> dict[str, Any]:
@@ -1291,18 +1336,17 @@ def make_desk_app(
     )
     app.state.desk = state
 
+    # Inside the guard, which is added after it: a refusal here gets the security headers too.
+    app.add_middleware(FormLimit)
+
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
-        if not _host_allowed(request):
-            response: Response = PlainTextResponse(
-                "This desk answers only to 127.0.0.1 or localhost.\n", status_code=400
-            )
+        if not host_allowed(request.headers.get("host", "")):
+            response: Response = PlainTextResponse(HOST_REFUSAL, status_code=400)
         elif request.method not in ("GET", "POST", "HEAD"):
             response = PlainTextResponse(
                 "Use GET or POST.\n", status_code=405, headers={"Allow": "GET, POST"}
             )
-        elif int(request.headers.get("content-length") or 0) > MAX_FORM_BYTES:
-            response = PlainTextResponse("The form is too large.\n", status_code=413)
         elif _cross_site(request):
             response = PlainTextResponse(
                 "Forbidden: cross-site request blocked.\n", status_code=403
@@ -2426,7 +2470,19 @@ def city_desk(
 
 
 def serve(app: FastAPI, port: int = DEFAULT_PORT) -> None:
-    """Run the desk on 127.0.0.1 until Ctrl+C."""
+    """Run the desk on 127.0.0.1 until Ctrl+C.
+
+    Only a web server on this computer is believed about the visitor's address. uvicorn takes the
+    last address in its X-Forwarded-For, the one that server added, not what the caller wrote.
+    """
     import uvicorn
 
-    uvicorn.run(app, host=BIND_HOST, port=port, log_level="warning", log_config=None)
+    uvicorn.run(
+        app,
+        host=BIND_HOST,
+        port=port,
+        log_level="warning",
+        log_config=None,
+        proxy_headers=True,
+        forwarded_allow_ips=BIND_HOST,
+    )

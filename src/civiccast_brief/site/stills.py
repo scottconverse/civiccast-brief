@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from civiccast_brief.meeting.direct import is_web_address
 from civiccast_brief.speech.windows_process import hidden_process_kwargs
 
 STILLS_ASSET_DIR = "/assets/stills"
@@ -250,7 +251,12 @@ def _grab_frame(media_url: str, seconds: float, runner: Runner) -> bytes | None:
 def media_still(
     media_url: str, lead_seconds: float | None, *, runner: Runner | None = None
 ) -> bytes | None:
-    """One JPEG frame from the source's media, at the best moment that is not blank. Never raises."""
+    """One JPEG frame from the source's media, at the best moment that is not blank. Never raises.
+
+    None for an address that is not on the web: ffmpeg would open a file or a network path.
+    """
+    if not is_web_address(media_url):
+        return None
     run = runner or _default_runner
     try:
         duration = probe_duration(media_url, run)

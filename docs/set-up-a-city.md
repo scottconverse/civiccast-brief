@@ -756,6 +756,10 @@ The station will not start with a `"worker"` folder and no token.
 python -m civiccast_brief.station worker --station https://desk.example.org
 ```
 
+The desk answers only to `127.0.0.1` and `localhost`. When the web server in front of a station sends
+the desk's own name on, set the environment variable `CIVICCAST_DESK_HOSTS` to that name on the
+station (`desk.example.org`; several with commas). The worker does not need it.
+
 Every 5 minutes it asks the station what it needs. It fetches each video's captions with yt-dlp,
 or reads the transcript panel in Chrome, and makes each episode's audio with the voice engine
 named in the request. Then it sends the files back.
