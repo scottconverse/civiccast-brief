@@ -6,8 +6,6 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 - Weekly roundups are off. `weekly run --roundups` makes them, and tries failed ones again, as before.
   Published roundups stay on the site. An old failed roundup no longer fails a run or shows as a problem.
-- When the check cuts the sentence that introduced a person, the next mention gets the full name. Where
-  that cannot be done safely, that sentence is cut too.
 - The weekly run transcribes a YouTube video on your machine by itself when it was posted 7 or more days
   ago and YouTube has no captions for it. A bot check or a failed read never starts this.
 - A source that blocks the reader with a challenge page is a warning first: amber on the status page, and
