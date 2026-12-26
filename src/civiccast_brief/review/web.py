@@ -1051,10 +1051,14 @@ class Problem:
 
 
 def _problems(
-    items: Sequence[DeskItem], job: Any, site_lines: Mapping[int, plain.SiteLine]
+    items: Sequence[DeskItem],
+    job: Any,
+    site_lines: Mapping[int, plain.SiteLine],
+    *,
+    roundups: bool = True,
 ) -> list[Problem]:
     """What needs the editor: a failed last run, a site that does not show what was decided,
-    failed checks, unpublished work."""
+    failed checks, unpublished work. With ``roundups`` off, an unpublished roundup is none."""
     found: list[Problem] = []
     if job is not None and job.last is not None and job.last.status in ("failed", "interrupted"):
         why = f"The last run {job.last.status}"
@@ -1068,6 +1072,8 @@ def _problems(
         line = site_lines.get(item.id)
         if line is not None and line.state == "failed":
             found.append(Problem(name, line.text, f"/items/{item.id}"))
+        if item.meeting_id.startswith("roundup ") and not roundups:
+            continue
         if item.status in ("review", "held") and item.checks_passed is False:
             note = f": {plain.check_issue(item.checks_note)}" if item.checks_note else ""
             found.append(
@@ -1562,7 +1568,7 @@ def make_desk_app(
             weekly_summary=weekly_summary.latest(store, station, roundups=state.roundups_on())
             if not status
             else None,
-            problems=_problems(everything, job, state.site_lines()),
+            problems=_problems(everything, job, state.site_lines(), roundups=state.roundups_on()),
             went_out=[i for i in everything if i.status == "published"],
         )
 
