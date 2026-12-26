@@ -65,6 +65,7 @@ from civiccast_brief.meeting.cli import (
     INCOMPLETE_RECAP_EXIT,
     LIVE_NOT_STARTED_EXIT,
 )
+from civiccast_brief.meeting.direct import short_recordings
 from civiccast_brief.meeting.roster import MEETING_ROSTER_FILE
 from civiccast_brief.record.video.youtube.listing import VideoError
 from civiccast_brief.review import voices
@@ -113,6 +114,7 @@ from civiccast_brief.weekly.find import (
     Found,
     youtube_link,
 )
+from civiccast_brief.weekly.listed import not_fetched
 from civiccast_brief.weekly.on_site import deployed
 from civiccast_brief.weekly.on_site import key as on_site_key
 from civiccast_brief.weekly.worker import AUDIO, CAPTIONS, WorkerFolder, audio_key
@@ -852,6 +854,13 @@ def _media_links(meeting: Found, entry: dict[str, Any]) -> tuple[str, str]:
     return media_url, captions_url or ""
 
 
+def _entry_lines(entry: Mapping[str, Any]) -> list[str]:
+    """What a meeting's steps have to say in the report, whether it was made or failed."""
+    return [
+        line for part in ("documents", "audio", "roster", "links") for line in entry.get(part, [])
+    ]
+
+
 def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[str, Any]) -> None:
     """Run one meeting's steps, skipping the ones ``entry`` says are done. Updates ``entry``."""
     folder = settings.work / folder_for(meeting)
@@ -865,6 +874,7 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
             for field in (
                 "done",
                 "documents",
+                "audio",
                 "roster",
                 "script_txt",
                 "script_json",
@@ -882,9 +892,9 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
         try:
             data, lines = meeting.documents()
         except Exception as exc:
-            # Not done: no file was written, so the next run tries the portal again and the
-            # meeting is never handed a documents.json that does not exist.
-            entry["documents"] = [f"documents not read: {exc}"]
+            # Not done: no file was written, so the meeting is never handed a documents.json that
+            # does not exist, and a run that has to try the meeting again asks the portal again.
+            entry["documents"] = [not_fetched("the meeting's documents", exc)]
             if meeting.official_record is not None:
                 raise StepFailed(
                     f"corrected meeting's official documents could not be read: {exc}"
@@ -977,6 +987,7 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
         if entry.pop("incomplete_recap", None) == retry_key:
             argv.append("--reuse-draft")
         code = steps.meeting([*argv, *source])
+        entry["audio"] = [f"AUDIO PROBLEM: {short}" for short in short_recordings(folder)]
         if code == INCOMPLETE_RECAP_EXIT:
             entry["incomplete_recap"] = retry_key
             raise StepFailed("meeting run failed: recap coverage incomplete")
@@ -2593,7 +2604,7 @@ def run_week(
             counted += 1
             _record(state, entry, str(exc))
             report.add(f"{meeting.day} {meeting.title}: failed: {exc}", failed=True)
-            for line in [*entry.get("roster", []), *entry.get("links", [])]:
+            for line in _entry_lines(entry):
                 report.add(f"{meeting.day} {meeting.title}: {line}")
             continue
         counted += 1
@@ -2601,8 +2612,7 @@ def run_week(
         report.add(f"{meeting.day} {meeting.title}: done")
         if redoing:
             report.add(_redo_line(settings, meeting))
-        lines = [*entry.get("documents", []), *entry.get("roster", []), *entry.get("links", [])]
-        for line in lines:
+        for line in _entry_lines(entry):
             report.add(f"{meeting.day} {meeting.title}: {line}")
     if redo:
         report.add("roundup: skipped (redo)")

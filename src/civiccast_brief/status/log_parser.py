@@ -11,6 +11,8 @@ _TIMESTAMP = re.compile(r"^(?:\ufeff)?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\s+(.
 _LOG_STAMP = re.compile(r"^(?:publish-)?(\d{4}-\d{2}-\d{2})_(\d{4})\.log$")
 _WEEKLY_EXIT = re.compile(r"\bweekly run exit code (-?\d+)\b")
 _PUBLISH_EXIT = re.compile(r"\bpublish exit code (-?\d+)\b")
+#: The deploy scripts stop here, before the site itself is sent.
+_UPLOAD_FAILED = re.compile(r"\bupload failed for\b")
 _DEPLOY_EXIT = re.compile(r"\bdeploy exit code (-?\d+)\b")
 _ROUNDUP_FAILED = re.compile(r"\broundup: failed:\s*(.+)$")
 _ROUNDUP_DONE = re.compile(r"\broundup: done \((\d+) meetings?\)")
@@ -27,6 +29,11 @@ _MEETING_FAILURE = re.compile(
     r"^(\d{4}-\d{2}-\d{2}\s+.+?):\s+(?:brief\s+)?failed:\s*(.+)$",
     re.IGNORECASE,
 )
+_DOCUMENT_PROBLEM = re.compile(r"^(\d{4}-\d{2}-\d{2}\s+.+?):\s+DOCUMENT PROBLEM:\s*(.+)$")
+_AUDIO_PROBLEM = re.compile(r"^(\d{4}-\d{2}-\d{2}\s+.+?):\s+AUDIO PROBLEM:\s*(.+)$")
+_PARTIAL_PROBLEM = re.compile(r"^partial source problem:\s*(.+)$", re.IGNORECASE)
+#: Lines about a meeting that may hold the word "failed" and are not a failed meeting.
+_NOT_FAILURES = (_DOCUMENT_PROBLEM, _AUDIO_PROBLEM, _PARTIAL_PROBLEM)
 _TRACEBACK_START = "Traceback (most recent call last):"
 _EXPORT_RESULT = re.compile(r"\b(\d+) exported,\s*(\d+) skipped\b")
 _MINUTES_PENDING = re.compile(r"\bminutes:\s*not published yet\b", re.IGNORECASE)
@@ -111,6 +118,12 @@ class LogSummary:
     minutes_pending: bool = False
     deploy_url: str = ""
     source_problems: list[str] = field(default_factory=list[str])
+    #: The parts of a source that could not be read; the run goes on and is not a failed one.
+    partial_problems: list[str] = field(default_factory=list[str])
+    #: "<day> <meeting>: <what> could not be fetched: <why>", one for each document.
+    document_problems: list[str] = field(default_factory=list[str])
+    #: "<day> <meeting>: <how much sound for how long a recording>".
+    audio_problems: list[str] = field(default_factory=list[str])
     check_failures: list[str] = field(default_factory=list[str])
     check_evidence: str = ""
     meeting_failures: list[str] = field(default_factory=list[str])
@@ -151,6 +164,9 @@ class LogSummary:
             "minutes_pending": self.minutes_pending,
             "deploy_url": self.deploy_url,
             "source_problems": list(self.source_problems),
+            "partial_problems": list(self.partial_problems),
+            "document_problems": list(self.document_problems),
+            "audio_problems": list(self.audio_problems),
             "check_failures": list(self.check_failures),
             "check_evidence": self.check_evidence,
             "meeting_failures": list(self.meeting_failures),
@@ -342,7 +358,7 @@ def _meeting_failures(messages: list[str]) -> tuple[list[str], str]:
     seen: set[tuple[str, str]] = set()
     for message in messages:
         match = _MEETING_FAILURE.fullmatch(message)
-        if match is None:
+        if match is None or any(pattern.match(message) for pattern in _NOT_FAILURES):
             continue
         title = match[1].strip()
         reason = match[2].strip()
@@ -381,7 +397,7 @@ def _traceback_line(lines: list[str] | tuple[str, ...]) -> str:
             or _PUBLISH_EXIT.search(stripped)
             or _DEPLOY_EXIT.search(stripped)
             or _ROUNDUP_FAILED.search(stripped)
-            or stripped.lower().startswith("source problem:")
+            or stripped.lower().startswith(("source problem:", "partial source problem:"))
         ):
             active = False
             continue
@@ -443,6 +459,9 @@ def parse_log_lines(
         elif code := _DEPLOY_EXIT.search(message):
             summary.deploy_exit_code = int(code[1])
             summary.finished_at = last_at
+        elif _UPLOAD_FAILED.search(message):
+            summary.deploy_exit_code = 1
+            summary.finished_at = last_at
         elif failed := _ROUNDUP_FAILED.search(message):
             summary.roundup_status = "failed"
             summary.roundup_detail = failed[1].strip()
@@ -468,8 +487,14 @@ def parse_log_lines(
             summary.minutes_pending = True
         elif deploy := _DEPLOYMENT_COMPLETE.search(message):
             summary.deploy_url = deploy[1].rstrip(".,)")
+        elif problem := _PARTIAL_PROBLEM.search(message):
+            summary.partial_problems.append(problem[1].strip())
         elif problem := _SOURCE_PROBLEM.search(message):
             summary.source_problems.append(problem[1].strip())
+        elif document := _DOCUMENT_PROBLEM.match(message):
+            summary.document_problems.append(f"{document[1]}: {document[2].strip()}")
+        elif audio := _AUDIO_PROBLEM.match(message):
+            summary.audio_problems.append(f"{audio[1]}: {audio[2].strip()}")
 
         call = _parse_model_call(message, last_at, source)
         if call is None:

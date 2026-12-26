@@ -340,6 +340,7 @@
 
   function cityRunText(city) {
     var run = obj(city.last_run);
+    if (city.logs_error) return { text: "Logs unreadable", tone: "warn", title: city.logs_error };
     if (!run.started_at && !run.status) return { text: "—", tone: "muted", title: "" };
     var when = formatMoment(run.started_at, true);
     var status = String(run.status || "unknown");
@@ -353,7 +354,7 @@
       };
     }
     if (status === "running") return { text: when + " · Running", tone: "warn", title: run.log || "" };
-    return { text: when + " · Unknown", tone: "muted", title: run.log || "" };
+    return { text: when + " · Did not finish", tone: "warn", title: run.log || "" };
   }
 
   function citySiteText(city) {
@@ -383,7 +384,10 @@
     var roundup = obj(city.roundup);
     if (site.available && !site.ok) return { text: "Site down", className: "bad" };
     if (String(run.status || "") === "failed") return { text: "Run failed", className: "bad" };
+    if (city.last_deploy && city.last_deploy.ok === false) return { text: "Deploy failed", className: "bad" };
     if (String(roundup.status || "") === "failed") return { text: "Roundup failed", className: "bad" };
+    if (city.logs_error || String(run.status || "") === "unknown") return { text: "Run unknown", className: "warn" };
+    if (city.desk_error) return { text: "Desk unreadable", className: "warn" };
     if (String(item.status || "") === "held") return { text: "Held", className: "warn" };
     if (String(item.status || "") === "review") return { text: "Review", className: "warn" };
     if (String(run.status || "") === "running") return { text: "Running", className: "warn" };

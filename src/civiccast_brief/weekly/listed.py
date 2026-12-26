@@ -32,7 +32,7 @@ from civiccast_brief.citybuild.documents import (
     read_document,
     sniff_document,
 )
-from civiccast_brief.citybuild.fetch import Fetcher, FetchError
+from civiccast_brief.citybuild.fetch import Fetcher, FetchError, Unreadable
 from civiccast_brief.citybuild.page import first_date, link_date, parse, squash
 from civiccast_brief.citybuild.read import _MEETING_WORD, body_matches
 from civiccast_brief.sources import Source
@@ -66,6 +66,9 @@ class Doc:
 #: The city's name for the listing in progress (set by :func:`list_docs`): a platform's name for a
 #: body may leave it off. A context variable, so no reader needs a new argument.
 _CITY: ContextVar[str] = ContextVar("listed_city", default="")
+#: What the listing in progress could not read (set by :func:`list_docs`), in plain words. The
+#: rest of the source is still listed.
+_PROBLEMS: ContextVar[list[str]] = ContextVar("listed_problems")
 
 
 def _listed_body(source: Source, named: str) -> str:
@@ -97,7 +100,7 @@ def _civicclerk(source: Source, first: date, last: date, fetcher: Fetcher) -> li
     from civiccast_brief.weekly.find import match_body
 
     docs = []
-    for d in platforms.clerk_docs(source.tenant, fetcher, last):
+    for d in platforms.clerk_docs(source.tenant, fetcher, last, _PROBLEMS.get(None)):
         # The category files a document under a body ("General" for Erie's 17 November study
         # session); the event name names it, as the video path's title does.
         if not _listed_body(source, d.body):
@@ -111,7 +114,7 @@ def _civicclerk(source: Source, first: date, last: date, fetcher: Fetcher) -> li
 def _escribe(source: Source, first: date, last: date, fetcher: Fetcher) -> list[Doc]:
     base = platforms.escribe_base(source.tenant)
     docs = []
-    for meeting in platforms.escribe_meetings(source.tenant, fetcher, last):
+    for meeting in platforms.escribe_meetings(source.tenant, fetcher, last, _PROBLEMS.get(None)):
         named = f"{meeting.get('MeetingName')} {meeting.get('MeetingType')}"
         body = _listed_body(source, platforms.escribe_body(named)) or _listed_body(source, named)
         if not body:
@@ -131,22 +134,34 @@ def _civicweb(source: Source, first: date, last: date, fetcher: Fetcher) -> list
             continue
         try:
             docs += platforms.civicweb_docs(source.tenant, meeting, fetcher)
-        except FetchError:
-            continue  # one meeting's document list did not answer; the others are still listed
+        except FetchError as exc:
+            # The other meetings are still listed.
+            _PROBLEMS.get().append(
+                f"{meeting['Name']} on {meeting['day']}: its documents could not be listed: {exc}"
+            )
     return _keep(source, docs, first, last)
 
 
 def _civicplus(source: Source, first: date, last: date, fetcher: Fetcher) -> list[Doc]:
     docs: list[Any] = []
-    for path, parse_page in (
+    failed: list[FetchError] = []
+    centers = (
         ("/AgendaCenter", platforms.agenda_center),
         ("/Archive.aspx", platforms.archive_center),
-    ):
-        page = fetcher.try_get(f"https://{source.site}{path}")
-        if page is None:
+    )
+    for path, parse_page in centers:
+        try:
+            page = fetcher.get(f"https://{source.site}{path}")
+        except FetchError as exc:
+            failed.append(exc)
             continue
         host = (urlsplit(page.url).hostname or source.site).lower()
         docs += parse_page(host, page.text)
+    # Many sites have only one of the two, and answer 404 for the other.
+    neither = len(failed) == len(centers)
+    _PROBLEMS.get().extend(
+        str(exc) for exc in failed if neither or not str(exc).endswith("HTTP 404")
+    )
     return _keep(source, docs, first, last)
 
 
@@ -175,8 +190,10 @@ def _webpage(source: Source, first: date, last: date, fetcher: Fetcher) -> list[
             # "Member Events for November" is on the list too, and is not a meeting.
             if not _MEETING_WORD.search(link.text):
                 continue
-            inner = fetcher.try_get(link.url)
-            if inner is None:
+            try:
+                inner = fetcher.get(link.url)
+            except FetchError as exc:
+                _PROBLEMS.get().append(f"{link.text} on {day}: its page could not be opened: {exc}")
                 continue
             _, inner_links, _ = parse(inner.text, inner.url)
             for doc in document_links(inner_links):
@@ -191,8 +208,15 @@ def _webpage(source: Source, first: date, last: date, fetcher: Fetcher) -> list[
     return _keep(source, docs, first, last)
 
 
+#: How a file or folder that the owner did not share answers, in every run.
+_UNSHARED: Final = ("HTTP 401", "HTTP 403", "HTTP 404")
+
+
 def _gdrive(source: Source, first: date, last: date, fetcher: Fetcher) -> list[Doc]:
-    files, _notes = drive.walk(source.folder_id, fetcher, last + DRIVE_LATE)
+    files, notes = drive.walk(source.folder_id, fetcher, last + DRIVE_LATE)
+    for note in notes:
+        if drive.NOT_OPENED in note and (source.folder_id in note or not note.endswith(_UNSHARED)):
+            _PROBLEMS.get().append(note)
     docs = []
     for entry in files:
         # The meeting day is the one in the file's name; the day it was changed is not it. A
@@ -205,7 +229,13 @@ def _gdrive(source: Source, first: date, last: date, fetcher: Fetcher) -> list[D
                 continue
             try:
                 day = read_document(entry.url, fetcher, entry.title).first_date
-            except FetchError:
+            except Unreadable:
+                continue
+            except FetchError as exc:
+                if not str(exc).endswith(_UNSHARED):
+                    _PROBLEMS.get().append(
+                        f"{entry.title}: it could not be opened to read its date: {exc}"
+                    )
                 continue
         if day is not None:
             docs.append(platforms.Doc("", day, entry.title, entry.url, kind_of(entry.title)))
@@ -224,14 +254,24 @@ READERS: Final[dict[str, Callable[[Source, date, date, Fetcher], list[Doc]]]] = 
 
 
 def list_docs(
-    source: Source, first: date, last: date, fetcher: Fetcher, city: str = ""
+    source: Source,
+    first: date,
+    last: date,
+    fetcher: Fetcher,
+    city: str = "",
+    problems: list[str] | None = None,
 ) -> list[Doc]:
-    """Every document the source lists for its bodies from ``first`` to ``last``."""
+    """Every document the source lists for its bodies from ``first`` to ``last``.
+
+    ``problems`` gets a line for each part of the source that could not be read. A source whose
+    own page does not answer raises."""
     token = _CITY.set(city)
+    problems_token = _PROBLEMS.set([] if problems is None else problems)
     try:
         return READERS[source.kind](source, first, last, fetcher)
     finally:
         _CITY.reset(token)
+        _PROBLEMS.reset(problems_token)
 
 
 # ----- Reading a document in full ---------------------------------------------------------------
@@ -247,7 +287,7 @@ def _pdf_pages(content: bytes, url: str) -> tuple[list[str], list[int]]:
         reader = PdfReader(io.BytesIO(content))
         listed = list(reader.pages)
     except (PyPdfError, ValueError, KeyError, TypeError) as exc:
-        raise FetchError(f"{url} is a PDF that could not be read: {exc}") from exc
+        raise Unreadable(f"{url} is a PDF that could not be read: {exc}") from exc
     pages: list[str] = []
     unread: list[int] = []
     for number, page in enumerate(listed, start=1):
@@ -278,12 +318,12 @@ def read_pages(doc: Doc, fetcher: Fetcher) -> tuple[str, list[str], list[int]]:
     kind = sniff_document(content, doc.url, page.content_type)
     if kind == "pdf":
         if not content.startswith(b"%PDF"):
-            raise FetchError(f"{doc.url} was to be a PDF but is not one")
+            raise Unreadable(f"{doc.url} was to be a PDF but is not one")
         pages, unread = _pdf_pages(content, doc.url)
     elif kind == "docx":
         pages = [_docx_text(content, doc.url)]
     elif kind == "doc":
-        raise FetchError(
+        raise Unreadable(
             f"{doc.url} is a legacy Office file (OLE .doc or .msg) that cannot be read"
         )
     elif kind == "html":
@@ -293,7 +333,7 @@ def read_pages(doc: Doc, fetcher: Fetcher) -> tuple[str, list[str], list[int]]:
         else:
             title, items = platforms.escribe_items(page.text)
             if not items:
-                raise FetchError(f"{doc.url} answered with a web page, not the document")
+                raise Unreadable(f"{doc.url} answered with a web page, not the document")
             pages = ["\n".join([title, *items]) if title else "\n".join(items)]
     elif kind == "text":
         # A scanned WebLink document comes as its pages' text with a form feed between pages.
@@ -301,10 +341,15 @@ def read_pages(doc: Doc, fetcher: Fetcher) -> tuple[str, list[str], list[int]]:
     else:
         # A recording or another file listed beside the documents (Boulder's Laserfiche folders
         # hold each meeting's MP3).
-        raise FetchError(f"{doc.url} is not a document ({page.content_type or 'no type'})")
+        raise Unreadable(f"{doc.url} is not a document ({page.content_type or 'no type'})")
     if not any(p.strip() for p in pages):
-        raise FetchError(f"{doc.url} has no text to read (a scan without text?)")
+        raise Unreadable(f"{doc.url} has no text to read (a scan without text?)")
     return hashlib.sha256(content).hexdigest(), pages, unread
+
+
+def not_fetched(what: str, exc: Exception) -> str:
+    """The report line for a listed document that did not come. The status page looks for it."""
+    return f"DOCUMENT PROBLEM: {what} could not be fetched: {' '.join(str(exc).split())}"
 
 
 def read_all(docs: Sequence[Doc], fetcher: Fetcher) -> tuple[dict[str, Any], list[str]]:
@@ -315,7 +360,11 @@ def read_all(docs: Sequence[Doc], fetcher: Fetcher) -> tuple[dict[str, Any], lis
         try:
             sha, pages, unread = read_pages(doc, fetcher)
         except FetchError as exc:
-            lines.append(f"NOTE: {doc.what}: not read: {exc}")
+            # A site that blocks this program is reported by its listing.
+            if isinstance(exc, Unreadable) or browser.BLOCKED in str(exc):
+                lines.append(f"NOTE: {doc.what}: not read: {exc}")
+            else:
+                lines.append(not_fetched(doc.what, exc))
             continue
         numbered = [{"page": n, "text": text} for n, text in enumerate(pages, start=1)]
         documents.append({"kind": doc.what, "url": doc.url, "sha256": sha, "pages": numbered})

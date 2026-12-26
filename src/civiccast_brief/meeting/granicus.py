@@ -13,6 +13,7 @@ items by the local speech program (see :mod:`civiccast_brief.meeting.direct`).
 from __future__ import annotations
 
 import html
+import http.client
 import json
 import re
 import subprocess
@@ -34,6 +35,12 @@ _ROW_RE = re.compile(r"<tr\b.*?</tr>", re.DOTALL | re.IGNORECASE)
 _CELL_RE = re.compile(r"<td\b([^>]*)>(.*?)(?=<td\b|</tr>)", re.DOTALL | re.IGNORECASE)
 _TAG_RE = re.compile(r"<[^>]+>")
 _CLIP_RE = re.compile(r"MediaPlayer\.php\?view_id=(\d+)&(?:amp;)?clip_id=(\d+)", re.IGNORECASE)
+#: A cell of the meeting list, in both page templates.
+_LIST_ITEM_RE = re.compile(r"<td\b[^>]*\blistItem\b")
+#: What a list with nothing on it says: "There are no archived meetings".
+_SAYS_NONE_RE = re.compile(
+    r"\bno (?:\w+ ){0,3}(?:meetings?|events?|recordings?|videos?|archives?)\b", re.IGNORECASE
+)
 _MP3_RE = re.compile(r"https?://[^\"'\s]+\.mp3", re.IGNORECASE)
 _MP4_RE = re.compile(r"https://archive-video\.granicus\.com/[^\"'\s]+\.mp4", re.IGNORECASE)
 _CUE_RE = re.compile(r"^(\d+):(\d{2}):(\d{2})\.(\d{3})\s*-->\s*(\d+):(\d{2}):(\d{2})\.(\d{3})")
@@ -60,7 +67,7 @@ def _fetch(url: str) -> str:
     try:
         with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_S) as response:
             return response.read().decode("utf-8", errors="replace")
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise GranicusError(f"could not fetch {url}: {exc}") from exc
 
 
@@ -118,12 +125,27 @@ def parse_publisher(page: str, host: str) -> list[Clip]:
     return clips
 
 
+class NoMeetingList(GranicusError):
+    """The page came, but it is not a meeting list this program can read."""
+
+
+def _is_empty_list(page: str) -> bool:
+    """Whether a page that gave no clip is a meeting list with no recording on it yet, and not an
+    error page or a list whose rows have another shape."""
+    if _CLIP_RE.search(page):
+        return False
+    return bool(_LIST_ITEM_RE.search(page) or _SAYS_NONE_RE.search(_text(page)))
+
+
 def list_clips(host: str, view_id: int) -> list[Clip]:
     url = f"https://{host}/ViewPublisher.php?view_id={view_id}"
     page = _fetch(url)
     python = townlight_imports.configured_python()
     if not python:
-        return parse_publisher(page, host)
+        clips = parse_publisher(page, host)
+        if not clips and not _is_empty_list(page):
+            raise NoMeetingList(f"no meeting could be read from {url}: it is not the usual list")
+        return clips
     try:
         response = townlight_imports.normalize(
             python, "granicus", url, page.encode("utf-8"), input_format="viewpublisher-html"

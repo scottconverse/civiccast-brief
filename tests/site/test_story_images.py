@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import http.client
+import io
 import json
 import shutil
 import subprocess
@@ -200,3 +202,32 @@ def test_a_build_with_no_ffmpeg_still_works_and_uses_the_graphic(tmp_path: Path)
     assert report.stories == 1
     assert "/assets/topics/budget.svg" in home
     assert "/assets/stills/" not in home
+
+
+class _Answer:
+    """A saved HTTP answer for http.client to read, as urlopen hands one over."""
+
+    def __init__(self, raw: bytes) -> None:
+        self.raw = raw
+
+    def makefile(self, _mode: str) -> io.BytesIO:
+        return io.BytesIO(self.raw)
+
+
+def test_a_thumbnail_cut_off_on_the_way_is_not_kept(monkeypatch):
+    def urlopen(request, timeout):
+        # The biggest picture stops short of the length its answer states; the next one is whole.
+        missing = 500 if "maxresdefault" in request.full_url else 0
+        length = b"Content-Length: %d" % (len(JPEG) + missing)
+        response = http.client.HTTPResponse(
+            _Answer(b"HTTP/1.1 200 OK\r\n" + length + b"\r\n\r\n" + JPEG)
+        )
+        response.begin()
+        return response
+
+    monkeypatch.setattr(stills.urllib.request, "urlopen", urlopen)
+
+    assert stills.download("abcdefghijk") == JPEG
+
+    monkeypatch.setattr(stills, "THUMBNAILS", ("maxresdefault",))
+    assert stills.download("abcdefghijk") is None

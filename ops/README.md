@@ -154,13 +154,24 @@ default model used by the scheduled jobs.
 `CivicCast Brief backup` runs it every night at 11 PM, while the user is logged in. It runs the
 copy kept at `C:\dev\civiccast-brief-scratch\backup\backup-brief.ps1`.
 
-- Each run makes `daily\yyyy-MM-dd\` with every `weekly-*` folder and `publish-city.ps1`.
+- Each run makes `daily\yyyy-MM-dd\` with every city folder (`weekly-*`, and `<city>\` with a
+  `city` folder in it for a city added on the desk), the desk accounts database in `accounts\`, and
+  `publish-city.ps1`.
+- The copy is made in `daily\.partial-yyyy-MM-dd` and takes the day's place only when it is whole.
+  A failed run never replaces a good copy from the same day. If there is none, the failed copy is
+  kept with an `INCOMPLETE.txt` that names what is missing.
+- No city folder at all, or no accounts database, is a `FAIL`. `-AccountsDb` names the database if
+  it is not `Documents\CivicCast Brief\desk.db`.
 - `.wav` files are left out: the raw city meeting audio (it can usually be downloaded again)
   and the voice-render scratch files. Finished episode mp3s are kept. A run is about 0.8 GB.
 - Each `desk*.db` is copied with the SQLite backup API and checked with `PRAGMA integrity_check`.
-- Kept: the newest 30 runs, plus the oldest run of each month for a year.
+- Kept: the newest 30 good copies, plus the oldest good copy of each month for a year. An
+  `INCOMPLETE` copy never takes the place of a good one.
 - `backup.log` has every run. Before an upgrade or restore, check that `last-result.txt`
   records `OK` for the intended snapshot and that the expected city's files are present.
+- Only one backup runs at a time. A second one started meanwhile does nothing and ends with exit
+  code 1; the first one writes the result.
+- It runs under PowerShell 7 and under Windows PowerShell 5.1.
 - `-DryRun` shows what it would do; `-Source` and `-Dest` point it somewhere else for a test.
 
 For a standalone desk installed in `%LOCALAPPDATA%\CivicCastBrief\app`, also back up

@@ -95,6 +95,9 @@ class VideoListing:
     fresh_links: Callable[[], tuple[str, str | None]] | None = field(
         default=None, compare=False, repr=False
     )
+    #: Why the media of a listed meeting could not be found, for a source whose listing names the
+    #: meeting and another page names its media (eScribe). Empty when there is nothing to report.
+    problem: str = ""
 
     @property
     def label(self) -> str:

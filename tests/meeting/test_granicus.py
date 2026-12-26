@@ -339,3 +339,35 @@ def test_agenda_url_is_the_viewer_page():
     assert G.agenda_url("goldenco.granicus.com", 2, 6736) == (
         "https://goldenco.granicus.com/AgendaViewer.php?view_id=2&clip_id=6736"
     )
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<html><body>The site is down for maintenance.</body></html>",
+        (
+            '<tr class="listingRow"><td>ZAB</td><td>'
+            '<a href="/MediaPlayer.php?view_id=2&clip_id=5724">Video</a></td></tr>'
+        ),
+    ],
+    ids=["not the list", "rows of another shape"],
+)
+def test_a_page_that_is_not_the_meeting_list_is_not_a_city_with_no_meetings(monkeypatch, page):
+    monkeypatch.setattr(G, "_fetch", lambda url: page)
+    with pytest.raises(G.GranicusError, match="no meeting could be read"):
+        G.list_clips("berkeley.granicus.com", 2)
+
+
+def test_a_meeting_list_with_only_coming_meetings_is_empty(monkeypatch):
+    row = '<tr class="listingRow"><td class="listItem" headers="Name">ZAB</td></tr>'
+    monkeypatch.setattr(G, "_fetch", lambda url: row)
+    assert G.list_clips("berkeley.granicus.com", 2) == []
+
+
+@pytest.mark.parametrize(
+    "says",
+    ["There are no archived meetings.", "No <b>meetings</b> found", "No upcoming events"],
+)
+def test_a_page_that_says_there_are_no_meetings_is_an_empty_list(monkeypatch, says):
+    monkeypatch.setattr(G, "_fetch", lambda url: f"<html><body><p>{says}</p></body></html>")
+    assert G.list_clips("berkeley.granicus.com", 2) == []

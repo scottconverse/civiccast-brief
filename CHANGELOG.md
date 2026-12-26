@@ -4,6 +4,38 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+### Problems are reported
+
+- eScribe: one meeting whose video page cannot be read no longer hides the county's other meetings.
+  That meeting is named as a source problem and the rest are listed.
+- A source that fails no longer looks like one with no meetings. A CivicWeb meeting whose document
+  list does not answer, a CivicPlus Agenda or Archive Center that fails, a board's meeting page or a
+  Drive file or folder that does not open is named, and the rest is listed. A
+  CivicPlus site with neither center, a CivicClerk or eScribe answer with no meeting list in it, and
+  a Granicus page that is not the meeting list are named too. Each is a `partial source problem`
+  line in the report and amber on the status page; the run itself still succeeds.
+- A listed packet, agenda or minutes that could not be fetched is a `DOCUMENT PROBLEM` line in the
+  run's report, also when the meeting failed, and an amber problem on the status page. The meeting
+  still runs on what there is. A document that came but has no text to read stays a note.
+- A site build that stops part way can no longer be deployed. The build removes the home page first
+  and writes it last, and every deploy looks for the home page.
+- The status page reports a failed website update, a change made on the desk that did not reach the
+  website, a weekly run that never finished, and a desk
+  database or run logs it could not read. Before, these were in the city's card at most, or nowhere.
+- After a restart the status page shows each panel as soon as it is read, and says which is still
+  being read, instead of waiting minutes for the slowest.
+- The nightly backup also saves the desk accounts database and cities added on the desk. A second
+  run on one day replaces that day's copy only when it worked. No city folder, or no accounts
+  database, is now a failed backup. The scheduled task runs its own copy of the script, which must
+  be replaced for this to take effect.
+- A Granicus or Cablecast page cut off on the way is reported as that page not fetched, and a cut-off
+  Cablecast caption part is asked for again. A cut-off thumbnail is not kept as a story's picture.
+- A recording that is transcribed here is measured against the length its media states. One that is
+  more than a minute and more than 5% short is refused when there were read errors or a second try
+  ends somewhere else; the meeting is reported as failed and the next run fetches it again. A
+  complete recording with less sound than picture is used; that is an `AUDIO PROBLEM` line in the
+  report and amber on the status page. When the media states no length, the log says so and the run goes on.
+
 ### Story checking
 
 - A meeting story no longer proves itself. Before, the source list the writer made was taken as the

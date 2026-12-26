@@ -227,12 +227,7 @@ class Station:
             ).fetchall()
             for run_id, started_at, pid in running:
                 # A run still going in another process (the desk's) is left alone.
-                if (
-                    pid is None
-                    or int(pid) == os.getpid()
-                    or not _alive(int(pid))
-                    or now - datetime.fromisoformat(started_at) > timedelta(hours=STALE_RUN_HOURS)
-                ):
+                if pid == os.getpid() or not _still_going(pid, started_at, now):
                     conn.execute(
                         "UPDATE station_runs SET status = 'interrupted', finished_at = ?"
                         " WHERE id = ?",
@@ -631,6 +626,24 @@ class Station:
         for worker in self._workers:
             worker.join(timeout)
         self._workers = [w for w in self._workers if w.is_alive()]
+
+
+def _still_going(pid: int | None, started_at: str, now: datetime) -> bool:
+    """Whether a row that says ``running`` is a run whose process has not ended."""
+    age = now - datetime.fromisoformat(started_at)
+    return pid is not None and _alive(int(pid)) and age <= timedelta(hours=STALE_RUN_HOURS)
+
+
+def under_way(conn: sqlite3.Connection, now: datetime) -> bool:
+    """Whether a run is going or a publish is queued, read from a desk's database that another
+    process has open. Nothing is written."""
+    tables = conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'station_%'").fetchall()
+    if len(tables) < 2:
+        return False
+    if conn.execute("SELECT 1 FROM station_meta WHERE key = 'publish_requested'").fetchone():
+        return True
+    running = conn.execute("SELECT pid, started_at FROM station_runs WHERE status = 'running'")
+    return any(_still_going(pid, started_at, now) for pid, started_at in running)
 
 
 def _alive(pid: int) -> bool:

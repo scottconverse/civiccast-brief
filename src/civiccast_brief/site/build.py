@@ -87,6 +87,11 @@ def with_own_name_fixes(site: SiteInput) -> SiteInput:
     )
 
 
+#: Every deploy looks for this file to decide that a site was built, so a build removes it first
+#: and writes it last: one that stops part way leaves nothing to deploy.
+HOME_PAGE = "index.html"
+
+
 def is_site_output(out_dir: Path) -> bool:
     """Whether the folder is owned by a previous attempt to build the site."""
     return (out_dir / MARKER).is_file()
@@ -101,6 +106,8 @@ def prepare_output(out_dir: Path) -> None:
                 f"{out_dir} is not empty and was not made by this builder. "
                 "Choose an empty folder or a folder from an earlier build."
             )
+        # First of all: a deploy takes a folder with a home page for a whole site.
+        (out_dir / HOME_PAGE).unlink(missing_ok=True)
         for child in out_dir.iterdir():
             if child.name == MARKER and not child.is_symlink():
                 continue  # keep ownership if the rebuild is interrupted
@@ -222,13 +229,17 @@ def build_site(
         files += 1
 
     env = make_environment(urls)
+    home = ""
     for spec in pages:
         scripts = list(spec.scripts)
         if publisher_pages.placements:
             scripts.append("/assets/sponsorship.js")
         context = {**spec.context, **publisher_pages.context, "scripts": scripts}
         html = render(env, spec.template, context)
-        write_file(out_dir, _page_file(spec.path), html)
+        if _page_file(spec.path) == HOME_PAGE:
+            home = html  # written last
+        else:
+            write_file(out_dir, _page_file(spec.path), html)
         files += 1
 
     write_file(out_dir, SITEMAP_PATH, seo.sitemap_xml(urls, sitemap_paths))
@@ -252,6 +263,7 @@ def build_site(
 
     publisher_files, publisher_excluded = publisher_pages.export(out_dir, site.city, stamp)
     files += publisher_files
+    write_file(out_dir, HOME_PAGE, home)
 
     return BuildReport(
         out_dir=out_dir,

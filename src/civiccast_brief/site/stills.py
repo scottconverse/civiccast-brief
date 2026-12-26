@@ -16,6 +16,7 @@ graphic (see :mod:`civiccast_brief.site.graphics`).
 from __future__ import annotations
 
 import hashlib
+import http.client
 import subprocess
 import urllib.error
 import urllib.request
@@ -101,7 +102,11 @@ def download(video_id: str) -> bytes | None:
         try:
             with urllib.request.urlopen(request, timeout=10) as response:
                 data: bytes = response.read(MAX_BYTES + 1)
-        except (urllib.error.URLError, OSError, ValueError):
+                if len(data) <= MAX_BYTES:
+                    # A read with a size returns a picture cut off on the way as if it were whole.
+                    # A read of the rest raises IncompleteRead for one that is not.
+                    data += response.read()
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
             continue
         if _is_jpeg(data):
             return data

@@ -1003,11 +1003,25 @@ def test_a_documents_fetch_that_breaks_is_reported_and_the_meeting_still_runs(tm
     assert not (folder / "documents.json").exists()
     assert "2026-11-03 City Council Regular Session: done" in report.lines
     assert (
-        "2026-11-03 City Council Regular Session: documents not read: "
+        "2026-11-03 City Council Regular Session: DOCUMENT PROBLEM: "
+        "the meeting's documents could not be fetched: "
         "Cannot send a request, as the client has been closed." in report.lines
     )
     assert ("meeting", "run") in fake.names()
     assert calls == [1]
+    assert report.failed == 0
+
+
+def test_a_failed_meeting_also_says_which_documents_could_not_be_fetched(tmp_path):
+    from dataclasses import replace
+
+    why = "DOCUMENT PROBLEM: packet could not be fetched: HTTP 500"
+    meeting = replace(COUNCIL_MEETING, documents=lambda: ({"documents": []}, [why]))
+    steps = replace(Fake().steps(), meeting=lambda argv: 1)
+    report = run_week(_settings(tmp_path), [meeting], LAST, steps)
+
+    assert report.failed == 1
+    assert f"2026-11-03 City Council Regular Session: {why}" in report.lines
 
 
 STORY = {
@@ -2913,3 +2927,22 @@ def test_a_roundup_whose_script_fails_still_has_its_story_and_says_where_it_is(t
         line.startswith(f"{roundup_id}: ") and "waits for its episode" in line
         for line in report.lines
     )
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_a_recording_with_less_sound_than_its_length_is_in_the_report(tmp_path, code):
+    from dataclasses import replace
+
+    fake = Fake()
+    short = "30 min of sound for a recording of 60 min; the source has no more"
+
+    def meeting(argv):
+        audio = Path(_opt(argv, "--out")) / "raw" / "audio"
+        audio.mkdir(parents=True)
+        (audio / "9.short.txt").write_text(short, encoding="utf-8")
+        return code or fake.meeting(argv)
+
+    steps = replace(fake.steps(), meeting=meeting)
+    report = run_week(_settings(tmp_path), [COUNCIL_MEETING], LAST, steps)
+    assert f"2026-11-03 City Council Regular Session: AUDIO PROBLEM: {short}" in report.lines
+    assert report.failed == code

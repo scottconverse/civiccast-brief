@@ -6,13 +6,18 @@
 param(
     [string]$Dest   = 'D:\CivicCast-Brief-backups',
     [string]$Source = 'C:\dev\civiccast-brief-scratch',
+    # The desk's sign-in accounts. The default is the one register-desk-hub.ps1 uses.
+    [string]$AccountsDb = (Join-Path $env:USERPROFILE 'Documents\CivicCast Brief\desk.db'),
+    [string]$Python = 'C:\dev\civiccast-brief\.venv\Scripts\python.exe',
     [switch]$DryRun
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# robocopy ends with a code above 0 when all went well. Windows PowerShell 5.1 has no such
+# setting and only gains a variable that nothing reads.
+$PSNativeCommandUseErrorActionPreference = $false
 
-$Python     = 'C:\dev\civiccast-brief\.venv\Scripts\python.exe'
 $KeepDaily  = 30          # newest dated folders to keep
 $MonthlyMax = 366         # keep one folder per month if younger than this
 
@@ -20,6 +25,11 @@ $stamp    = Get-Date
 $runDate  = $stamp.ToString('yyyy-MM-dd')
 $dailyDir = Join-Path $Dest 'daily'
 $runDir   = Join-Path $dailyDir $runDate
+# A run is made here and becomes $runDir when it is whole, so the day's good copy is never
+# removed for one that may fail. Neither name is a date, so nothing takes them for a backup.
+$partDir  = Join-Path $dailyDir ".partial-$runDate"
+$oldDir   = Join-Path $dailyDir ".old-$runDate"
+$incompleteName = 'INCOMPLETE.txt'
 $logFile  = Join-Path $Dest 'backup.log'
 $lastFile = Join-Path $Dest 'last-result.txt'
 
@@ -34,6 +44,8 @@ function Write-Log([string]$msg) {
 #   - the newest $KeepDaily dated folders
 #   - for each calendar month (year + month), the OLDEST dated folder of that
 #     month, if it is less than $MonthlyMax days old.
+#   - INCOMPLETE copies take no place in either. One is kept while it is newer than the oldest of
+#     the newest $KeepDaily.
 # The backup only runs when the PC is on and the user is logged in, so a
 # "Day -eq 1" rule would keep no monthly copy in a month with no run on the 1st.
 # Both the -DryRun preview and the real run use this one function.
@@ -45,13 +57,19 @@ function Get-RetentionKeep([string]$dir, [datetime]$now) {
         if ([datetime]::TryParseExact($d.Name, 'yyyy-MM-dd',
                 [System.Globalization.CultureInfo]::InvariantCulture,
                 [System.Globalization.DateTimeStyles]::None, [ref]$dt)) {
-            [pscustomobject]@{ Name = $d.Name; Date = $dt }
+            $whole = -not (Test-Path -LiteralPath (Join-Path $d.FullName $incompleteName))
+            [pscustomobject]@{ Name = $d.Name; Date = $dt; Whole = $whole }
         }
     }
     $sorted = @($parsed | Sort-Object Date -Descending)
     $keep = [System.Collections.Generic.HashSet[string]]::new()
-    for ($i = 0; $i -lt [math]::Min($KeepDaily, $sorted.Count); $i++) { [void]$keep.Add($sorted[$i].Name) }
-    $monthly = $parsed |
+    $whole = @($sorted | Where-Object { $_.Whole })
+    $daily = @($whole | Select-Object -First $KeepDaily)
+    foreach ($p in $daily) { [void]$keep.Add($p.Name) }
+    foreach ($p in $sorted) {
+        if (-not $p.Whole -and ($daily.Count -lt $KeepDaily -or $p.Date -gt $daily[-1].Date)) { [void]$keep.Add($p.Name) }
+    }
+    $monthly = $whole |
         Group-Object { '{0}-{1:D2}' -f $_.Date.Year, $_.Date.Month } |
         ForEach-Object { $_.Group | Sort-Object Date | Select-Object -First 1 }
     foreach ($p in $monthly) {
@@ -62,37 +80,24 @@ function Get-RetentionKeep([string]$dir, [datetime]$now) {
 
 function Get-FolderMb([string]$path) {
     if (-not (Test-Path -LiteralPath $path)) { return 0.0 }
-    $bytes = (Get-ChildItem -LiteralPath $path -Recurse -File -ErrorAction SilentlyContinue |
-              Measure-Object -Property Length -Sum).Sum
-    if (-not $bytes) { return 0.0 }
+    # Measure-Object has no Sum at all when it is given no file.
+    $files = @(Get-ChildItem -LiteralPath $path -Recurse -File -ErrorAction SilentlyContinue)
+    if ($files.Count -eq 0) { return 0.0 }
+    $bytes = ($files | Measure-Object -Property Length -Sum).Sum
     return [math]::Round($bytes / 1MB, 2)
 }
 
 # robocopy returns 0-7 for success. Return the code without treating it as an error.
 function Invoke-Robocopy([string]$src, [string]$dst, [string[]]$extra) {
-    $old = $PSNativeCommandUseErrorActionPreference
-    $PSNativeCommandUseErrorActionPreference = $false
-    try {
-        & robocopy $src $dst /E /XF *.wav desk*.db desk*.db-wal desk*.db-shm desk*.db-journal `
-            /R:2 /W:5 /NP /NFL /NDL @extra | Out-Null
-        return $LASTEXITCODE
-    }
-    finally {
-        $PSNativeCommandUseErrorActionPreference = $old
-    }
+    & robocopy $src $dst /E /XF *.wav desk*.db desk*.db-wal desk*.db-shm desk*.db-journal `
+        /R:2 /W:5 /NP /NFL /NDL @extra | Out-Null
+    return $LASTEXITCODE
 }
 
 # Run the venv python and return its exit code.
 function Invoke-Python([string]$code, [string[]]$pyArgs) {
-    $old = $PSNativeCommandUseErrorActionPreference
-    $PSNativeCommandUseErrorActionPreference = $false
-    try {
-        & $Python -I -c $code @pyArgs
-        return $LASTEXITCODE
-    }
-    finally {
-        $PSNativeCommandUseErrorActionPreference = $old
-    }
+    & $Python -I -c $code @pyArgs
+    return $LASTEXITCODE
 }
 
 # Copy one SQLite database safely with the SQLite backup API.
@@ -119,12 +124,57 @@ function Copy-SqliteDb([string]$srcFile, [string]$dstFile) {
 function Test-SqliteIntegrity([string]$file) {
     if ((Get-Item -LiteralPath $file).Length -eq 0) { return $true }  # empty db is valid
     $uri = "file:" + $file.Replace('\', '/') + '?mode=ro&immutable=1'
-    $code = "import sqlite3,sys; c=sqlite3.connect(sys.argv[1], uri=True); print(c.execute('PRAGMA integrity_check').fetchone()[0])"
-    $out = & $Python -I -c $code $uri 2>&1
+    # The error is printed as output: 5.1 turns a program's redirected error text into an exception.
+    $code = "import sqlite3,sys`ntry:`n c=sqlite3.connect(sys.argv[1], uri=True); print(c.execute('PRAGMA integrity_check').fetchone()[0])`nexcept Exception as e:`n print(e); sys.exit(1)"
+    $out = & $Python -I -c $code $uri
     return (($LASTEXITCODE -eq 0) -and (($out | Out-String).Trim() -eq 'ok'))
 }
 
+# The folders the desk takes for cities: weekly-<city>, and <city>\city for one added on the desk.
+function Get-CityFolders([string]$root) {
+    Get-ChildItem -LiteralPath $root -Directory | Where-Object {
+        $_.Name -like 'weekly-*' -or (Test-Path -LiteralPath (Join-Path $_.FullName 'city') -PathType Container)
+    } | Sort-Object Name
+}
+
+# Remove what a stopped run left. If it stopped during the swap, its set-aside copy is the good one.
+function Clear-Leftovers {
+    foreach ($old in @(Get-ChildItem -LiteralPath $dailyDir -Directory -Force -Filter '.old-*')) {
+        $day = Join-Path $dailyDir $old.Name.Substring('.old-'.Length)
+        if (Test-Path -LiteralPath $day) { Remove-Item -LiteralPath $old.FullName -Recurse -Force }
+        else { Move-Item -LiteralPath $old.FullName -Destination $day }
+    }
+    Get-ChildItem -LiteralPath $dailyDir -Directory -Force -Filter '.partial-*' |
+        Remove-Item -Recurse -Force
+}
+
+# Put the new copy in the day's place, and the old one back if that does not work.
+function Move-IntoPlace {
+    $replaces = Test-Path -LiteralPath $runDir
+    if ($replaces) { Move-Item -LiteralPath $runDir -Destination $oldDir }
+    try { Move-Item -LiteralPath $partDir -Destination $runDir }
+    catch {
+        if ($replaces) { Move-Item -LiteralPath $oldDir -Destination $runDir }
+        throw
+    }
+    if ($replaces) { Remove-Item -LiteralPath $oldDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 # ---------------------------------------------------------------- start
+
+# One backup at a time, from here to the end: two would clear and swap each other's copies.
+# Windows lets go of the open file when the process ends, however it ends, so the file that a
+# dead run leaves blocks nobody.
+if (-not $DryRun) {
+    New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+    $lockFile = Join-Path $Dest '.backup.lock'
+    try { $lock = [System.IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [System.IO.IOException] {
+        # The running backup writes the result; this one touches nothing.
+        Write-Host "another backup is running; this one did nothing ($lockFile is in use)"
+        exit 1
+    }
+}
 
 Write-Log ("=== Backup start {0} ===" -f $stamp.ToString('yyyy-MM-dd HH:mm'))
 
@@ -139,8 +189,7 @@ if (-not (Test-Path -LiteralPath $Source -PathType Container)) {
     exit 1
 }
 
-$cities = @(Get-ChildItem -LiteralPath $Source -Directory -Filter 'weekly-*' |
-            Sort-Object Name)
+$cities = @(Get-CityFolders $Source)
 $publishScript = Join-Path $Source 'publish-city.ps1'
 
 if ($DryRun) {
@@ -156,10 +205,11 @@ if ($DryRun) {
             Write-Host "  would sqlite-backup $($db.Name) ($([math]::Round($db.Length/1MB,2)) MB)"
         }
     }
+    Write-Host "  would sqlite-backup the desk accounts $AccountsDb"
     if (Test-Path -LiteralPath $publishScript) {
         Write-Host "  would copy publish-city.ps1"
     }
-    Write-Host "  would replace contents of $runDir"
+    Write-Host "  would then put the new copy in place as $runDir"
 
     # Show what retention would delete (based on what is on disk today).
     if (Test-Path -LiteralPath $dailyDir) {
@@ -176,15 +226,21 @@ if ($DryRun) {
 
 # ---------------------------------------------------------------- run
 
+# Whatever goes wrong, last night's OK must not stay as the last result.
+trap {
+    $line = "FAIL {0} {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm'), ($_.Exception.Message -replace '\s+', ' ')
+    Write-Host $line
+    if (-not $DryRun) { Set-Content -LiteralPath $lastFile -Value $line -ErrorAction SilentlyContinue }
+    exit 1
+}
+
 try {
     New-Item -ItemType Directory -Force -Path $dailyDir | Out-Null
-    if (Test-Path -LiteralPath $runDir) {
-        Remove-Item -LiteralPath $runDir -Recurse -Force
-    }
-    New-Item -ItemType Directory -Force -Path $runDir | Out-Null
+    Clear-Leftovers
+    New-Item -ItemType Directory -Force -Path $partDir | Out-Null
 }
 catch {
-    $reason = "cannot prepare $runDir : $($_.Exception.Message)"
+    $reason = "cannot prepare $partDir : $($_.Exception.Message)"
     Write-Log "FAIL $reason"
     Set-Content -LiteralPath $lastFile -Value ("FAIL {0} {1}" -f $stamp.ToString('yyyy-MM-dd HH:mm'), $reason) -ErrorAction SilentlyContinue
     Add-Content -LiteralPath $logFile  -Value $log -ErrorAction SilentlyContinue
@@ -193,8 +249,13 @@ catch {
 
 $failed = [System.Collections.Generic.List[string]]::new()
 
+if ($cities.Count -eq 0) {
+    $failed.Add("no city folders in $Source")
+    Write-Log "FAIL no city folders in $Source"
+}
+
 foreach ($city in $cities) {
-    $dstCity = Join-Path $runDir $city.Name
+    $dstCity = Join-Path $partDir $city.Name
     try {
         $rc = Invoke-Robocopy $city.FullName $dstCity @()
         if ($rc -ge 8) { throw "robocopy exit $rc" }
@@ -218,10 +279,24 @@ foreach ($city in $cities) {
     }
 }
 
+try {
+    if (-not (Test-Path -LiteralPath $AccountsDb -PathType Leaf)) { throw "not found: $AccountsDb" }
+    $accountsDir = Join-Path $partDir 'accounts'
+    New-Item -ItemType Directory -Force -Path $accountsDir | Out-Null
+    $dstAccounts = Join-Path $accountsDir (Split-Path -Leaf $AccountsDb)
+    Copy-SqliteDb $AccountsDb $dstAccounts
+    if (-not (Test-SqliteIntegrity $dstAccounts)) { throw 'integrity_check failed' }
+    Write-Log 'desk accounts OK'
+}
+catch {
+    $failed.Add('desk accounts')
+    Write-Log ("desk accounts FAIL {0}" -f $_.Exception.Message)
+}
+
 # publish-city.ps1 sits at the source root, not inside a city folder.
 if (Test-Path -LiteralPath $publishScript -PathType Leaf) {
     try {
-        Copy-Item -LiteralPath $publishScript -Destination (Join-Path $runDir 'publish-city.ps1') -Force
+        Copy-Item -LiteralPath $publishScript -Destination (Join-Path $partDir 'publish-city.ps1') -Force
     }
     catch {
         $failed.Add('publish-city.ps1')
@@ -229,8 +304,27 @@ if (Test-Path -LiteralPath $publishScript -PathType Leaf) {
     }
 }
 
-$totalMb = Get-FolderMb $runDir
+$totalMb = Get-FolderMb $partDir
 Write-Log ("TOTAL {0} MB" -f $totalMb)
+
+# ---------------------------------------------------------------- put in place
+
+try {
+    if ($failed.Count -gt 0) {
+        Set-Content -LiteralPath (Join-Path $partDir $incompleteName) -Value ("Failed: " + ($failed -join ', '))
+    }
+    $haveGood = (Test-Path -LiteralPath $runDir) -and
+        -not (Test-Path -LiteralPath (Join-Path $runDir $incompleteName))
+    if ($failed.Count -gt 0 -and $haveGood) {
+        Write-Log "Kept the earlier good copy of $runDate; removed this failed one"
+        Remove-Item -LiteralPath $partDir -Recurse -Force
+    }
+    else { Move-IntoPlace }
+}
+catch {
+    $failed.Add("could not put the copy in place as $runDir")
+    Write-Log ("FAIL could not put the copy in place as {0}: {1}" -f $runDir, $_.Exception.Message)
+}
 
 # ---------------------------------------------------------------- retention
 
@@ -280,4 +374,5 @@ else {
 }
 Set-Content -LiteralPath $lastFile -Value $line
 
+$lock.Dispose()
 if ($overall -eq 'OK') { exit 0 } else { exit 1 }

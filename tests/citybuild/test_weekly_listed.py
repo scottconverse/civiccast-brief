@@ -12,9 +12,11 @@ import io
 import json
 from datetime import date
 
+import pytest
 from pypdf import PdfReader, PdfWriter
 
 from civiccast_brief.citybuild import laserfiche, platforms
+from civiccast_brief.citybuild.fetch import FetchError
 from civiccast_brief.sources import make_source
 from civiccast_brief.weekly import listed
 
@@ -255,7 +257,7 @@ def test_read_all_keeps_every_page_and_reports_what_did_not_read(web):
     assert second["kind"] == "agenda" and len(second["pages"]) == 1
     assert "1. Call to Order" in second["pages"][0]["text"]
     assert lines[0] == f"packet: 2 pages ({packet})"
-    assert lines[2].startswith("NOTE: minutes: not read: ")
+    assert lines[2].startswith("DOCUMENT PROBLEM: minutes could not be fetched: ")
 
 
 def test_a_scanned_laserfiche_document_is_read_past_three_pages_one_page_each(fake, web):  # noqa: F811
@@ -487,3 +489,139 @@ def test_a_listed_body_matches_a_name_without_the_city_when_the_city_is_known():
         assert _listed_body(source, "City Council Study Session") == ""
     finally:
         listed._CITY.reset(token)
+
+
+# ----- A source that fails does not look like one with no meetings ------------------------------
+
+
+def _list(source, first, last, web):
+    problems: list[str] = []
+    return listed.list_docs(source, first, last, web.fetcher(), problems=problems), problems
+
+
+def test_a_civicweb_meeting_whose_document_list_fails_is_named(web):
+    today = date(2026, 11, 12)
+    add_loveland(web, today)
+    source = make_source("civicweb", {"tenant": LOVELAND, "bodies": ["City Council"]})
+    docs, problems = _list(source, date(2026, 11, 1), today, web)
+    assert problems == []
+    asked = next(url for url in web.asked if url.endswith("/meetingDocuments"))
+    web.add(asked, "broken", status=500)
+
+    left, problems = _list(source, date(2026, 11, 1), today, web)
+
+    assert len(_days(docs)) == 2 and len(_days(left)) == 1
+    [problem] = problems
+    assert "CITY COUNCIL" in problem and "its documents could not be listed" in problem
+    assert "HTTP 500" in problem
+
+
+def test_a_civicplus_center_that_fails_is_named_and_one_the_site_lacks_is_not(web):
+    first, last = date(2026, 10, 26), date(2026, 11, 10)
+    web.fixture(f"https://{LYONS}/AgendaCenter", "civicplus-lyons-agendacenter.html")
+    source = make_source("civicplus", {"site": LYONS, "bodies": ["Board of Trustees"]})
+    docs, problems = _list(source, first, last, web)
+    assert docs and problems == []  # the site has no Archive Center: HTTP 404
+
+    web.add(f"https://{LYONS}/Archive.aspx", "busy", status=503)
+    docs, problems = _list(source, first, last, web)
+    assert docs and problems == [f"https://{LYONS}/Archive.aspx answered HTTP 503"]
+
+
+@pytest.mark.parametrize("status", [404, 503])
+def test_a_civicplus_site_with_neither_center_is_named(web, status):
+    for path in ("AgendaCenter", "Archive.aspx"):
+        web.add(f"https://{LYONS}/{path}", "", status=status)
+    source = make_source("civicplus", {"site": LYONS, "bodies": ["Board of Trustees"]})
+    docs, problems = _list(source, date(2026, 10, 26), date(2026, 11, 10), web)
+    assert docs == [] and problems and f"HTTP {status}" in problems[0]
+
+
+def test_a_board_page_whose_meeting_page_fails_is_named(web):
+    web.fixture(SVVSD, "svvsd-2026-board-meetings.html")
+    web.add(SVVSD_180, "", status=502)
+    source = make_source(
+        "webpage", {"url": SVVSD, "follow": "/boardmeetings/", "bodies": ["Board of Education"]}
+    )
+    docs, problems = _list(source, date(2026, 11, 11), date(2026, 11, 11), web)
+    assert docs == []
+    problem = next(p for p in problems if SVVSD_180 in p)
+    assert "2026-11-11" in problem and "its page could not be opened" in problem
+    assert "HTTP 502" in problem
+
+
+def test_a_drive_file_that_does_not_open_is_named_and_one_without_text_is_not(web):
+    add_tpca_drive(web)
+    source = make_source("gdrive", {"folder_id": TPCA_ROOT, "bodies": ["Board of Directors"]})
+    days = date(2026, 11, 1), date(2026, 11, 30)
+    [address] = [url for url in web.pages if TPCA_AGENDA_DOC in url]
+    web.add(address, "   ", "text/plain")
+    assert _list(source, *days, web) == ([], [])
+
+    web.add(address, "", status=500)
+    docs, problems = _list(source, *days, web)
+    assert docs == []
+    [problem] = problems
+    assert problem.startswith("November Agenda: it could not be opened to read its date: ")
+
+
+def test_a_drive_folder_that_does_not_open_is_named_and_an_unshared_one_inside_is_not(web):
+    source = make_source("gdrive", {"folder_id": TPCA_ROOT, "bodies": ["Board of Directors"]})
+    days = date(2026, 11, 1), date(2026, 11, 30)
+    docs, [problem] = _list(source, *days, web)
+    assert docs == [] and problem.startswith(f"folder {TPCA_ROOT} could not be opened: ")
+
+    add_tpca_drive(web)  # the folders inside that were not saved answer 404
+    assert _list(source, *days, web)[1] == []
+    inside = next(url for url in web.pages if "folderview" in url and TPCA_ROOT not in url)
+    web.add(inside, "", status=500)
+    _, [problem] = _list(source, *days, web)
+    assert "HTTP 500" in problem
+
+
+@pytest.mark.parametrize("answer", ['{"error": "down"}', "[]"])
+def test_a_portal_that_answers_without_its_list_is_not_a_portal_with_no_meetings(web, answer):
+    today = date(2026, 11, 10)
+    calendar = platforms.escribe_base(BOULDER_COUNTY) + platforms.ESCRIBE_CALENDAR
+    for url in (platforms.clerk_events_url(ERIE, today), calendar):
+        web.add(url, answer, "application/json")
+    with pytest.raises(FetchError, match="no list of meetings"):
+        platforms.clerk_docs(ERIE, web.fetcher(), today)
+    with pytest.raises(FetchError, match="no list of meetings"):
+        platforms.escribe_meetings(BOULDER_COUNTY, web.fetcher(), today)
+    for kind, tenant in (("civicclerk", ERIE), ("escribe", BOULDER_COUNTY)):
+        source = make_source(kind, {"tenant": tenant, "bodies": ["Town Council"]})
+        docs, [problem] = _list(source, date(2026, 11, 4), today, web)
+        assert docs == [] and "no list of meetings" in problem
+
+
+def test_a_quiet_week_on_a_portal_is_no_problem(web):
+    today = date(2026, 11, 10)
+    _add_clerk_events(web, ERIE, today, [])
+    source = make_source("civicclerk", {"tenant": ERIE, "bodies": ["Town Council"]})
+    assert _list(source, date(2026, 11, 4), today, web) == ([], [])
+
+
+def test_a_document_behind_a_challenge_page_is_noted_as_before(monkeypatch, web):
+    """Louisville's Laserfiche blocks this program; that is reported by its listing."""
+
+    def blocked(*_):
+        raise FetchError("https://x: the site stopped Chrome with a challenge page")
+
+    monkeypatch.setattr(listed, "_get", blocked)
+    doc = listed.Doc("City Council", date(2026, 11, 2), "Packet", "https://x", "packet")
+    _, [line] = listed.read_all([doc], web.fetcher())
+    assert line.startswith("NOTE: packet: not read: ")
+
+
+def test_a_clerk_portal_that_breaks_on_a_later_page_keeps_the_meetings_before_it(web):
+    today = date(2026, 11, 10)
+    more = "https://erie.example.gov/more"
+    event = {"eventName": "Town Council", "startDateTime": "2026-11-09T19:00:00Z"}
+    event |= {"categoryName": "Town Council", "publishedFiles": [{"type": "Agenda", "fileId": 7}]}
+    page = json.dumps({"value": [event], "@odata.nextLink": more})
+    web.add(platforms.clerk_events_url(ERIE, today), page, "application/json")
+    web.add(more, "{}", "application/json")
+    source = make_source("civicclerk", {"tenant": ERIE, "bodies": ["Town Council"]})
+    docs, [problem] = _list(source, date(2026, 11, 4), today, web)
+    assert len(docs) == 1 and "no list of meetings" in problem

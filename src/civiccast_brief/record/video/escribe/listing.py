@@ -160,7 +160,10 @@ class EScribeLister:
         return media, media + ".vtt"
 
     def list_videos(self, first: date, last: date) -> list[VideoListing]:
-        """Meetings in the range with a Video link, resolved to MP4 and VTT."""
+        """Meetings in the range with a Video link, resolved to MP4 and VTT.
+
+        A meeting whose player page cannot be read is listed without media and with its
+        ``problem``, so it does not hide the other meetings."""
         if first > last:
             raise ValueError("the first date must be on or before the last date")
         try:
@@ -182,7 +185,13 @@ class EScribeLister:
         videos: list[VideoListing] = []
         for row in rows:
             player_url = self.player_url(row)
-            media_url, captions_url = self.player_media(player_url)
+            media_url: str | None = None
+            captions_url: str | None = None
+            problem = ""
+            try:
+                media_url, captions_url = self.player_media(player_url)
+            except VideoError as exc:
+                problem = f"its video could not be found: {exc}"
             meeting_id = str(row.get("ID") or "").strip()
             if not meeting_id:
                 meeting_id = (parse_qs(urlsplit(player_url).query).get("Id") or [""])[0]
@@ -197,6 +206,7 @@ class EScribeLister:
                     live_status="finished",
                     media_url=media_url,
                     captions_url=captions_url,
+                    problem=problem,
                 )
             )
         return videos

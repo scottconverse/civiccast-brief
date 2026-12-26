@@ -59,6 +59,11 @@ are cached for five minutes. If the API stops answering, the page keeps the last
 marks it stale, and retries. All panels have a calm unavailable state so one failing source cannot
 take down the page.
 
+A panel that is slow does not hold up the others. After ten seconds the page shows what it has: a
+panel with no value yet says **Still being read** (the first look at a large backup folder after a
+restart can take minutes), and Problems names it in amber until it is there. Later, a slow panel
+keeps its last known value; after ten minutes without a new reading Problems says so.
+
 Before the first collection finishes, the overall light stays amber with **Collecting status
 data**, Problems says **Waiting for the first check…**, and city cards show **Collecting…** rather
 than claiming a problem, a missing folder, or an unavailable run.
@@ -70,7 +75,10 @@ than claiming a problem, a missing folder, or an unavailable run.
   **No scheduled run found**.
 - **Problems**: a ranked, always-visible queue of current issues: desk unreachable, city site
   down, backup failure or age over 26 hours, disk below 10% free, failed weekly runs, failed
-  roundups (including article checks), roundups held or waiting in review, review items older
+  roundups (including article checks), a failed website update (until a later one works, by the run or
+  by the desk), a change made on the desk that did not reach the website, a
+  weekly run whose log does not say how it ended 20 hours after it began, meeting documents that
+  could not be fetched, a recording with less sound than its length, parts of a source that could not be read, run logs or a desk database that could not be read, roundups held or waiting in review, review items older
   than three days, and failed, disabled, or missing weekly, desk, or backup tasks. Disabled and
   missing tasks are red problems; a Task Scheduler outage is a single amber unavailable problem
   instead of claiming tasks are missing. Once collected, the empty state is **No problems**.

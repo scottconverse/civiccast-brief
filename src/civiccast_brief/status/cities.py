@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
 
-from civiccast_brief.review.store import DID_NOT_RUN
+from civiccast_brief.review import plain
+from civiccast_brief.review.store import DID_NOT_RUN, SiteChange, _row_to_item
+from civiccast_brief.station.runner import under_way
 from civiccast_brief.status.log_parser import (
     LogSummary,
     ModelCall,
@@ -19,9 +21,13 @@ from civiccast_brief.status.log_parser import (
     parse_log_file,
 )
 from civiccast_brief.status.models import CITIES, city_folder_name, city_name
+from civiccast_brief.weekly import on_site
+from civiccast_brief.weekly.on_site import OnSite
 
 _LOG_NAME = re.compile(r"^(publish-)?\d{4}-\d{2}-\d{2}_\d{4}\.log$")
 _WEEKLY_LOG = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{4}\.log$")
+#: The desk queues the site update a moment after it records the press.
+JUST_PRESSED = timedelta(minutes=2)
 _EMPTY_COUNTS: dict[str, int] = {"published": 0, "held": 0, "review": 0, "killed": 0}
 
 
@@ -343,7 +349,58 @@ def _did_not_run(conn: sqlite3.Connection, now: datetime) -> tuple[list[dict[str
     return out, held
 
 
-def _desk_summary(db_path: Path, now: datetime) -> dict[str, Any]:
+def _not_on_site(conn: sqlite3.Connection, site: OnSite, now: datetime) -> list[dict[str, str]]:
+    """The changes made on the desk that the public site does not show, and that nothing is working
+    on: the update failed, its process died, or none ever started. The desk itself says the same
+    of each item."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'site_changes'").fetchone():
+        return []  # a desk from before the desk updated the site
+    missing: list[dict[str, str]] = []
+    busy = under_way(conn, now)
+    for row in conn.execute("SELECT * FROM site_changes WHERE state != 'done' ORDER BY id"):
+        change = SiteChange(**dict(row))
+        found = conn.execute("SELECT * FROM items WHERE id = ?", (change.item_id,)).fetchone()
+        if found is None:
+            continue
+        item = _row_to_item(found)
+        pressed = _moment(item.updated_at)
+        just_pressed = pressed is not None and now - pressed < JUST_PRESSED
+        if change.state != "failed" and (busy or just_pressed):
+            continue
+        line = plain.site_line(change, item, site, going="")
+        if line is not None and line.state == "failed":
+            missing.append({"title": item.title, "reason": line.text})
+    return missing
+
+
+def _site_record(folder: Path, state: dict[str, Any]) -> tuple[OnSite, dict[str, Any] | None]:
+    """What the public site holds, and the last deploy that worked as ``last_deploy`` has it. The
+    desk's own deploys are in the city's state only, not in ``live/logs``."""
+    logs = folder / "live" / "logs"
+    try:
+        last = on_site.deployed(state, logs)
+        site = on_site.read(state, logs)
+        if last is None:
+            return site, None
+        at = datetime.fromisoformat(last["at"]).astimezone()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return OnSite(), None
+    return site, {"at": at.isoformat(), "ok": True, "exit_code": 0, "url": "", "log": ""}
+
+
+def _later_deploy(
+    one: dict[str, Any] | None, other: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    if one is None or other is None:
+        return one or other
+    return max(one, other, key=lambda deploy: datetime.fromisoformat(deploy["at"]).timestamp())
+
+
+def _desk_summary(
+    db_path: Path,
+    now: datetime,
+    site: OnSite = OnSite(),  # noqa: B008 - a frozen value
+) -> dict[str, Any]:
     if not db_path.is_file():
         return _empty_desk()
     conn = open_sqlite_readonly(db_path)
@@ -417,6 +474,7 @@ def _desk_summary(db_path: Path, now: datetime) -> dict[str, Any]:
             "review_older_than_3d": review_old,
             "review_items": review_items,
             "published_episodes": published_episodes,
+            "off_site": _not_on_site(conn, site, now),
         }
     finally:
         conn.close()
@@ -449,6 +507,12 @@ def _safe_log_started(path: Path, fallback: datetime) -> datetime:
         return fallback
 
 
+def _stopped(run: LogSummary, now: datetime) -> bool:
+    """Whether a run that never said how it ended can no longer be going."""
+    started = run.started_at
+    return run.run_exit_code is None and (started is None or now - started >= timedelta(hours=20))
+
+
 def _log_summary(folder: Path, city: str, now: datetime, cache: LogCache) -> dict[str, Any]:
     logs_dir = folder / "live" / "logs"
     if not logs_dir.is_dir():
@@ -466,15 +530,15 @@ def _log_summary(folder: Path, city: str, now: datetime, cache: LogCache) -> dic
     summaries = [(path, cache.get(path, now)) for path in files]
     weekly = [(path, item) for path, item in summaries if _WEEKLY_LOG.match(path.name)]
     newest = weekly[-1][1] if weekly else (summaries[-1][1] if summaries else None)
+    if newest is not None and _stopped(newest, now) and summaries[-1][1].run_exit_code == 0:
+        newest = summaries[-1][1]  # a publish that worked came after it
     last_run = None
     if newest is not None:
         code = newest.run_exit_code
         if code is not None:
             status = "ok" if code == 0 else "failed"
-        elif newest.started_at is not None and now - newest.started_at < timedelta(hours=20):
-            status = "running"
         else:
-            status = "unknown"
+            status = "unknown" if _stopped(newest, now) else "running"
         last_run = {
             "started_at": newest.started_at.isoformat() if newest.started_at else None,
             "finished_at": newest.finished_at.isoformat() if newest.finished_at else None,
@@ -488,6 +552,9 @@ def _log_summary(folder: Path, city: str, now: datetime, cache: LogCache) -> dic
             "meeting_failures": list(newest.meeting_failures),
             "meeting_evidence": newest.meeting_evidence,
             "source_problems": list(newest.source_problems),
+            "partial_problems": list(newest.partial_problems),
+            "document_problems": list(newest.document_problems),
+            "audio_problems": list(newest.audio_problems),
             "traceback": newest.traceback,
             "log": str(newest.path or ""),
         }
@@ -559,9 +626,12 @@ class CityData:
     review_older_than_3d: dict[str, Any] | None = None
     roundup_item: dict[str, Any] | None = None
     did_not_run: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    #: Changes made on the desk that the public site does not show: {"title", "reason"}.
+    off_site: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
     failed_meetings: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     desk_available: bool = False
     desk_error: str = ""
+    logs_error: str = ""
     review_items: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
 
     def public_dict(self) -> dict[str, Any]:
@@ -588,12 +658,14 @@ class CityData:
             "roundup": self.roundup,
             "roundup_item": self.roundup_item,
             "did_not_run": self.did_not_run,
+            "off_site": self.off_site,
             "last_deploy": self.last_deploy,
             "site": self.site,
             "last_episode_date": self.last_episode_date,
             "audio_minutes": round(self.audio_seconds / 60.0, 1),
             "desk_available": self.desk_available,
             "desk_error": self.desk_error,
+            "logs_error": self.logs_error,
         }
 
 
@@ -647,8 +719,9 @@ def collect_cities(
             item.meetings_processed = _int(state_summary.get("meetings_processed"))
             item.roundup = _dict(state_summary.get("roundup"))
             item.failed_meetings = _list(state_summary.get("failed_meetings"))
+            site, recorded_deploy = _site_record(folder, state)
             try:
-                desk = _desk_summary(folder / "desk.db", current)
+                desk = _desk_summary(folder / "desk.db", current, site)
             except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
                 desk = _empty_desk()
                 item.desk_error = f"{type(exc).__name__}: {exc}"
@@ -657,6 +730,7 @@ def collect_cities(
             item.last_episode_date = cast(str | None, desk.get("last_episode_date"))
             item.roundup_item = cast(dict[str, Any] | None, desk.get("roundup_item"))
             item.did_not_run = cast(list[dict[str, Any]], _list(desk.get("did_not_run")))
+            item.off_site = cast(list[dict[str, str]], _list(desk.get("off_site")))
             item.review_older_than_3d = cast(
                 dict[str, Any] | None, desk.get("review_older_than_3d")
             )
@@ -684,10 +758,13 @@ def collect_cities(
                 ]
             try:
                 logs = _log_summary(folder, slug, current, cache)
-            except (OSError, ValueError, TypeError):
+            except (OSError, ValueError, TypeError) as exc:
                 logs = {"available": False, "last_run": None, "last_deploy": None}
+                item.logs_error = f"{type(exc).__name__}: {exc}"
             item.last_run = cast(dict[str, Any] | None, logs.get("last_run"))
-            item.last_deploy = cast(dict[str, Any] | None, logs.get("last_deploy"))
+            item.last_deploy = _later_deploy(
+                cast(dict[str, Any] | None, logs.get("last_deploy")), recorded_deploy
+            )
             events.extend(cast(list[dict[str, Any]], logs.get("events") or []))
             calls.extend(cast(list[ModelCall], logs.get("model_calls") or []))
         except Exception as exc:  # noqa: BLE001 - one city must not break the page

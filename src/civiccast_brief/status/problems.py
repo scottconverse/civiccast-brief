@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -300,9 +301,38 @@ def build_problems(
     desk: dict[str, Any],
     tasks_available: bool = True,
     now: datetime | None = None,
+    unread: Sequence[str] = (),
+    stale: Sequence[str] = (),
 ) -> list[Problem]:
-    """Translate collector data into plain-English, ranked issues."""
+    """Translate collector data into plain-English, ranked issues.
+
+    ``unread`` names the panels that have no value yet: they are one problem, and nothing is said
+    about what they hold. ``stale`` names those whose shown value is old."""
     problems: list[Problem] = []
+    if unread:
+        problems.append(
+            Problem(
+                "amber",
+                76,
+                f"Still being read: {', '.join(unread)}",
+                "status",
+                reason="The first look after a start can take some minutes; the rest is up to date",
+            )
+        )
+    if stale:
+        problems.append(
+            Problem(
+                "amber",
+                76,
+                f"No new reading for a while: {', '.join(stale)}",
+                "status",
+                reason="The page shows the last known values for these",
+            )
+        )
+    if "cities" in unread:
+        cities = []
+    if "backups" in unread:
+        backups = {}
     current = now or datetime.now().astimezone()
     if current.tzinfo is None:
         current = current.astimezone()
@@ -326,7 +356,7 @@ def build_problems(
                 evidence=_clip(desk_evidence),
             )
         )
-    if not tasks_available:
+    if not tasks_available and "scheduled tasks" not in unread:
         problems.append(
             Problem(
                 "amber",
@@ -540,6 +570,108 @@ def build_problems(
                     city.slug,
                     reason=reason,
                     evidence=evidence,
+                    log=run_log,
+                )
+            )
+        elif run_status == "unknown":
+            run_day = _day_label(last_run.get("started_at"))
+            problems.append(
+                Problem(
+                    "amber",
+                    79,
+                    f"{city.name}: the last weekly run did not finish"
+                    + (f" - {run_day}" if run_day else ""),
+                    "run",
+                    city.slug,
+                    reason="Its log does not say how it ended; the run was most likely stopped",
+                    log=run_log,
+                )
+            )
+        if city.logs_error:
+            problems.append(
+                Problem(
+                    "amber",
+                    79,
+                    f"{city.name}: the run logs could not be read",
+                    "run",
+                    city.slug,
+                    reason=_clip(city.logs_error),
+                    evidence=_clip(city.folder),
+                )
+            )
+        deploy = city.last_deploy or {}
+        if deploy and not deploy.get("ok"):
+            deploy_day = _day_label(deploy.get("at"))
+            problems.append(
+                Problem(
+                    "red",
+                    83,
+                    f"{city.name}: the website update failed (exit code {deploy.get('exit_code')})"
+                    + (f" - {deploy_day}" if deploy_day else ""),
+                    "deploy",
+                    city.slug,
+                    reason="The public site still shows the pages from before",
+                    log=str(deploy.get("log") or ""),
+                )
+            )
+        if city.off_site:
+            count = len(city.off_site)
+            what = "a change" if count == 1 else f"{count} changes"
+            problems.append(
+                Problem(
+                    "red",
+                    82,
+                    f"{city.name}: {what} made on the desk {'is' if count == 1 else 'are'}"
+                    " not on the website",
+                    "deploy",
+                    city.slug,
+                    reason=_clip(city.off_site[0]["reason"]),
+                    evidence=_clip("; ".join(change["title"] for change in city.off_site)),
+                )
+            )
+        if city.desk_error:
+            problems.append(
+                Problem(
+                    "amber",
+                    60,
+                    f"{city.name}: the desk database could not be read",
+                    "desk",
+                    city.slug,
+                    reason=_clip(city.desk_error),
+                    evidence=_clip(city.folder),
+                )
+            )
+        for field, one, many in (
+            (
+                "partial_problems",
+                "part of its sources could not be read",
+                "parts of its sources could not be read",
+            ),
+            (
+                "document_problems",
+                "meeting document could not be fetched",
+                "meeting documents could not be fetched",
+            ),
+            (
+                "audio_problems",
+                "recording has less sound than its length",
+                "recordings have less sound than their length",
+            ),
+        ):
+            missed = _string_list(last_run.get(field))
+            if not missed:
+                continue
+            day = _day_label(last_run.get("started_at"))
+            problems.append(
+                Problem(
+                    "amber",
+                    54,
+                    f"{city.name}: {len(missed)} {one if len(missed) == 1 else many}"
+                    + (f" - {day}" if day else ""),
+                    "run",
+                    city.slug,
+                    reason=_clip(missed[0]),
+                    evidence=_clip("; ".join(missed[1:])),
                     log=run_log,
                 )
             )

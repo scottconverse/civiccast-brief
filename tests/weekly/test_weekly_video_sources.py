@@ -330,3 +330,53 @@ def test_an_unreadable_address_in_the_second_answer_keeps_the_listed_links(tmp_p
     argv = _run_found(tmp_path, _vimeo_found(broken), SCHOOL)
 
     assert _links(argv) == ("https://cdn.test/listed.mp4", "https://cdn.test/listed.vtt")
+
+
+def test_a_meeting_whose_video_could_not_be_found_is_the_sources_problem():
+    def listing(title: str, **more: str) -> VideoListing:
+        day = "2026/11/05 09:00:00"
+        return VideoListing(title, title, day, "bouldercounty", "escribe", **more)
+
+    why = "its video could not be found: the eScribe player answered HTTP 500"
+    videos = [
+        listing(f"{BOCC} - Regular Meeting", problem=why),
+        listing(PLANNING, media_url="https://cdn.test/9.mp4"),
+        # Another body's meeting is not this source's, and neither is its problem.
+        listing("Fair Board", problem=why),
+    ]
+    source = _source("escribe", "bouldercounty", BOCC, PLANNING)
+    listers = Listers(escribe=lambda *_: videos)
+
+    for _ in range(2):  # a problem is said once for each time the sources are read
+        found, problems = find_meetings([source], FIRST, LAST, listers)
+        assert [(m.body, m.reason) for m in found] == [(PLANNING, "")]
+        assert problems == [f"{source.id}: {BOCC} - Regular Meeting on 2026-11-05: {why}"]
+
+
+def test_the_live_readers_report_what_a_listing_could_not_read(monkeypatch):
+    from civiccast_brief.weekly import listed
+    from civiccast_brief.weekly.__main__ import real_listers
+
+    def list_docs(source, first, last, fetcher, city, problems):
+        problems.append("its Archive Center answered HTTP 503")
+        return []
+
+    monkeypatch.setattr(listed, "list_docs", list_docs)
+    source = Source(kind="civicplus", bodies=(COUNCIL,), site="www.example.gov")
+    with httpx.Client() as client:
+        listers = real_listers(client)
+        _, problems = find_meetings([source], FIRST, LAST, listers)
+    assert problems == [], "the source itself was read"
+    assert listers.partial == [f"{source.id}: its Archive Center answered HTTP 503"]
+
+
+def test_a_granicus_page_that_is_not_the_list_is_a_partial_problem(monkeypatch):
+    from civiccast_brief.meeting import granicus
+    from civiccast_brief.weekly.__main__ import real_listers
+
+    monkeypatch.setattr(granicus, "_fetch", lambda url: "<html>Down for maintenance.</html>")
+    source = Source(kind="granicus", bodies=(COUNCIL,), host="x.granicus.com", view_id=2)
+    with httpx.Client() as client:
+        listers = real_listers(client)
+        assert find_meetings([source], FIRST, LAST, listers) == ([], [])
+    assert len(listers.partial) == 1 and "no meeting could be read" in listers.partial[0]

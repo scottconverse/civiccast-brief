@@ -18,6 +18,7 @@ The media address is also what ``--diarize`` asks for audio, as Granicus and Cab
 from __future__ import annotations
 
 import http.client
+import re
 import subprocess
 import urllib.request
 import wave
@@ -42,6 +43,24 @@ AUDIO_TIMEOUT_S = 3600
 CAPTION_BYTES = 50_000_000
 #: The most audio kept: 24 hours of 16 kHz mono WAV. The longest meeting seen is 6 h 15 min.
 AUDIO_BYTES = 24 * 3600 * 16000 * 2
+
+#: How far the audio may fall short of the recording's stated length: a minute, or this share of a
+#: long one. A stream with a few lost parts is still the meeting.
+SHORT_S = 60.0
+SHORT_SHARE = 0.05
+#: What ffmpeg says about its input: the length it states, that the length is only a guess, and
+#: that a part of it did not come.
+_LENGTH_RE = re.compile(rb"^\s*Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)", re.MULTILINE)
+_LENGTH_GUESSED = b"Estimating duration from bitrate"
+_READ_ERROR_RE = re.compile(rb"Stream ends prematurely|: partial file|Failed to open segment")
+#: How far into the recording it had come, on its last line.
+_REACHED_RE = re.compile(rb"\btime=(\d+):(\d\d):(\d\d(?:\.\d+)?)")
+#: The file beside the audio that says how it is short of the recording's length.
+SHORT_NOTE = ".short.txt"
+#: Two tries that end this near each other ended at the same place.
+SAME_S = 2.0
+#: Fetches the recording once more, to the path given; returns what ffmpeg said.
+Fetch = Callable[[Path], bytes]
 
 #: The name the audio fetch gives, in the usual crawler form; some video hosts refuse
 #: ffmpeg's own name.
@@ -241,19 +260,121 @@ def transcribe(
     )
 
 
-def fetch_audio(media_url: str, work_dir: Path, meeting_id: str, *, ffmpeg: str = "ffmpeg") -> Path:
-    """The meeting audio as 16 kHz mono WAV, ``<work_dir>/<meeting id>.wav``. Reused when present."""
-    work_dir.mkdir(parents=True, exist_ok=True)
-    wav = work_dir / f"{meeting_id}.wav"
-    if wav.exists() and wav.stat().st_size > 0:
-        return wav
-    _need_web_address(media_url)
-    part = wav.with_suffix(".part.wav")
+def _seconds(clock: tuple[bytes, ...]) -> float:
+    hours, minutes, seconds = clock
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
+def _stated_seconds(said: bytes) -> float | None:
+    """The recording's length as ffmpeg read it from the media, or None when it has none."""
+    match = _LENGTH_RE.search(said)
+    if match is None or _LENGTH_GUESSED in said:
+        return None
+    return _seconds(match.groups())
+
+
+def _sound_seconds(media_url: str, ffmpeg: str) -> float | None:
+    """The length of the recording's sound alone, or None when the media does not give it."""
+    ffprobe = str(Path(ffmpeg).with_name(Path(ffmpeg).name.replace("ffmpeg", "ffprobe")))
+    argv = [ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=duration"]
+    argv += ["-of", "default=nw=1:nk=1", *input_args(media_url)]
+    try:
+        done = subprocess.run(
+            argv,
+            capture_output=True,
+            timeout=FETCH_TIMEOUT_S,
+            check=False,
+            **hidden_process_kwargs(),
+        )
+        return float(done.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+
+
+def _is_short(got: float, stated: float) -> bool:
+    return stated - got > max(SHORT_S, stated * SHORT_SHARE)
+
+
+def _reached_seconds(said: bytes) -> float:
+    """The time in the recording at which ffmpeg stopped. A gap in the sound does not count
+    against it."""
+    times = _REACHED_RE.findall(said)
+    return _seconds(times[-1]) if times else 0.0
+
+
+def _ends_early_at_the_source(got: float, stated: float, said: bytes, sound: float | None) -> bool:
+    """Whether the recording itself has less sound than picture: a gap, or an early end."""
+    if not _is_short(_reached_seconds(said), stated):
+        return True
+    return sound is not None and not _is_short(got, sound)
+
+
+def _whole(
+    part: Path, said: bytes, meeting_id: str, sound: Callable[[], float | None], again: Fetch
+) -> str:
+    """Raise when ``part`` is only the start of the recording. Returns how a complete one is short
+    of its stated length, or "". ffmpeg ends with exit code 0 when
+    the connection drops, so what it got is measured.
+
+    Being short is not enough: a complete recording can have less sound than its stated length.
+    It is refused when ffmpeg had read errors too, or when a second try ends somewhere else."""
+    got = _wav_seconds(part)
+    stated = _stated_seconds(said)
+    broken = _READ_ERROR_RE.search(said) is not None
+    if got is None or stated is None:
+        if broken:
+            arrived = f"only {got / 60:.0f} min of it" if got is not None else "only a part of it"
+            raise DirectError(
+                f"the recording of {meeting_id} is not whole: {arrived} arrived before the "
+                "connection ended"
+            )
+        print(
+            f"[{meeting_id}] audio: the source states no length, so it could not be checked "
+            "that the recording is whole"
+        )
+        return ""
+    if not _is_short(got, stated):
+        return ""
+    if not broken and not _ends_early_at_the_source(got, stated, said, sound()):
+        other = part.with_suffix(".again.wav")
+        try:
+            broken = _READ_ERROR_RE.search(again(other)) is not None
+            second = _wav_seconds(other)
+            if second is not None and not _is_short(second, stated):
+                other.replace(part)
+                return ""
+            broken = broken or second is None or abs(second - got) > SAME_S
+        finally:
+            other.unlink(missing_ok=True)
+    if broken:
+        raise DirectError(
+            f"the recording of {meeting_id} is not whole: only {got / 60:.0f} min of its "
+            f"{stated / 60:.0f} min arrived"
+        )
+    short = (
+        f"{got / 60:.0f} min of sound for a recording of {stated / 60:.0f} min; the source has "
+        "no more, so it is used as it is"
+    )
+    print(f"[{meeting_id}] audio: {short}")
+    return short
+
+
+def short_recordings(folder: Path) -> list[str]:
+    """What :func:`fetch_audio` noted, for a meeting folder's report, about a recording with less
+    sound than its length. The audio is fetched to transcribe it, to label voices, or both."""
+    notes = [*folder.glob(f"raw/audio/*{SHORT_NOTE}"), *folder.glob(f"audio/*{SHORT_NOTE}")]
+    return list(dict.fromkeys(note.read_text(encoding="utf-8") for note in notes))
+
+
+def _download(media_url: str, part: Path, meeting_id: str, ffmpeg: str) -> bytes:
+    """Write the recording's sound to ``part``. Returns what ffmpeg said."""
     argv = [
         ffmpeg,
         "-nostdin",
+        "-hide_banner",
+        "-nostats",
         "-loglevel",
-        "error",
+        "info",  # the recording's stated length is an info line
         "-y",
         *input_args(media_url),
         "-vn",
@@ -278,5 +399,33 @@ def fetch_audio(media_url: str, work_dir: Path, meeting_id: str, *, ffmpeg: str 
         # ffmpeg stopped at the limit, so the end of the recording is missing.
         part.unlink()
         raise DirectError(f"the recording of {meeting_id} is longer than 24 hours of audio")
+    return done.stderr
+
+
+def fetch_audio(media_url: str, work_dir: Path, meeting_id: str, *, ffmpeg: str = "ffmpeg") -> Path:
+    """The meeting audio as 16 kHz mono WAV, ``<work_dir>/<meeting id>.wav``. Reused when present."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    wav = work_dir / f"{meeting_id}.wav"
+    if wav.exists() and wav.stat().st_size > 0:
+        return wav
+    _need_web_address(media_url)
+    part = wav.with_suffix(".part.wav")
+    said = _download(media_url, part, meeting_id, ffmpeg)
+    try:
+        short = _whole(
+            part,
+            said,
+            meeting_id,
+            sound=lambda: _sound_seconds(media_url, ffmpeg),
+            again=lambda other: _download(media_url, other, meeting_id, ffmpeg),
+        )
+    except DirectError:
+        part.unlink()
+        raise
+    note = work_dir / f"{meeting_id}{SHORT_NOTE}"
+    if short:
+        note.write_text(short, encoding="utf-8")
+    else:
+        note.unlink(missing_ok=True)
     part.replace(wav)
     return wav

@@ -156,12 +156,12 @@ def build_home(
     files = build.write_static(out_dir)
     build.write_file(out_dir, SHARE_PATH, images.share_png())
     env = make_environment(urls)
-    build.write_file(out_dir, "index.html", render(env, "landing.html", context))
     # Cloudflare Pages answers an unknown address with 404.html and a 404 status; without it,
     # Pages serves the home page with a 200.
     missing = {**context, "not_found": True}
     build.write_file(out_dir, "404.html", render(env, "landing.html", missing))
     build.write_file(out_dir, build.HEADERS_PATH, HOME_HEADERS_FILE)
+    build.write_file(out_dir, build.HOME_PAGE, render(env, "landing.html", context))
     return HomeReport(
         out_dir=out_dir,
         cities=tuple(city.name for city in context["cities"]),
