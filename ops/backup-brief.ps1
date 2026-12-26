@@ -44,6 +44,8 @@ function Write-Log([string]$msg) {
 #   - the newest $KeepDaily dated folders
 #   - for each calendar month (year + month), the OLDEST dated folder of that
 #     month, if it is less than $MonthlyMax days old.
+#   - INCOMPLETE copies take no place in either. One is kept while it is newer than the oldest of
+#     the newest $KeepDaily.
 # The backup only runs when the PC is on and the user is logged in, so a
 # "Day -eq 1" rule would keep no monthly copy in a month with no run on the 1st.
 # Both the -DryRun preview and the real run use this one function.
@@ -55,13 +57,19 @@ function Get-RetentionKeep([string]$dir, [datetime]$now) {
         if ([datetime]::TryParseExact($d.Name, 'yyyy-MM-dd',
                 [System.Globalization.CultureInfo]::InvariantCulture,
                 [System.Globalization.DateTimeStyles]::None, [ref]$dt)) {
-            [pscustomobject]@{ Name = $d.Name; Date = $dt }
+            $whole = -not (Test-Path -LiteralPath (Join-Path $d.FullName $incompleteName))
+            [pscustomobject]@{ Name = $d.Name; Date = $dt; Whole = $whole }
         }
     }
     $sorted = @($parsed | Sort-Object Date -Descending)
     $keep = [System.Collections.Generic.HashSet[string]]::new()
-    for ($i = 0; $i -lt [math]::Min($KeepDaily, $sorted.Count); $i++) { [void]$keep.Add($sorted[$i].Name) }
-    $monthly = $parsed |
+    $whole = @($sorted | Where-Object { $_.Whole })
+    $daily = @($whole | Select-Object -First $KeepDaily)
+    foreach ($p in $daily) { [void]$keep.Add($p.Name) }
+    foreach ($p in $sorted) {
+        if (-not $p.Whole -and ($daily.Count -lt $KeepDaily -or $p.Date -gt $daily[-1].Date)) { [void]$keep.Add($p.Name) }
+    }
+    $monthly = $whole |
         Group-Object { '{0}-{1:D2}' -f $_.Date.Year, $_.Date.Month } |
         ForEach-Object { $_.Group | Sort-Object Date | Select-Object -First 1 }
     foreach ($p in $monthly) {

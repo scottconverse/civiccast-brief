@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import closing
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -188,3 +188,35 @@ def test_an_error_nobody_planned_for_is_recorded_as_failed(box: Box) -> None:
 
     assert box.run().returncode == 1
     assert box.result.startswith("FAIL ") and "backup.log" in box.result
+
+
+def _copies(box: Box, incomplete: set[date]) -> tuple[date, set[date]]:
+    """A folder for each of the last 100 days, those in ``incomplete`` marked so; then one run.
+    Returns today and the days that are left."""
+    today = date.today()
+    for back in range(1, 101):
+        day = today - timedelta(days=back)
+        folder = box.dest / "daily" / day.isoformat()
+        folder.mkdir(parents=True)
+        (folder / "x").write_text("x", encoding="utf-8")
+        if day in incomplete:
+            (folder / "INCOMPLETE.txt").write_text("Failed: weekly-erie", encoding="utf-8")
+    assert box.run().returncode == 0
+    return today, {date.fromisoformat(p.name) for p in (box.dest / "daily").iterdir()}
+
+
+def test_an_incomplete_copy_is_never_a_months_keeper(box: Box) -> None:
+    today = date.today()
+    firsts = {day for back in range(1, 101) if (day := today - timedelta(days=back)).day == 1}
+    old = {day for day in firsts if (today - day).days > 31}
+    _, left = _copies(box, incomplete=old)
+    assert old and not old & left
+    assert {day + timedelta(days=1) for day in old} <= left
+
+
+def test_incomplete_copies_take_no_place_among_the_newest_good_ones(box: Box) -> None:
+    today = date.today()
+    recent = {today - timedelta(days=back) for back in range(1, 6)}
+    _, left = _copies(box, incomplete=recent)
+    # Today's and the 29 good ones before the five incomplete, which are still the newest there is.
+    assert {today - timedelta(days=back) for back in range(35)} <= left

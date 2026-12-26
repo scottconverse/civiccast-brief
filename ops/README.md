@@ -165,7 +165,8 @@ copy kept at `C:\dev\civiccast-brief-scratch\backup\backup-brief.ps1`.
 - `.wav` files are left out: the raw city meeting audio (it can usually be downloaded again)
   and the voice-render scratch files. Finished episode mp3s are kept. A run is about 0.8 GB.
 - Each `desk*.db` is copied with the SQLite backup API and checked with `PRAGMA integrity_check`.
-- Kept: the newest 30 runs, plus the oldest run of each month for a year.
+- Kept: the newest 30 good copies, plus the oldest good copy of each month for a year. An
+  `INCOMPLETE` copy never takes the place of a good one.
 - `backup.log` has every run. Before an upgrade or restore, check that `last-result.txt`
   records `OK` for the intended snapshot and that the expected city's files are present.
 - It runs under PowerShell 7 and under Windows PowerShell 5.1.
