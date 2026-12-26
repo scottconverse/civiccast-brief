@@ -6,13 +6,15 @@
 param(
     [string]$Dest   = 'D:\CivicCast-Brief-backups',
     [string]$Source = 'C:\dev\civiccast-brief-scratch',
+    # The desk's sign-in accounts. The default is the one register-desk-hub.ps1 uses.
+    [string]$AccountsDb = (Join-Path $env:USERPROFILE 'Documents\CivicCast Brief\desk.db'),
+    [string]$Python = 'C:\dev\civiccast-brief\.venv\Scripts\python.exe',
     [switch]$DryRun
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$Python     = 'C:\dev\civiccast-brief\.venv\Scripts\python.exe'
 $KeepDaily  = 30          # newest dated folders to keep
 $MonthlyMax = 366         # keep one folder per month if younger than this
 
@@ -20,6 +22,11 @@ $stamp    = Get-Date
 $runDate  = $stamp.ToString('yyyy-MM-dd')
 $dailyDir = Join-Path $Dest 'daily'
 $runDir   = Join-Path $dailyDir $runDate
+# A run is made here and becomes $runDir when it is whole, so the day's good copy is never
+# removed for one that may fail. Neither name is a date, so nothing takes them for a backup.
+$partDir  = Join-Path $dailyDir ".partial-$runDate"
+$oldDir   = Join-Path $dailyDir ".old-$runDate"
+$incompleteName = 'INCOMPLETE.txt'
 $logFile  = Join-Path $Dest 'backup.log'
 $lastFile = Join-Path $Dest 'last-result.txt'
 
@@ -124,6 +131,36 @@ function Test-SqliteIntegrity([string]$file) {
     return (($LASTEXITCODE -eq 0) -and (($out | Out-String).Trim() -eq 'ok'))
 }
 
+# The folders the desk takes for cities: weekly-<city>, and <city>\city for one added on the desk.
+function Get-CityFolders([string]$root) {
+    Get-ChildItem -LiteralPath $root -Directory | Where-Object {
+        $_.Name -like 'weekly-*' -or (Test-Path -LiteralPath (Join-Path $_.FullName 'city') -PathType Container)
+    } | Sort-Object Name
+}
+
+# Remove what a stopped run left. If it stopped during the swap, its set-aside copy is the good one.
+function Clear-Leftovers {
+    foreach ($old in @(Get-ChildItem -LiteralPath $dailyDir -Directory -Force -Filter '.old-*')) {
+        $day = Join-Path $dailyDir $old.Name.Substring('.old-'.Length)
+        if (Test-Path -LiteralPath $day) { Remove-Item -LiteralPath $old.FullName -Recurse -Force }
+        else { Move-Item -LiteralPath $old.FullName -Destination $day }
+    }
+    Get-ChildItem -LiteralPath $dailyDir -Directory -Force -Filter '.partial-*' |
+        Remove-Item -Recurse -Force
+}
+
+# Put the new copy in the day's place, and the old one back if that does not work.
+function Move-IntoPlace {
+    $replaces = Test-Path -LiteralPath $runDir
+    if ($replaces) { Move-Item -LiteralPath $runDir -Destination $oldDir }
+    try { Move-Item -LiteralPath $partDir -Destination $runDir }
+    catch {
+        if ($replaces) { Move-Item -LiteralPath $oldDir -Destination $runDir }
+        throw
+    }
+    if ($replaces) { Remove-Item -LiteralPath $oldDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 # ---------------------------------------------------------------- start
 
 Write-Log ("=== Backup start {0} ===" -f $stamp.ToString('yyyy-MM-dd HH:mm'))
@@ -139,8 +176,7 @@ if (-not (Test-Path -LiteralPath $Source -PathType Container)) {
     exit 1
 }
 
-$cities = @(Get-ChildItem -LiteralPath $Source -Directory -Filter 'weekly-*' |
-            Sort-Object Name)
+$cities = @(Get-CityFolders $Source)
 $publishScript = Join-Path $Source 'publish-city.ps1'
 
 if ($DryRun) {
@@ -156,10 +192,11 @@ if ($DryRun) {
             Write-Host "  would sqlite-backup $($db.Name) ($([math]::Round($db.Length/1MB,2)) MB)"
         }
     }
+    Write-Host "  would sqlite-backup the desk accounts $AccountsDb"
     if (Test-Path -LiteralPath $publishScript) {
         Write-Host "  would copy publish-city.ps1"
     }
-    Write-Host "  would replace contents of $runDir"
+    Write-Host "  would then put the new copy in place as $runDir"
 
     # Show what retention would delete (based on what is on disk today).
     if (Test-Path -LiteralPath $dailyDir) {
@@ -178,13 +215,11 @@ if ($DryRun) {
 
 try {
     New-Item -ItemType Directory -Force -Path $dailyDir | Out-Null
-    if (Test-Path -LiteralPath $runDir) {
-        Remove-Item -LiteralPath $runDir -Recurse -Force
-    }
-    New-Item -ItemType Directory -Force -Path $runDir | Out-Null
+    Clear-Leftovers
+    New-Item -ItemType Directory -Force -Path $partDir | Out-Null
 }
 catch {
-    $reason = "cannot prepare $runDir : $($_.Exception.Message)"
+    $reason = "cannot prepare $partDir : $($_.Exception.Message)"
     Write-Log "FAIL $reason"
     Set-Content -LiteralPath $lastFile -Value ("FAIL {0} {1}" -f $stamp.ToString('yyyy-MM-dd HH:mm'), $reason) -ErrorAction SilentlyContinue
     Add-Content -LiteralPath $logFile  -Value $log -ErrorAction SilentlyContinue
@@ -193,8 +228,13 @@ catch {
 
 $failed = [System.Collections.Generic.List[string]]::new()
 
+if ($cities.Count -eq 0) {
+    $failed.Add("no city folders in $Source")
+    Write-Log "FAIL no city folders in $Source"
+}
+
 foreach ($city in $cities) {
-    $dstCity = Join-Path $runDir $city.Name
+    $dstCity = Join-Path $partDir $city.Name
     try {
         $rc = Invoke-Robocopy $city.FullName $dstCity @()
         if ($rc -ge 8) { throw "robocopy exit $rc" }
@@ -218,10 +258,24 @@ foreach ($city in $cities) {
     }
 }
 
+try {
+    if (-not (Test-Path -LiteralPath $AccountsDb -PathType Leaf)) { throw "not found: $AccountsDb" }
+    $accountsDir = Join-Path $partDir 'accounts'
+    New-Item -ItemType Directory -Force -Path $accountsDir | Out-Null
+    $dstAccounts = Join-Path $accountsDir (Split-Path -Leaf $AccountsDb)
+    Copy-SqliteDb $AccountsDb $dstAccounts
+    if (-not (Test-SqliteIntegrity $dstAccounts)) { throw 'integrity_check failed' }
+    Write-Log 'desk accounts OK'
+}
+catch {
+    $failed.Add('desk accounts')
+    Write-Log ("desk accounts FAIL {0}" -f $_.Exception.Message)
+}
+
 # publish-city.ps1 sits at the source root, not inside a city folder.
 if (Test-Path -LiteralPath $publishScript -PathType Leaf) {
     try {
-        Copy-Item -LiteralPath $publishScript -Destination (Join-Path $runDir 'publish-city.ps1') -Force
+        Copy-Item -LiteralPath $publishScript -Destination (Join-Path $partDir 'publish-city.ps1') -Force
     }
     catch {
         $failed.Add('publish-city.ps1')
@@ -229,8 +283,27 @@ if (Test-Path -LiteralPath $publishScript -PathType Leaf) {
     }
 }
 
-$totalMb = Get-FolderMb $runDir
+$totalMb = Get-FolderMb $partDir
 Write-Log ("TOTAL {0} MB" -f $totalMb)
+
+# ---------------------------------------------------------------- put in place
+
+try {
+    if ($failed.Count -gt 0) {
+        Set-Content -LiteralPath (Join-Path $partDir $incompleteName) -Value ("Failed: " + ($failed -join ', '))
+    }
+    $haveGood = (Test-Path -LiteralPath $runDir) -and
+        -not (Test-Path -LiteralPath (Join-Path $runDir $incompleteName))
+    if ($failed.Count -gt 0 -and $haveGood) {
+        Write-Log "Kept the earlier good copy of $runDate; removed this failed one"
+        Remove-Item -LiteralPath $partDir -Recurse -Force
+    }
+    else { Move-IntoPlace }
+}
+catch {
+    $failed.Add("could not put the copy in place as $runDir")
+    Write-Log ("FAIL could not put the copy in place as {0}: {1}" -f $runDir, $_.Exception.Message)
+}
 
 # ---------------------------------------------------------------- retention
 

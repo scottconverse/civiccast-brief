@@ -711,7 +711,8 @@ To run it every week, add a Windows scheduled task, or run the station (below).
 ### Backup
 
 [ops/backup-brief.ps1](../ops/backup-brief.ps1) copies the run PC's working folders to
-`D:\CivicCast-Brief-backups` each night: every `weekly-*` folder and `publish-city.ps1`. `.wav`
+`D:\CivicCast-Brief-backups` each night: every city folder, the desk accounts
+database and `publish-city.ps1`. A failed run does not replace a good copy from the same day. `.wav`
 files are left out; finished MP3s are kept. Each desk database is copied with SQLite's backup API
 and checked with `PRAGMA integrity_check`. It keeps the newest 30 runs and the oldest run of each
 month for a year. `-DryRun` shows what it would do. Restore steps are in

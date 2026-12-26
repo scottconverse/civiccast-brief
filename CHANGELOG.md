@@ -22,6 +22,10 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   database or run logs it could not read. Before, these were in the city's card at most, or nowhere.
 - After a restart the status page shows each panel as soon as it is read, and says which is still
   being read, instead of waiting minutes for the slowest.
+- The nightly backup also saves the desk accounts database and cities added on the desk. A second
+  run on one day replaces that day's copy only when it worked. No city folder, or no accounts
+  database, is now a failed backup. The scheduled task runs its own copy of the script, which must
+  be replaced for this to take effect.
 - A Granicus or Cablecast page cut off on the way is reported as that page not fetched, and a cut-off
   Cablecast caption part is asked for again. A cut-off thumbnail is not kept as a story's picture.
 - A recording that is transcribed here is measured against the length its media states. One that is

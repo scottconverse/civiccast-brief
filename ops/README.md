@@ -154,7 +154,14 @@ default model used by the scheduled jobs.
 `CivicCast Brief backup` runs it every night at 11 PM, while the user is logged in. It runs the
 copy kept at `C:\dev\civiccast-brief-scratch\backup\backup-brief.ps1`.
 
-- Each run makes `daily\yyyy-MM-dd\` with every `weekly-*` folder and `publish-city.ps1`.
+- Each run makes `daily\yyyy-MM-dd\` with every city folder (`weekly-*`, and `<city>\` with a
+  `city` folder in it for a city added on the desk), the desk accounts database in `accounts\`, and
+  `publish-city.ps1`.
+- The copy is made in `daily\.partial-yyyy-MM-dd` and takes the day's place only when it is whole.
+  A failed run never replaces a good copy from the same day. If there is none, the failed copy is
+  kept with an `INCOMPLETE.txt` that names what is missing.
+- No city folder at all, or no accounts database, is a `FAIL`. `-AccountsDb` names the database if
+  it is not `Documents\CivicCast Brief\desk.db`.
 - `.wav` files are left out: the raw city meeting audio (it can usually be downloaded again)
   and the voice-render scratch files. Finished episode mp3s are kept. A run is about 0.8 GB.
 - Each `desk*.db` is copied with the SQLite backup API and checked with `PRAGMA integrity_check`.
