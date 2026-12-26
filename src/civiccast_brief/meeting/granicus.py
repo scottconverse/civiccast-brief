@@ -13,6 +13,7 @@ items by the local speech program (see :mod:`civiccast_brief.meeting.direct`).
 from __future__ import annotations
 
 import html
+import http.client
 import json
 import re
 import subprocess
@@ -60,7 +61,7 @@ def _fetch(url: str) -> str:
     try:
         with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_S) as response:
             return response.read().decode("utf-8", errors="replace")
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise GranicusError(f"could not fetch {url}: {exc}") from exc
 
 

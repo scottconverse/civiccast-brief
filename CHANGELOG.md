@@ -8,6 +8,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 - eScribe: one meeting whose video page cannot be read no longer hides the county's other meetings.
   That meeting is named as a source problem and the rest are listed.
+- A Granicus or Cablecast page cut off on the way is reported as that page not fetched, and a cut-off
+  Cablecast caption part is asked for again. A cut-off thumbnail is not kept as a story's picture.
 
 ### Story checking
 

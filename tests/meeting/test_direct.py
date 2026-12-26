@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from civiccast_brief.meeting import direct
+from civiccast_brief.meeting import cablecast, direct, granicus
 
 
 def _audio(monkeypatch):
@@ -216,6 +216,13 @@ def test_captions_cut_off_on_the_way_are_an_error_and_not_saved(tmp_path, answer
     with pytest.raises(direct.DirectError, match="could not fetch"):
         direct.capture("https://cdn.test/9.mp4", answer_once(answer), tmp_path)
     assert not (tmp_path / "captions.vtt").exists()
+
+
+@pytest.mark.parametrize("module", [granicus, cablecast])
+def test_a_granicus_or_cablecast_page_cut_off_on_the_way_is_their_own_error(module):
+    error = granicus.GranicusError if module is granicus else cablecast.CablecastError
+    with pytest.raises(error, match="could not fetch"):
+        module._fetch(answer_once(SIZED % (len(CUES) + 1000, CUES)))
 
 
 @pytest.mark.parametrize("answer", [SIZED % (len(CUES), CUES), CHUNKED + CHUNK + b"0\r\n\r\n"])
