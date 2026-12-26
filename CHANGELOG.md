@@ -8,6 +8,11 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 - eScribe: one meeting whose video page cannot be read no longer hides the county's other meetings.
   That meeting is named as a source problem and the rest are listed.
+- A source that fails no longer looks like one with no meetings. A CivicWeb meeting whose document
+  list does not answer, a CivicPlus Agenda or Archive Center that fails, a board's meeting page or a
+  Drive file or folder that does not open is named as a source problem, and the rest is listed. A
+  CivicPlus site with neither center, a CivicClerk or eScribe answer with no meeting list in it, and
+  a Granicus page that is not the meeting list count as a source that could not be read.
 - A Granicus or Cablecast page cut off on the way is reported as that page not fetched, and a cut-off
   Cablecast caption part is asked for again. A cut-off thumbnail is not kept as a story's picture.
 - A recording that is transcribed here is measured against the length its media states. One that is

@@ -351,3 +351,18 @@ def test_a_meeting_whose_video_could_not_be_found_is_the_sources_problem():
         found, problems = find_meetings([source], FIRST, LAST, listers)
         assert [(m.body, m.reason) for m in found] == [(PLANNING, "")]
         assert problems == [f"{source.id}: {BOCC} - Regular Meeting on 2026-11-05: {why}"]
+
+
+def test_the_live_readers_report_what_a_listing_could_not_read(monkeypatch):
+    from civiccast_brief.weekly import listed
+    from civiccast_brief.weekly.__main__ import real_listers
+
+    def list_docs(source, first, last, fetcher, city, problems):
+        problems.append("its Archive Center answered HTTP 503")
+        return []
+
+    monkeypatch.setattr(listed, "list_docs", list_docs)
+    source = Source(kind="civicplus", bodies=(COUNCIL,), site="www.example.gov")
+    with httpx.Client() as client:
+        _, problems = find_meetings([source], FIRST, LAST, real_listers(client))
+    assert problems == [f"{source.id}: its Archive Center answered HTTP 503"]

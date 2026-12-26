@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from civiccast_brief.citybuild.browser import Browser
 from civiccast_brief.citybuild.documents import PDF_PAGES, kind_of
-from civiccast_brief.citybuild.fetch import FetchError, Page
+from civiccast_brief.citybuild.fetch import FetchError, Page, Unreadable
 from civiccast_brief.citybuild.page import first_date, squash
 from civiccast_brief.citybuild.platforms import Doc
 
@@ -270,7 +270,7 @@ def scanned_text(browser: Browser, url: str, pages: int = PDF_PAGES) -> Page:
         if isinstance(text, str):
             texts.append(html.unescape(_TAG.sub("", text)))
     if not any(t.strip() for t in texts):
-        raise FetchError(f"{url} has no text to read (a scan without text?)")
+        raise Unreadable(f"{url} has no text to read (a scan without text?)")
     # A form feed between pages keeps them apart for a reader that wants each page.
     content = "\f".join(texts).encode()
     return Page(url=url, status=200, content=content, content_type="text/plain")

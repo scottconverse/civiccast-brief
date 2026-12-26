@@ -117,7 +117,7 @@ def clerk_docs(tenant: str, fetcher: Fetcher, today: date) -> list[Doc]:
     while isinstance(url, str) and url and len(rows) < CLERK_EVENTS:
         data = fetcher.get(url).json()
         if not isinstance(data, dict) or not isinstance(data.get("value"), list):
-            break
+            raise FetchError(f"{url} answered with no list of meetings")
         rows += data["value"]
         url = data.get("@odata.nextLink")
     found: list[Doc] = []
@@ -181,10 +181,13 @@ def escribe_meetings(tenant: str, fetcher: Fetcher, today: date) -> list[dict[st
         "calendarStartDate": (today - timedelta(days=ESCRIBE_DAYS)).isoformat(),
         "calendarEndDate": (today + timedelta(days=1)).isoformat(),
     }
-    data = fetcher.post_json(escribe_base(tenant) + ESCRIBE_CALENDAR, span).json()
+    url = escribe_base(tenant) + ESCRIBE_CALENDAR
+    data = fetcher.post_json(url, span).json()
     rows = data.get("d") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise FetchError(f"{url} answered with no list of meetings")
     meetings = []
-    for row in rows if isinstance(rows, list) else []:
+    for row in rows:
         if not isinstance(row, dict):
             continue
         try:

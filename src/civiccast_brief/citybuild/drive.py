@@ -71,6 +71,10 @@ def entries(page_text: str, today: date) -> list[Entry]:
     return found
 
 
+#: How :func:`walk` notes a folder that did not answer.
+NOT_OPENED = "could not be opened"
+
+
 def walk(folder_id: str, fetcher: Fetcher, today: date) -> tuple[list[Entry], list[str]]:
     """Every file under a folder, breadth first, and a note for each folder that was not read."""
     queue: deque[str] = deque([folder_id])
@@ -87,7 +91,7 @@ def walk(folder_id: str, fetcher: Fetcher, today: date) -> tuple[list[Entry], li
         seen.add(current)
         page = fetcher.try_get(folder_view_url(current))
         if page is None:
-            notes.append(f"folder {current} could not be opened")
+            notes.append(f"folder {current} {NOT_OPENED}: {fetcher.last_error}")
             continue
         for entry in entries(page.text, today):
             if entry.folder:

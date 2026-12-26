@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit
 
 from civiccast_brief.citybuild import onedrive
-from civiccast_brief.citybuild.fetch import DOCUMENT_BYTES, Fetcher, FetchError
+from civiccast_brief.citybuild.fetch import DOCUMENT_BYTES, Fetcher, FetchError, Unreadable
 from civiccast_brief.citybuild.page import Link, find_dates, squash
 
 if TYPE_CHECKING:
@@ -146,21 +146,21 @@ def read_document(url: str, fetcher: Fetcher | Browser, title: str = "") -> Read
     kind = sniff_document(content, url, page.content_type)
     if kind == "pdf":
         if not content.startswith(_PDF_MAGIC):
-            raise FetchError(f"{url} was to be a PDF but is not one")
+            raise Unreadable(f"{url} was to be a PDF but is not one")
         text, pages = _pdf_text(content, url)
     elif kind == "docx":
         text = _docx_text(content, url)
     elif kind == "doc":
-        raise FetchError(f"{url} is a legacy Office file (OLE .doc or .msg) that cannot be read")
+        raise Unreadable(f"{url} is a legacy Office file (OLE .doc or .msg) that cannot be read")
     elif kind == "html":
-        raise FetchError(
+        raise Unreadable(
             f"{url} answered with a web page, not the document (it may need a sign-in)"
         )
     else:
         text = page.content.decode("utf-8-sig", errors="replace")
     lines = [squash(line)[:160] for line in text.splitlines() if squash(line)]
     if not lines:
-        raise FetchError(f"{url} has no text to read (a scan without text?)")
+        raise Unreadable(f"{url} has no text to read (a scan without text?)")
     head = " ".join(lines[:12])
     what = kind_of(head)
     if what == "document":
@@ -184,7 +184,7 @@ def _pdf_text(content: bytes, url: str) -> tuple[str, int]:
             (reader.pages[n].extract_text() or "") for n in range(min(count, PDF_PAGES))
         )
     except (PdfReadError, ValueError, KeyError, TypeError) as exc:
-        raise FetchError(f"{url} is a PDF that could not be read: {exc}") from exc
+        raise Unreadable(f"{url} is a PDF that could not be read: {exc}") from exc
     return text, count
 
 
@@ -195,18 +195,18 @@ def _docx_text(content: bytes, url: str) -> str:
             info = archive.getinfo("word/document.xml")
             if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                 # Word writes no other kind, and zipfile unpacks the others whole in one step.
-                raise FetchError(f"{url} is a Word file packed in a way that is not read")
+                raise Unreadable(f"{url} is a Word file packed in a way that is not read")
             if info.file_size > DOCX_BYTES:
-                raise FetchError(f"{url} is a Word file too large to read")
+                raise Unreadable(f"{url} is a Word file too large to read")
             # That size may be false, so what is unpacked is counted too.
             with archive.open(info) as part:
                 body = part.read(DOCX_BYTES + 1)
     except FetchError:
         raise  # it is a RuntimeError too, which zipfile raises for an encrypted part
     except (zipfile.BadZipFile, zlib.error, KeyError, EOFError, RuntimeError) as exc:
-        raise FetchError(f"{url} is not a Word file that could be read: {exc}") from exc
+        raise Unreadable(f"{url} is not a Word file that could be read: {exc}") from exc
     if len(body) > DOCX_BYTES:
-        raise FetchError(f"{url} is a Word file too large to read")
+        raise Unreadable(f"{url} is a Word file too large to read")
     return "\n".join(
         html.unescape("".join(_RUN_TEXT.findall(paragraph)))
         for paragraph in _PARAGRAPH.findall(body.decode("utf-8", errors="replace"))

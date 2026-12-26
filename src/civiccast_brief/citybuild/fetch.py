@@ -46,6 +46,11 @@ class FetchError(RuntimeError):
     """A page could not be read. The message says which and why."""
 
 
+class Unreadable(FetchError):
+    """The document came, but holds nothing this program can read (a scan without text, an old
+    Office file). It is how the city posted it, not a failure."""
+
+
 @dataclass(frozen=True)
 class Page:
     url: str

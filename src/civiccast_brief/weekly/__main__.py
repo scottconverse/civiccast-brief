@@ -104,7 +104,7 @@ def real_listers(client: Any) -> Listers:
     pages = PageFetcher(client)
 
     def documents(source: Any, first: date, last: date) -> list[Any]:
-        return listed.list_docs(source, first, last, pages, listers.city)
+        return listed.list_docs(source, first, last, pages, listers.city, problems=listers.problems)
 
     def read_listed(docs: Any) -> tuple[dict[str, Any], list[str]]:
         return listed.read_all(docs, pages)
