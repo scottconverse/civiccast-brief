@@ -604,8 +604,9 @@ document pages and recorded votes, together with the text its section prints bef
 the words that prove it. Code checks that those words are in the record the model was shown; that
 they prove the line is the model's judgment. The findings are in `story-check.json` beside the story.
 A story that fails is written once more with the exact faults named. If that fails too, the sentences
-the record does not back are cut, and what is left is read again until nothing more fails. A person whose
-introduction was cut is named in full at the next mention. A fault in
+the record does not back are cut, and what is left is read again until nothing more fails. If a cut takes
+out the sentence that introduced a person, the next sentence with only the surname gets the full name
+when it is certain who is meant; if not, that sentence is cut too. A fault in
 the headline, the line under it or the first paragraph holds the story. If the model cannot be
 reached, or cannot answer about a line, the story is held as "could not be checked" and no second
 draft is asked for. The weekly run tries it again in every run while the meeting's date is in its
