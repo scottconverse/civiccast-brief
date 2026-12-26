@@ -253,7 +253,7 @@ def _write(args: argparse.Namespace) -> int:
             )
             article = _repair(article, people, record, recap)
             report = check_article(recap, article, windows, pages, speakers, people, record)
-    except (models.ModelCallError, ArticleFormatError) as exc:
+    except (models.ModelCallError, llm.ModelError, ArticleFormatError) as exc:
         print(f"write failed: {exc}", file=sys.stderr)
         return 1
     if not report.passed:
@@ -292,7 +292,7 @@ def _write(args: argparse.Namespace) -> int:
                     speakers=speakers,
                     people=people,
                 )
-            except (models.ModelCallError, ArticleFormatError) as exc:
+            except (models.ModelCallError, llm.ModelError, ArticleFormatError) as exc:
                 print(f"the longer rewrite failed: {exc}", file=sys.stderr)
             else:
                 longer = _repair(longer, people, record, recap)
@@ -323,7 +323,7 @@ def _write(args: argparse.Namespace) -> int:
                     speakers=speakers,
                     people=people,
                 )
-            except (models.ModelCallError, ArticleFormatError) as exc:
+            except (models.ModelCallError, llm.ModelError, ArticleFormatError) as exc:
                 print(f"the money rewrite failed: {exc}", file=sys.stderr)
             else:
                 fuller = _repair(fuller, people, record, recap)

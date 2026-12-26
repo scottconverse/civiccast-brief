@@ -110,3 +110,15 @@ def test_a_model_that_fails_leaves_the_dated_title_and_no_crash(
     assert main(["title", "--recap", str(recap), "--model", "ollama:any-model"]) == 1
     assert "title failed: the model did not answer" in capsys.readouterr().err
     assert not (tmp_path / "title.json").exists()
+
+
+def test_article_write_reports_a_model_that_did_not_answer(tmp_path, monkeypatch, capsys) -> None:
+    def chat(prompt, **_options):
+        raise llm.ModelTimeout("the model did not answer")
+
+    monkeypatch.setattr(llm, "chat", chat)
+    recap = tmp_path / "recap.json"
+    recap.write_text(json.dumps(recap_to_dict(RECAP)), encoding="utf-8")
+    argv = ["write", "--recap", str(recap), "--out", str(tmp_path / "article")]
+    assert main([*argv, "--model", "ollama:any-model"]) == 1
+    assert "write failed: the model did not answer" in capsys.readouterr().err

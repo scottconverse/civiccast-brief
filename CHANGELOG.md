@@ -118,9 +118,11 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   stopped one had left behind, and other cities' runs waited for its turn. The meeting it was
   working on fails and is tried again next run, which keeps the recap parts already done. The run
   goes on with the next meeting. An answer is no longer lost when a program Claude started stays
-  open after it, and that program is stopped too. Waiting for another city's turn still has no time limit.
+  open after it, and that program is stopped too. Waiting for another city's turn still has no
+  time limit.
 - A roundup whose title could not be written, because the model did not answer or could not be
-  reached, keeps its dated title. Before, that error failed the whole roundup.
+  reached, keeps its dated title. Before, that error failed the whole roundup. `article write` reports the
+  same errors in one line too.
 - A `--redo` works in a new folder under `redo/` and replaces the earlier run only when it ends well.
   One that fails or is cut off leaves the earlier run and its "done" record as they were.
 - A crash while `weekly-state.json` is being saved no longer damages it. A state file that cannot be
