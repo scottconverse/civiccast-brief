@@ -6,7 +6,7 @@ The 1.0.0 release had annotated object `d1cdbcbd10ec72b7461b4f6becf057d6e5192f8e
 
 The development and product CI commands use Python 3.12 and uv. The product matrix runs on Ubuntu and Windows with `uv sync`, `uv run ruff check`, `uv run ruff format --check` and `uv run pytest`.
 
-Check the official source, meeting date, governing body and caption availability before intake. The ordinary run reads publisher captions when available. A configured source can use local speech-to-text. The exact YouTube override below opts one recording into local transcription if both caption paths fail.
+Check the official source, meeting date, governing body and caption availability before intake. The ordinary run reads publisher captions when available. A configured source can use local speech-to-text. A YouTube video posted 7 or more days ago that has no captions and no transcript is transcribed locally by the weekly run itself. The exact YouTube override below opts one recording into local transcription if both caption paths fail.
 
 Supported entry points include city setup and checks.
 
@@ -30,7 +30,7 @@ A bounded weekly run uses `--time-budget-hours` with default 6 and `0` for none.
 
 After the code checks, a separate model check reads every printed line of a story, and every spoken line and chapter title of a script, beside the meeting's captions, document pages and recorded votes. It is always `deepseek-v4.1-flash:1214-cloud` through Ollama. Claude normally writes the story. When DeepSeek wrote the text (most audio scripts by default, and a story when Claude is not available), the same model checks it, in a separate call. It must copy the words that prove the line, and code looks for those words in the record it was shown. Whether they prove the line is the model's judgment; code does not check that. Findings are saved in `story-check.json` and `script-check.json`.
 
-A story with a fault is written once more with the exact faults named. What still fails is cut, and what is left is read again. A fault in the headline, the line under it or the first paragraph holds the story. When the model does not answer, the item is "could not be checked", and a later run tries again. `script write`, `script check` and `script repair` exit 4 in that case. The code is in `article/ground.py` and the `script` package.
+A story with a fault is written once more with the exact faults named. What still fails is cut, and what is left is read again. When a cut took out the sentence that introduced a person, the next mention gets the full name, or is cut too when that is not safe (`article/introduce.py`). A fault in the headline, the line under it or the first paragraph holds the story. When the model does not answer, the item is "could not be checked", and a later run tries again. `script write`, `script check` and `script repair` exit 4 in that case. The code is in `article/ground.py` and the `script` package.
 
 ## From a desk press to the site
 

@@ -479,7 +479,8 @@ The flag groups, all read from `--help`:
 - **meeting run**: the video id; `--granicus HOST` + `--view-id N`, `--cablecast HOST`, or
   `--media-url URL` with `--captions-url URL` and `--title`; `--out`, `--agenda`, `--documents`,
   `--city`, `--roster`, `--meeting-date`, `--ytdlp-python`, `--window-minutes`, `--model`,
-  `--reuse-draft`, `--diarize`, `--video-url`, `--transcribe-youtube`.
+  `--reuse-draft`, `--diarize`, `--video-url`, `--transcribe-youtube`, `--transcribe-uncaptioned`
+  (the weekly run's own: only a video posted 7 or more days ago).
 - **script**: `write --recap --out [--feedback --model --city --roster]`; `check --recap
   --script [--model-check --model --report --roster --city --ask-again]`; `repair --recap --script --out
   [--roster --city]`; `roundup --recap` (repeatable) `--out [--city]`.
@@ -504,7 +505,7 @@ The flag groups, all read from `--help`:
   `--media`, `--site-out`, `--base-url`,
   `--media-base-url`, `--audio-engine`, `--audio-fallback-engine`, `--voices`, `--worker`,
   `--redo VIDEO_ID` (repeatable), `--transcribe-youtube VIDEO_ID`, `--document-briefs`,
-  `--review-only`.
+  `--roundups` (off by default), `--review-only`.
 - **station**: `serve --config station.json [--port]`; `deploy cloudflare --site --media
   --project --bucket --prefix --media-url [--account]`; `deploy folder --site --media --out
   --media-out`; `worker --station URL [--work] [--every] [--once]`.
@@ -573,7 +574,8 @@ When a source lists media but no caption file (Erie and Superior's CivicClerk MP
 meeting is transcribed on your own machine: the audio is fetched with ffmpeg and the local speech
 program (`python -m civiccast_brief.speech transcribe`, Whistle on the CPU) turns it into the
 same caption lines. No hosted model is called and nothing beyond the source's own media is
-downloaded. A meeting with neither captions nor media stops the run with that reason.
+downloaded. A meeting with neither captions nor media stops the run with that reason. The weekly run
+does the same for a YouTube video that was posted 7 or more days ago and has no captions.
 
 ### Models
 
@@ -602,7 +604,8 @@ document pages and recorded votes, together with the text its section prints bef
 the words that prove it. Code checks that those words are in the record the model was shown; that
 they prove the line is the model's judgment. The findings are in `story-check.json` beside the story.
 A story that fails is written once more with the exact faults named. If that fails too, the sentences
-the record does not back are cut, and what is left is read again until nothing more fails. A fault in
+the record does not back are cut, and what is left is read again until nothing more fails. A person whose
+introduction was cut is named in full at the next mention. A fault in
 the headline, the line under it or the first paragraph holds the story. If the model cannot be
 reached, or cannot answer about a line, the story is held as "could not be checked" and no second
 draft is asked for. The weekly run tries it again in every run while the meeting's date is in its
@@ -671,14 +674,16 @@ python -m civiccast_brief.weekly run --city cities/yourcity --work runs/weekly -
 It finds the meetings in the last `--days` days (7 by default; the live scripts use 14) and, for
 each new one: reads the packet and minutes into `documents.json`, fills the body's roster from
 the records, makes the transcript, speakers and recap, writes and checks the script, stages the
-episode, then writes and stages the story with the report-local-news skill. With
-two or more meetings, a weekly roundup follows (a combined recap, script, checked title, and a
-story built from the week's stories). Then it exports what is published, makes audio for new
+episode, then writes and stages the story with the report-local-news skill. Weekly roundups are
+off; with `--roundups` and two or more meetings, one follows (a combined recap, script, checked
+title, and a story built from the week's stories). Then it exports what is published, makes audio for new
 episodes, writes each published story as a stand-alone story file, assembles episodes, and builds
 the site. `weekly-state.json` records progress. Run the same command with the same date window
 and folders to retry a failure. An empty recap reply gets one retry, and a later retry reuses
 successful windows for the same model. Exit 1 means a source, meeting or site-build step failed.
 Read the reported errors and reasons for skips or deferrals before interpreting a zero exit.
+A source that answers with a challenge page is a warning (`partial source problem:`) at first; the
+run fails for it from the third week in a row.
 
 Each city on the desk has a **Weekly job** page (in the nav) that sets this run's
 schedule from a form, saved in `weekly.json` in the city folder; **Run now** runs it at once.
@@ -693,17 +698,17 @@ separately. Website delivery is shown separately when the run reported it.
 
 **Test one meeting** runs the same command with `--limit 1 --review-only`, so only the newest
 meeting that would be run goes through, and everything it makes waits in Items for review even if
-it passes its checks; nothing is published, and the website is not built or deployed. The roundup
-is skipped.
+it passes its checks; nothing is published, and the website is not built or deployed. No roundup
+is made.
 
 `--limit N` runs only the N newest meetings that would be run (no reason given, not done yet),
-newest day first. The others are left alone and not recorded in `weekly-state.json`, and the
-weekly roundup is skipped.
+newest day first. The others are left alone and not recorded in `weekly-state.json`, and no
+weekly roundup is made.
 
 `--time-budget-hours HOURS` sets how long a run may go on starting new meetings. The default is
 6, and `0` means no budget. Once the budget has passed, the run starts no new meeting: each
-meeting left is listed with a "not started" line and is picked up by the next run. The roundup and
-the site build still run.
+meeting left is listed with a "not started" line and is picked up by the next run. The site
+build still runs.
 
 An unfinished meeting (failed, waiting, or cut off by the time budget) is tried again
 in every run while its date is in the run's window. After that it is tried only until 21 days from the
@@ -934,7 +939,7 @@ sequenceDiagram
     W->>D: stage the episode
     W->>A: write and stage the story,<br/>one Claude run at a time on this PC
     A-->>D: article item
-    W->>W: roundup when two or more meetings ran
+    W->>W: with --roundups: roundup when two or more meetings ran
     W->>D: export published items
     W->>U: render each new episode's audio
     U-->>W: episode.mp3, chapters, VTT

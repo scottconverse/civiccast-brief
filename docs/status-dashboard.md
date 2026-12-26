@@ -82,10 +82,11 @@ than claiming a problem, a missing folder, or an unavailable run.
   **No scheduled run found**.
 - **Problems**: a ranked, always-visible queue of current issues: desk unreachable, city site
   down, backup failure or age over 26 hours, disk below 10% free, failed weekly runs, failed
-  roundups (including article checks), a failed website update (until a later one works, by the run or
+  roundups (including article checks; only while the weekly run makes roundups, which is off by
+  default), a failed website update (until a later one works, by the run or
   by the desk), a change made on the desk that did not reach the website, a
   weekly run whose log does not say how it ended 20 hours after it began, meeting documents that
-  could not be fetched, a recording with less sound than its length, parts of a source that could not be read, run logs or a desk database that could not be read, roundups held or waiting in review, review items older
+  could not be fetched, a recording with less sound than its length, parts of a source that could not be read, a source that blocks the reader with a challenge page (amber; the run fails, in red, from the third week in a row), run logs or a desk database that could not be read, roundups held or waiting in review, review items older
   than three days, and failed, disabled, or missing weekly, desk, or backup tasks. Disabled and
   missing tasks are red problems; a Task Scheduler outage is a single amber unavailable problem
   instead of claiming tasks are missing. Once collected, the empty state is **No problems**.
@@ -94,7 +95,7 @@ than claiming a problem, a missing folder, or an unavailable run.
 - **Cities**: one card for Boulder, Erie, Lafayette, Longmont, Louisville, Lyons, Nederland, and
   Superior. Longmont's production folder is `weekly-real`. Each card shows the last run (time and
   OK/failed), next run, this week's meetings found and built, desk counts for published, held and
-  in-review items, roundup status, last deploy, public-site status and response time, last
+  in-review items, roundup status (**Off** unless the run uses `--roundups`), last deploy, public-site status and response time, last
   episode date, and a compact city status pill. A disabled task's Next run line says **Task
   disabled**; a disabled task's stale Windows `NextRunTime` is never shown.
 - **Activity timeline**: the last seven days of runs, deploys, and backups plotted on a horizontal
