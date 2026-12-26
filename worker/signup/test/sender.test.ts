@@ -115,6 +115,25 @@ describe("sender", () => {
     ]);
   });
 
+  it.each(["E_DAILY_LIMIT_EXCEEDED", "E_EMAIL_SENDING_NOT_READY", "E_SENDER_DOMAIN_NOT_AVAILABLE"])(
+    "tries again after the clear refusal %s",
+    async (code) => {
+      await twoReadersOneEpisode();
+      h.failWith = { code };
+      expect(await runSender(h.env, fetcher(), T0 + 15 * MIN)).toMatchObject({ sent: 0, failed: 2 });
+      h.failWith = null;
+      expect(await runSender(h.env, fetcher(), T0 + 30 * MIN)).toMatchObject({ sent: 2 });
+    },
+  );
+
+  it("does not try again when the service failed without saying what happened to the mail", async () => {
+    await twoReadersOneEpisode();
+    h.failWith = { code: "E_INTERNAL_SERVER_ERROR" };
+    await runSender(h.env, fetcher(), T0 + 15 * MIN);
+    h.failWith = null;
+    expect(await runSender(h.env, fetcher(), T0 + 30 * MIN)).toMatchObject({ sent: 0 });
+  });
+
   it("sends once when two runs overlap", async () => {
     await twoReadersOneEpisode();
     await Promise.all([runSender(h.env, fetcher(), T0 + 15 * MIN), runSender(h.env, fetcher(), T0 + 15 * MIN)]);
