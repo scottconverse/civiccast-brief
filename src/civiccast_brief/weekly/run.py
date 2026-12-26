@@ -93,6 +93,7 @@ from civiccast_brief.site.model import (
     ROSTER_FILE,
     SLUG_MAX_LENGTH,
     STORIES_DIR,
+    usable_episode,
 )
 from civiccast_brief.weekly import rosterfill
 from civiccast_brief.weekly.choose import choose_runs
@@ -126,6 +127,7 @@ PUBLISH_KEYS = (
     "built_from",
     "lost_episodes",
     "withdrawing",
+    "withdrawal_built",
     "names",
     "story_missing",
     "story_from",
@@ -1999,17 +2001,6 @@ def _published_time(copies: Iterable[Path], otherwise: str) -> str:
     return otherwise
 
 
-def _damaged(built_file: Path) -> bool:
-    """Whether a built episode's file is cut off or garbled. One that cannot be read now is not:
-    nothing says its content is bad."""
-    try:
-        return not isinstance(json.loads(built_file.read_text(encoding="utf-8")), dict)
-    except OSError:
-        return False
-    except GARBLED:
-        return True
-
-
 def in_build(state: State, site: Site, kind: str, meeting_id: str) -> str | None:
     """The hash of the desk text the last site build used for an item, or None when the item is
     not in the build. A story with no file of its own can still be on its episode's page: "" when
@@ -2071,8 +2062,7 @@ def publish(
     built_from: dict[str, str | None] = state.data.setdefault("built_from", {})
     #: Meetings whose episode file the last site build could not use.
     state.data.setdefault("lost_episodes", [])
-    #: Something was withdrawn and no site was built since: the next build must take it off.
-    state.data.setdefault("withdrawing", False)
+    _settle_withdrawal(site, state)
     #: Meetings whose episode went on the site without its published story, because assemble
     #: failed with it. Every run tries the story again until one attaches it.
     story_missing: list[str] = state.data.setdefault("story_missing", [])
@@ -2130,9 +2120,11 @@ def publish(
             and not _needs_new_id(built, ids, meeting_id)
             and built_file.is_file()
         )
-        # A file the site could not use, or a garbled one, is built again from the same text.
+        # A file the site cannot use, or could not last time, is built again from the same text.
         unchanged = (
-            same_text and meeting_id not in state.data["lost_episodes"] and not _damaged(built_file)
+            same_text
+            and meeting_id not in state.data["lost_episodes"]
+            and usable_episode(built_file)
         )
         story_wanted = meeting_id in articles and (
             meeting_id in story_missing
@@ -2282,9 +2274,9 @@ def publish(
         log += _name_lost_episodes(site, state, said, kept=True)
         state.save()
         why = "; ".join(f"{name}: {why}" for name, why in said.items())
-        message = f"not built, so its pages stay as they were: no file can be used: {why}"
+        message = f"not built, so it stays as it was: no file can be used: {why}"
         raise SiteKept(message, log) from exc
-    state.data["withdrawing"] = False
+    state.data["withdrawal_built"] = datetime.now().astimezone().isoformat()
     log.append((f"site: built into {site.out}", False))
     return log + _drop_left_out(site, state, items, left_out)
 
@@ -2324,6 +2316,27 @@ def _drop_left_out(
     return log
 
 
+def _settle_withdrawal(site: Site, state: State) -> None:
+    """Forget what was withdrawn once a build made after it is online.
+
+    ``withdrawing`` says that something withdrawn can still be on the public site, so the next
+    build must be made and deployed even when it has no page. A deploy can fail after the build,
+    so only one recorded after ``withdrawal_built`` counts (weekly/on_site.py)."""
+    state.data.setdefault("withdrawing", False)
+    built = state.data.setdefault("withdrawal_built", "")
+    last = deployed(state.data, site.out.parent / "logs")
+    if built and last and datetime.fromisoformat(last["at"]) >= datetime.fromisoformat(built):
+        state.data["withdrawing"] = False
+        # The next withdrawal needs a build of its own.
+        state.data["withdrawal_built"] = ""
+
+
+def _is_deployed(site: Site, state: State) -> bool:
+    """Whether this city's site is put online at all: by the desk, or by a script with a log."""
+    logs = site.out.parent / "logs"
+    return bool(state.data.get("on_site")) or any(logs.glob("*.log"))
+
+
 def _name_lost_episodes(
     site: Site, state: State, said: Mapping[str, str], *, kept: bool = False
 ) -> list[tuple[str, bool]]:
@@ -2334,15 +2347,16 @@ def _name_lost_episodes(
     again."""
     log: list[tuple[str, bool]] = []
     built: dict[str, str] = state.data["built"]
-    is_so = "its episode is not on the site"
-    if kept:
-        is_so = "its page stays as it was, but its file cannot be used"
     lost: list[str] = []
     for key, why in said.items():
         if not key.startswith(EPISODES_KEY):
             continue
         file = key.removeprefix(EPISODES_KEY)
         owners = [meeting_id for meeting_id, name in built.items() if f"{name}.json" == file]
+        page = site.out / "episodes" / file.removesuffix(".json") / "index.html"
+        is_so = "its episode is not on the site"
+        if kept and page.is_file():
+            is_so = "its page stays as it was, but its file cannot be used"
         for meeting_id in owners:
             lost.append(meeting_id)
             # The copy of the story on that page went with it.
@@ -2663,6 +2677,8 @@ def locked_publish(
         with ReviewStore(settings.db) as store:
             state.data["handed_items"] = site_items(state, settings.site, store)
         state.data["handed_over"] = datetime.now().astimezone().isoformat()
+        if report.site_built and not _is_deployed(settings.site, state):
+            state.data["withdrawing"] = False
         state.save()
 
 

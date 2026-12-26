@@ -37,6 +37,12 @@ def _positional(argv):
     return argv[argv.index("--") + 1]
 
 
+@pytest.fixture(autouse=True)
+def _stand_in_episodes(monkeypatch):
+    """The stand-in episode files are too small for the site's own check."""
+    monkeypatch.setattr("civiccast_brief.weekly.run.usable_episode", lambda path: True)
+
+
 class Fake:
     """Stand-in mains. ``fail`` maps a step name to how many times it fails first."""
 

@@ -6,6 +6,7 @@ import json
 import shutil
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ import pytest
 from civiccast_brief.file_lock import held
 from civiccast_brief.site import cli as site_cli
 from civiccast_brief.site.build import MARKER as SITE_MARKER
+from civiccast_brief.site.model import usable_episode
 from civiccast_brief.weekly import run as W
 from civiccast_brief.weekly.run import STATE_NAME, Site, State, publish_lock, publish_site
 
@@ -141,7 +143,18 @@ class Desk:
 @pytest.fixture
 def desk(tmp_path, monkeypatch) -> Desk:
     monkeypatch.setattr(W, "audio_ready", lambda audio: True)
+    # The stand-in episodes are too small for the site's own check; ``real`` uses that one.
+    monkeypatch.setattr(W, "usable_episode", _readable)
     return Desk(tmp_path)
+
+
+def _readable(path: Path) -> bool:
+    try:
+        return isinstance(json.loads(path.read_text(encoding="utf-8")), dict)
+    except OSError:
+        return True
+    except (ValueError, RecursionError):
+        return False
 
 
 # ----- weekly-state.json, written by two processes -------------------------------------------
@@ -526,6 +539,7 @@ def real(desk, monkeypatch) -> Desk:
         at = argv.index("--publisher-db")
         return site_cli.main([*argv[:at], *argv[at + 2 :]])
 
+    monkeypatch.setattr(W, "usable_episode", usable_episode)
     desk.spoiled = {}
     monkeypatch.setattr(desk, "_episode", episode)
     monkeypatch.setattr(desk, "_build", build)
@@ -548,20 +562,12 @@ def _spoil(desk, meeting: str, text: str) -> None:
 
 
 @pytest.mark.parametrize("damage", ["{half", "{}"])
-def test_a_city_s_only_episode_when_damaged_stays_online_and_heals(real, damage):
+def test_a_city_s_only_episode_when_damaged_is_built_again_at_once(real, damage):
     real.meeting(EPISODE)
     real.publish(("episode", EPISODE, "h1"))
     real.run()
     _spoil(real, EPISODE, damage)
     report = real.run()
-    if damage == "{}":  # only the site build sees this fault, so it heals on the next publish
-        assert not report.site_built
-        assert report.problems[0].startswith(
-            f"{EPISODE}: its page stays as it was, but its file cannot be used: "
-        )
-        assert "id is required" in report.problems[-1]
-        assert _online(real) == [_page(EPISODE)]
-        report = real.run()
     assert report.site_built and report.failed == 0, report.lines
     assert _online(real) == [_page(EPISODE)]
     assert len(real.assembled) == 2
@@ -569,7 +575,7 @@ def test_a_city_s_only_episode_when_damaged_stays_online_and_heals(real, damage)
 
 @pytest.mark.parametrize("damage", ["{half", "{}"])
 def test_the_last_good_page_is_killed_while_the_other_is_damaged(real, damage):
-    """A kill always takes effect. The damaged one is reported, and comes back."""
+    """The damaged one is built again in the same publish, so the kill empties no site."""
     real.meeting(EPISODE)
     real.meeting(OTHER)
     real.publish(("episode", EPISODE, "h1"), ("episode", OTHER, "h2"))
@@ -579,10 +585,6 @@ def test_the_last_good_page_is_killed_while_the_other_is_damaged(real, damage):
     real.publish(("episode", EPISODE, "h1"))
     report = real.run()
     assert report.site_built
-    if damage == "{}":
-        assert _online(real) == []
-        assert report.problems[0].startswith(f"{EPISODE}: its episode is not on the site: id is")
-        report = real.run()
     assert report.failed == 0, report.lines
     assert _online(real) == [_page(EPISODE)]
 
@@ -616,6 +618,9 @@ def test_a_fault_in_every_file_empties_no_site(real):
     for _ in range(3):
         report = real.run()
         assert not report.site_built
+        assert report.problems[0].startswith(
+            f"{EPISODE}: its page stays as it was, but its file cannot be used: script is"
+        )
         assert len(report.problems) == 3
     assert _online(real) == [_page(EPISODE), _page(OTHER)]
     real.spoiled = {}
@@ -643,3 +648,61 @@ def test_a_story_killed_on_the_only_damaged_episode_leaves_the_site(real):
     real.publish(("episode", EPISODE, "h1"))
     assert real.run().site_built
     assert _online(real) == []
+
+
+def _kill_with_the_other_beyond_repair(real) -> None:
+    real.meeting(EPISODE)
+    real.meeting(OTHER)
+    real.publish(("episode", EPISODE, "h1"), ("episode", OTHER, "h2"))
+    real.run()
+    state = real.state()
+    del state["meetings"][EPISODE]
+    (real.work / STATE_NAME).write_text(json.dumps(state), encoding="utf-8")
+    _spoil(real, EPISODE, "{half")
+    real.publish(("episode", EPISODE, "h1"))
+
+
+def _script_run(real, says: str) -> W.Report:
+    """A city script's publish, and what its log says of the deploy after it."""
+    logs = real.settings.site.out.parent / "logs"
+    logs.mkdir(exist_ok=True)
+    started = datetime.now() - timedelta(minutes=9 - len(list(logs.glob("*.log"))))
+    log = logs / f"{started:%Y-%m-%d_%H%M}.log"
+    log.write_text("publish started\n", encoding="utf-8")
+    report = W.Report()
+    W.locked_publish(report, real.steps(), real.settings, None)
+    time.sleep(0.05)
+    log.write_text(f"publish started\n{says}\n", encoding="utf-8")
+    return report
+
+
+def test_a_kill_is_built_again_until_a_script_s_deploy_worked(real):
+    _kill_with_the_other_beyond_repair(real)
+    for says in ("deploy exit code 1", "upload failed", "deploy exit code 0"):
+        assert _script_run(real, says).site_built, says
+        assert _online(real) == []
+    report = _script_run(real, "site not built in this run; nothing deployed")
+    assert not report.site_built  # nothing waits to be taken off any more
+    # Its page went with that build, so the line must not say that it is still there.
+    assert report.problems[0].startswith(f"{EPISODE}: its episode is not on the site: ")
+
+
+def test_a_kill_after_a_deploy_that_worked_is_not_taken_for_deployed(real):
+    _kill_with_the_other_beyond_repair(real)
+    _script_run(real, "deploy exit code 0")
+    real.publish(("episode", EPISODE, "h1"), ("episode", OTHER, "h2"))
+    _script_run(real, "deploy exit code 0")
+    real.publish(("episode", EPISODE, "h1"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(real, "_build", lambda argv: 1)
+        _script_run(real, "site not built in this run; nothing deployed")
+    assert _online(real) == [_page(OTHER)]
+    assert _script_run(real, "deploy exit code 0").site_built
+    assert _online(real) == []
+
+
+def test_a_run_that_no_deploy_follows_does_not_wait_for_one(real):
+    _kill_with_the_other_beyond_repair(real)
+    W.locked_publish(W.Report(), real.steps(), real.settings, None)
+    assert _online(real) == []
+    assert real.state()["withdrawing"] is False

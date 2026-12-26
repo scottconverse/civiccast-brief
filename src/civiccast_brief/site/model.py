@@ -497,6 +497,16 @@ def load_site_input(directory: Path) -> SiteInput:
     )
 
 
+def usable_episode(path: Path) -> bool:
+    """Whether the site can use one episode's file. One that cannot be read now counts as usable:
+    nothing says its content is bad."""
+    problems: list[str] = []
+    try:
+        return _checked(partial(_load_episode, path, problems, {}), problems) is not None
+    except InputError:
+        return True
+
+
 def _merge_stories(
     episodes: list[Episode], stories: list[Story]
 ) -> tuple[list[Episode], tuple[Story, ...], tuple[str, ...]]:
@@ -1179,4 +1189,5 @@ __all__ = [
     "Story",
     "TranscriptLine",
     "load_site_input",
+    "usable_episode",
 ]

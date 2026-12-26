@@ -104,13 +104,13 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   whole sentence.
 - One episode file the site cannot use costs that episode's page only, not the whole site build. Its
   story still has a page of its own. The log names the episode, with why, as a failure of the run,
-  the desk says it is not on the site, and the next publish builds the file again with its first
-  publish date. A file that cannot be read at that moment, such as a locked one, is tried again for
+  the desk says it is not on the site, and every publish first builds such a file again, with its
+  first publish date. A file that cannot be read at that moment, such as a locked one, is tried again for
   a second and then stops the build, so the site stays as it is. `site build` lists a left-out file
   in `--left-out` as `episodes/<file>`. When no page at all would be left, the old
   site stays online, the run says which files are damaged, and the next publish builds them again.
-  Only something withdrawn on the desk overrides that: a killed item always leaves the site
-  (`site build --allow-empty`).
+  Only something withdrawn on the desk overrides that, until a deploy without it has worked: a
+  killed item always leaves the site (`site build --allow-empty`).
 - A meeting that failed, was still waiting, or was cut off by the time budget is no longer dropped
   when its date leaves the run's window. The next runs look for it again, for 21 days after the run
   that first left it unfinished and at most 3 attempts (waiting is not an attempt). Then the log
