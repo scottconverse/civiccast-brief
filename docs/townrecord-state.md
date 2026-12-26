@@ -2,7 +2,7 @@
 
 Checked 2026-11-05 for PLAN.md sections 4 and 5. Two trees were checked:
 
-- **Local checkout** `C:\Users\scott\Desktop\Code\townrecord`, branch `main` at `11382a1` (Merge PR #20, Sep 27 2026). Tests and the one capture ran here.
+- **Local checkout**, branch `main` at `11382a1` (Merge PR #20, Sep 27 2026). Tests and the one capture ran here.
 - **origin/main** at `1b82b42` (Merge PR #29). It is 37 commits ahead of local main: `git rev-list --count main..origin/main` gives 37, and `git rev-list --count origin/main..main` gives 0. It was tested from an extract made with `git archive origin/main core`, so the checkout was not touched.
 
 No file in the TownRecord repo was changed. Scratch output is in `C:\dev\civiccast-brief-scratch\townrecord-capture\`.

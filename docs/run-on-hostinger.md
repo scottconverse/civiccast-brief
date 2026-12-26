@@ -168,8 +168,9 @@ Point the three names at the VPS's address in Hostinger's DNS first.
 
 The site's `_headers` and `_redirects` files are for Cloudflare, and nginx does not read them.
 The `add_header` line above does the work of `_headers`. `_redirects` sends old `/stories/...`
-links to their episode pages; to keep those links working, add each line of it as a `location`
-with `return 301`.
+links to their episode pages (301) and the address of a page that was taken off to the home page
+(302). To keep the old links working, add each 301 line of it as a `location` with `return 301`.
+Without the 302 lines, a page that was taken off shows "Page not found".
 
 ### 6. First sign-in and the PC
 

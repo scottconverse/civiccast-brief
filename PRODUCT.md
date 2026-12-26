@@ -18,7 +18,7 @@ weekly runs could not publish on their own.
 CivicCast Brief turns public meetings into reporting residents can check: a source-linked recap, a cited
 article and a two-host episode per meeting, plus a weekly roundup, published to each city's static site.
 Automated checks hold anything with an unsupported claim, number or name. The editor desk is where the editor
-sees what is waiting, reads it, and decides: Publish, Hold, Kill, Save an edit, or ask for a Redraft.
+sees what is waiting, reads it, and decides: Publish, Hold, Kill, Unpublish, Save an edit, or ask for a Redraft.
 Success: the editor can tell at a glance which cities need him and why, and clear an item in a minute.
 
 ## Positioning
@@ -29,14 +29,15 @@ lets him judge it like a reader would, not like a log file.
 ## Operating Context
 
 - The weekly jobs run from per-city Windows tasks; the desk never starts them for these cities.
-- A published item reaches the site with that city's next weekly run (not instantly).
+- About 30 seconds after a press that changes what readers see, the desk updates that city's site, and it says
+  when the item is on or off. It does this only on the computer whose Task Scheduler runs the city's weekly script.
 - The desk sits beside a separate status dashboard (http://127.0.0.1:8770) that shows health and problems.
 - Items: kinds `episode`, `article`, `roundup`; states `review`, `held`, `published`, `killed`.
 
 ## Capabilities and Constraints
 
-- FastAPI + Jinja templates in src/civiccast_brief/review (26 templates, inline CSS in base.html). Routes,
-  forms, form tokens, sign-in and every behaviour must stay exactly as they are; this is presentation only.
+- FastAPI + Jinja templates in src/civiccast_brief/review (templates in `templates/`, CSS in base.html, one script,
+  `desk.js`, and the desk's own fonts).
 - Runs offline on 127.0.0.1; no external fonts, CDNs or scripts.
 - One multi-city hub at `/` with each city at `/c/<slug>/`; a single-city desk also exists.
 

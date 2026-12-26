@@ -4,13 +4,13 @@ The local publisher owns the list and delivery account. The Worker reuses encryp
 address storage, signed confirmation and unsubscribe links, rate limits and the
 configured EMAIL/Brevo transport. No platform payment or revenue share is added.
 
-Apply migration `0002_newsletter.sql` before running this version. All old rows
+Apply every migration in `migrations/` (through `0003_delivery_claims.sql`) before you deploy this version;
+the newsletter tables come with `0002_newsletter.sql`. All old rows
 retain `purpose=episodes`; no episode reader is enrolled in the weekly newsletter.
 Add `newsletterFeed` to the city's CITIES configuration only when the publisher
 is ready to offer the weekly list, for example
 `https://longmont.civiccastbrief.org/newsletter/issues.json`. Omission disables
 newsletter enrollment and delivery. Keep the existing cron; it invokes both senders.
-No production binding, database or mail account was changed by this implementation.
 
 An explicit weekly form posts email, city, purpose=newsletter and an empty website
 honeypot to /subscribe. It receives a newsletter-specific confirmation email.
@@ -49,7 +49,6 @@ These exercise the migration in local D1, separate opt-in/POST confirmation,
 per-list unsubscribe, episode exclusion, scheduled dates, late-confirmation
 exclusion, immutable issues, explicit retry limits, ambiguous holds and concurrent
 cron deduplication. They send only to an in-memory mail sink, never a real inbox.
-The coordinator owns the one final full-suite run under Scott's test rule.
 
 Feed requests use manual redirect handling and reject non-2xx responses before parsing.
 This preserves same-origin feed restrictions without following redirect targets, and works

@@ -18,7 +18,7 @@ Phase 1 compares five free, open-source voice engines on the same two-host scrip
 Longmont City Council regular session of October 20, 2026 (14 lines, 228 words). The script was
 checked claim by claim against the meeting transcript before rendering.
 
-Test box: nvideablackwell (RTX 5070 Ti 16 GB, Blackwell compute 12.0, PyTorch cu128 builds).
+Test box: a Windows PC (RTX 5070 Ti 16 GB, Blackwell compute 12.0, PyTorch cu128 builds).
 
 ## Round 1 results (2026-11-05)
 

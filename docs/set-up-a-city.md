@@ -4,15 +4,16 @@ This guide takes one city from nothing to a built site. Each step names the comm
 writes. Run the commands from the repository folder with the project's Python
 (`uv sync`, then `.venv\Scripts\python.exe`, shown below as `python`).
 
-The desk's Items page shows these steps as a checklist until they are done: each tick comes from
-the files and run records in the city folder, so it is done when the step really is. The panel
-disappears once every required step is done. The sections below are the same steps in order.
+A city's Items page has these steps as a checklist, in the panel **Set up** *your city*, until they
+are done: each tick comes from the files and run records in the city folder, so it is done when the
+step really is. The panel disappears once every required step is done. A city that runs from its own
+Windows task does not show it. The sections below are the same steps in order.
 
 ## Start here: the desk's Find page
 
 One desk can hold several cities, each with its own city folder and items, and one sign-in: its
-home page lists them and has an **Add a city** form. A new install starts that way; a desk set up
-with one city before keeps working unchanged.
+**Cities** page lists them and has an **Add a city** form. A new install starts that way; a desk set
+up with one city before keeps working unchanged.
 
 Most people set up a city in the editor desk, not with commands. Install the program (next
 section), double-click `desk.cmd`, and open **Set up** from the Cities page. **Set up** walks
@@ -35,10 +36,10 @@ It keeps its window open for as long as the desk runs: closing that window stops
 `install.ps1` sets up everything below except Chrome, Ollama and the voice engine, for the
 signed-in user, with no administrator rights.
 
-Download and run the signed `CivicCastBrief-Setup-1.1.1.exe` from
-[the release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.1), then open
+Download and run the signed `CivicCastBrief-Setup-1.2.0.exe` from
+[the release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.2.0), then open
 **CivicCast Brief desk** from the Start menu. For the script installer, unpack
-`civiccast-brief-install-v1.1.1.zip` from the same release and double-click `install.cmd`.
+`civiccast-brief-install-v1.2.0.zip` from the same release and double-click `install.cmd`.
 Both installers download the version named in the release.
 
 With no copy yet, run this in PowerShell instead (it installs the newest code on `main`):
@@ -74,8 +75,8 @@ Brief, so nothing is installed for them. Add `-Diarize` for speaker diarization 
 | `ffmpeg` on PATH | audio, Granicus audio | |
 | The `browser` extra (Playwright) | cities read in Chrome: Laserfiche WebLink and some city sites | `install.ps1` installs it. With a manual setup run `uv sync --extra browser`. Chrome itself must be installed. |
 | Ollama at `127.0.0.1:11434` with the writer model | recap, script | The default model is `deepseek-v4.1-flash:1214-cloud`. It runs in Ollama's cloud: sign in once with `ollama signin`, or its calls are refused. Pass `--model` to use another. City Council's built-in pick is `claude:claude-opus-5-5`, so a Claude sign-in is also needed for it. |
-| Claude Code, signed in to a Claude subscription | the weekly story (`article skill`) | The report-local-news skill runs the `claude` CLI. `article skill --model` picks the CLI model or alias (default `opus`). |
-| yt-dlp, installed by CivicCast Brief | YouTube capture | Run `python -m civiccast_brief tools --test-video <URL>` once, with any public YouTube meeting video that has captions. It installs yt-dlp into `~/.civiccast-brief/record/runtimes/yt-dlp` and makes it active only after it fetches that video's captions. Not needed for a Granicus city. |
+| Claude Code, signed in to a Claude subscription | the weekly story (`article skill`) | The report-local-news skill runs the `claude` CLI, version 2.1.259 or later. `article skill --model` picks the CLI model or alias (default `opus`). |
+| yt-dlp, installed by CivicCast Brief | YouTube capture | The installer sets it up. By hand, run `python -m civiccast_brief tools --test-video <URL>` once, with any public YouTube meeting video that has captions. It installs yt-dlp into `~/.civiccast-brief/record/runtimes/yt-dlp` and makes it active only after it fetches that video's captions. Not needed for a Granicus city. |
 | The `diarize` extra and cached pyannote model | `--diarize` only | Prepare the model cache from the Windows account that runs the weekly job. Without diarization the run can still name speakers from the roll call and records. See [Speaker model cache](../ops/README.md#speaker-model-cache). |
 | A voice engine | audio | Gemini TTS (a Google API key in `GEMINI_API_KEY` or Credential Manager `CivicCastBrief/gemini-api`), LFM3 through `llama-tts` on the PC, or Dia2 or Chatterbox on a separate Windows PC with an NVIDIA GPU, reached over ssh. The live weekly runs use Gemini first and LFM3 as the fallback; the plain `audio` command defaults to Dia2. Dia2 setup: [voice-bakeoff.md](voice-bakeoff.md#dia2-setup). |
 
@@ -299,15 +300,20 @@ apply. Code gets a writer for a task with
 `civiccast_brief.models.complete_for(city_dir, task, body)`, which returns a function that takes a
 prompt and returns the text and a receipt (provider, model, seconds).
 
+The second reader, which checks each finished story and audio script against the record, is not a
+pick: it is always `deepseek-v4.1-flash:1214-cloud` through Ollama, so a Claude writer never checks
+its own work. Every city therefore needs Ollama, also one whose picks are all Claude.
+
 When a `claude` pick fails because the subscription is out of allowance ("hit your ... limit",
-"usage limit", "out of usage credits", "rate limit", "429", "quota") or because Claude is signed out
+"usage limit", "out of usage credits", "rate limit reached" or "exceeded", "429 Too Many Requests",
+"quota exceeded") or because Claude is signed out
 ("Failed to authenticate", "OAuth session expired", "OAuth token has expired" or "been revoked",
 "Not logged in", "Please run /login", "Invalid authentication credentials"), the same step runs once
 more on DeepSeek through Ollama (`deepseek-v4.1-flash:1214-cloud`), for both one-shot calls and the
 article skill. The receipt then says `provider=ollama` with `fallback_from=claude:<model>` and
 `reason=usage_limit` or `reason=signed_out` (the article skill's log line says
 `model deepseek-v4.1-flash:1214-cloud fallback_from=...`). After a usage limit, later Claude calls in
-the same process go straight to DeepSeek until the message's reset time (or an hour). After a
+the same process go straight to DeepSeek until the message's reset time (at most 6 hours), or for an hour when it names none. After a
 sign-out, the next step tries Claude again; run `claude auth login` to sign back in. Any other Claude
 failure still fails as before.
 
@@ -402,8 +408,11 @@ transcript came from local speech recognition. Scheduled runs still wait for cap
 python -m civiccast_brief.script write --recap runs/2026-11-03/recap.json --out runs/2026-11-03/script.txt
 ```
 
-`write` also saves `script.json` and runs the check that the script adds no new claims. Exit 1 means
-the check failed. Then write again with the report as feedback, or drop the failing lines:
+`write` also saves `script.json` and runs the check that the script adds no new claims. Then the
+second reader reads every line against the meeting's record; its findings are in `script-check.json`.
+Give `--city cities/yourcity` so the check has the rosters. Exit 1 means the check failed. Exit 4
+means a line could not be checked, because the checking model did not answer: run `script check`
+again later. After exit 1, write again with the report as feedback, or drop the failing lines:
 
 ```
 python -m civiccast_brief.script check --recap runs/2026-11-03/recap.json --script runs/2026-11-03/script.json --report feedback.txt
@@ -439,8 +448,9 @@ still fails (for example its headline). It saves `article.json` and `article.md`
 
 The weekly run writes the story a second way, the TownReporter way: it runs the vendored
 report-local-news skill in its own folder with the record supplied, then checks the draft claim by
-claim. A name prints only when the roster or the documents hold it, and a paragraph that states a
-fact the checked claims do not hold is dropped:
+claim. A name prints only when the roster or the documents hold it. The second reader then reads the
+headline, the line under it and every sentence against the captions, document pages and votes. A story
+with a fault is written once more; what still fails is cut, or the story is held:
 
 ```
 python -m civiccast_brief.article skill --recap runs/2026-11-03/recap.json --city cities/yourcity --out runs/2026-11-03/article
@@ -461,8 +471,9 @@ python -m civiccast_brief.review serve --db review.db --city cities/yourcity
 ```
 
 `article stage` checks the story again and adds it as an article item with the result. Every item
-that passes its checks is published at once, for every body. An item that fails is held in review
-and never published by itself.
+that passes its checks is published at once, for every body. An item that fails waits in review and is
+never published by itself. In a weekly run, a story that still fails after its repairs is held as
+**Did not run** instead.
 
 The editor desk runs at `http://127.0.0.1:8765` (`--port` picks another). `--city` turns on the
 Sources and Models pages; without it the desk only reviews items.
@@ -478,24 +489,24 @@ are not edited on the desk). Each item is in one state:
 | killed | will not run until it is edited or redrafted | no |
 | published | ready to go out | yes |
 
-The desk's front page is the control room:
+A desk started with `--cities` opens on **Today**: the stories of every city that wait for you, each
+with the reason it stopped. **Held**, **Killed** and **Published** list the rest. A desk started with
+`--city`, as above, opens on that city's **Items** page:
 
-- **Problems** lists what needs you: the weekly job's last run if it failed (in the station), items
-  that failed their checks, and items still in review.
-- **What went out** lists the published items, each with **Edit**, **Unpublish** and **Kill**.
-- In the station it also shows the last run, the next run and a queued publish, with a link to the
-  Weekly job page and **Run now**.
+- **Waiting for you** and **Held** are at the top, and **What went out** lists the published items.
+- **Control room**, which you open with a click, has **Problems** (a failed weekly run, items that
+  failed their checks, items still in review) and the last run, the next run and a queued publish.
+- **All items** is a table with a tab for each state.
 
-All items are listed below it, with a tab for each state.
-
-The buttons on an item page:
+The [user manual](user-manual.md#3-editors) describes the lists and their buttons. The buttons on an
+item page:
 
 - **Save** keeps your edits. A published item stays published, so the change goes out; any other
   item goes back to review.
-- **Publish** puts the item out with its exact saved text. A killed item cannot be published until
-  it is edited or redrafted.
+- **Publish** puts the item out with its exact saved text, also when it failed its checks. A killed
+  item cannot be published until it is edited or redrafted.
 - **Unpublish** (published items) holds the item and takes it off the site.
-- **Hold** and **Kill** take an item out of the export.
+- **Hold** and **Kill** keep an item out of the export. Kill also takes a published item off the site.
 - When the city has a website set up, Publish, Save on a published item, Unpublish and Kill rebuild
   and deploy the site about half a minute later, and the item says when that worked. Without one,
   the change goes out with the next weekly run. The address of a page that was taken off then goes
@@ -647,7 +658,8 @@ For each meeting, in date order:
 4. `script write` writes the script. When the check fails, it writes once more with the check
    report, and then `script repair` drops the lines that fail;
 5. the episode goes on the editor desk, published at once when its checks passed;
-6. `article skill` writes the story and `article stage` puts it on the desk.
+6. `article skill` writes the story and `article stage` puts it on the desk, published at once when
+   its checks passed. A script that fails does not stop the story; it goes out without audio.
 
 With two or more meetings done in the week, a roundup follows: a combined recap, its script, a
 written title (when one passes the check), a story built from the week's stories, and its episode
@@ -659,8 +671,8 @@ episode. Each published story is also written as a stand-alone story file, so it
 whether or not its meeting has an episode. Last, the site is built into `--site-out`. Leave out
 all five site settings to stop after the desk.
 
-**Which meetings run.** A portal meeting needs a YouTube video link; a channel video needs a title
-that reads as a meeting and names one of the source's bodies. The same video from two sources is
+**Which meetings run.** A portal meeting needs a video: its own recording or a YouTube link. A channel
+video needs a title that reads as a meeting and names one of the source's bodies. The same video from two sources is
 one meeting, with the portal's agenda. A meeting with no video, a cancelled one, or one whose body
 no source covers is listed with the reason and not run.
 
@@ -715,7 +727,8 @@ a form, saved in `weekly.json` in the city folder; **Run now** runs the job imme
 job finds the week's meetings and writes each brief. In an automatic run, items that pass their
 checks publish on the desk. A failed publication check is a run failure to investigate in the
 meeting's report and the desk item. **Test one meeting** explicitly keeps its items in review.
-Building and deploying the site stays with the weekly command's site options.
+When the city has a website set up (the wizard's **Website** step, saved in `site.json`), the desk
+builds and deploys the site after the job. Without one, the job stops at the desk.
 
 ## 10. A cloud station with a Windows PC worker
 

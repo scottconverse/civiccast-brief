@@ -77,7 +77,7 @@ On a city page, the city switcher sits above the city name and the city's existi
 
 ### Today (`/`)
 
-The date and `all N cities` sit above one headline: `N stories need you.`, `1 story needs you.`, or `Nothing needs you.`
+The date and `all N cities` sit above one headline: `N stories need you.`, `1 story needs you.`, or `Nothing needs you.` With no story waiting it says `The site needs you.` when a story's place on the site is not what the editor decided, and `Could not check every city.` when a city could not be read. The stories whose place on the site is wrong are listed above the waiting ones, under **The site does not show what you decided**.
 
 Every `review` item from every readable city appears in one list, newest `updated_at` first, drawn with the shared story row below. The first row is shaded and tagged **Next**. When nothing is waiting, the page says so and links to Held and Published. Failed cities are named above the list without suppressing the rest.
 

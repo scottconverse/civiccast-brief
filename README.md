@@ -3,7 +3,7 @@
 CivicCast Brief turns public meetings into reporting residents can check. It reads registered recordings, agendas, packets and minutes when available.
 Readers get a source-linked recap, a cited article and a two-host episode with chapters, a transcript and an RSS feed. Follow a citation to the video timestamp or document page.
 
-[Product website](https://scottconverse.github.io/civiccast-brief/) · [Live Colorado sites](https://civiccastbrief.org/) · [Download signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.1/CivicCastBrief-Setup-1.1.1.exe) · [User manual](docs/user-manual.md) · [Technical operations](ops/README.md)
+[Product website](https://scottconverse.github.io/civiccast-brief/) · [Live Colorado sites](https://civiccastbrief.org/) · [Download signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/CivicCastBrief-Setup-1.2.0.exe) · [User manual](docs/user-manual.md) · [Technical operations](ops/README.md)
 
 ## Published Townlight shared importer
 
@@ -31,7 +31,9 @@ captions through its existing paths.
    captions, by transcribing the audio on your own machine. A speaker is named only when a city
    record prints the name.
 3. Fills each body's roster from the meeting's own records, then writes a recap and a news story.
-   Automated checks flag unsupported claims, numbers and names against the meeting record.
+   Automated checks flag unsupported claims, numbers and names against the meeting record. A second
+   model, which did not write the story, reads every line beside the captions, document pages and
+   votes and must copy the words that prove it. The audio script gets the same reading.
 4. Writes a two-host podcast script for Pat and Alex and renders it with Gemini TTS, with LFM3 on
    the PC as the fallback; Dia2 and Chatterbox are also available.
 5. Builds a static city site: stories with a picture on each card, an audio player with volume and
@@ -40,8 +42,16 @@ captions through its existing paths.
 6. Deploys the site to Cloudflare Pages and the audio to R2, or copies both to any web server.
 
 Editors work in the desk, a local web app. In automatic weekly runs, items that pass the checks can
-publish. Failed items remain visible for review. The setup wizard's **Test one meeting** keeps both
-items in review. Editors can read the source, edit a draft, unpublish an item or hold it for follow-up.
+publish. A story that fails is repaired or held, with the reason. The setup wizard's
+**Test one meeting** keeps both items in review.
+
+The desk opens on **Today**, the stories that wait for an editor in every city. **Held**, **Killed**
+and **Published** are lists too. **Read** opens a story in place, and each row has its own Publish,
+Hold, Kill or Unpublish button. When a city has a website, the desk starts updating it about 30
+seconds after a press and says when the story is on or off the site. The old address of a page that
+was taken off leads to the home page.
+
+If Claude is at its usage limit or signed out, the step runs on DeepSeek through Ollama instead.
 
 The weekly run keeps to a time budget: `--time-budget-hours` (6 by default, `0` for none) stops it
 starting new meetings once that time has passed, and the meetings it does not reach wait for the
@@ -49,9 +59,9 @@ next run. On one PC, weekly runs take turns for Claude, so there is one Claude r
 
 ## Quick start
 
-On Windows 11, run the [signed Setup executable](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.1/CivicCastBrief-Setup-1.1.1.exe). It installs for your user and adds **CivicCast Brief desk** to the Start menu.
-To use the script installer, download the [pinned 1.1.1 ZIP](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.1/civiccast-brief-install-v1.1.1.zip), unpack it and run `install.cmd`.
-The [v1.1.1 release notes](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.1) and [SHA-256 checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.1/SHA256SUMS.txt) cover the tagged downloads.
+On Windows 11, run the [signed Setup executable](https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/CivicCastBrief-Setup-1.2.0.exe). It installs for your user and adds **CivicCast Brief desk** to the Start menu.
+To use the script installer, download the [pinned 1.2.0 ZIP](https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/civiccast-brief-install-v1.2.0.zip), unpack it and run `install.cmd`.
+The [v1.2.0 release notes](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.2.0) and [SHA-256 checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/SHA256SUMS.txt) cover the tagged downloads.
 
 Or, with one command (which installs the newest code on `main`):
 
@@ -71,28 +81,30 @@ the PC; an NVIDIA GPU is needed only for the optional Dia2 and Chatterbox engine
 - [User manual](docs/user-manual.md) for your first meeting, the desk and editorial review.
 - [Set up a city](docs/set-up-a-city.md) for sources, city settings, the weekly job and hosting.
 - [Technical operations](ops/README.md) for scheduling, backups, recovery and deployment.
-- [Technical guide](docs/technical-guide.md) for the architecture, source capture, evidence and publication.
-- [Release acceptance](docs/release-1.0-acceptance.md) for the installer and live-city checks.
+- [Technical guide](docs/technical-guide.md) and [architecture](docs/architecture.md) for source capture, evidence and publication.
+- [Status dashboard](docs/status-dashboard.md): one local page that shows the city jobs and their problems.
+- [1.0 release acceptance](docs/release-1.0-acceptance.md): the installer and live-city checks made for 1.0.0.
 - [Voice bake-off](docs/voice-bakeoff.md): how the engines were compared, and what runs today.
 - [Staging](docs/staging.md): run a change on a copy (Dev, then Test) before the live sites.
-- [Email sign-up](docs/email-signup.md) and [podcast directories](docs/podcast-directories.md).
+- [Email sign-up](docs/email-signup.md), the [publisher newsletter](docs/publisher-newsletter.md) and
+  [podcast directories](docs/podcast-directories.md).
+- [Changelog](CHANGELOG.md).
 - [Landing page source](website/README.md).
 
 ## Project status
 
-Version 1.1.1 has eight public Colorado sites. Each has its own publication history and feed.
+Version 1.2.0 has eight public Colorado sites. Each has its own publication history and feed.
 
 [Longmont](https://longmont.civiccastbrief.org/) · [Boulder](https://boulder.civiccastbrief.org/) · [Louisville](https://louisville.civiccastbrief.org/) · [Lafayette](https://lafayette.civiccastbrief.org/) · [Lyons](https://lyons.civiccastbrief.org/) · [Nederland](https://nederland.civiccastbrief.org/) · [Superior](https://superior.civiccastbrief.org/) · [Erie](https://erie.civiccastbrief.org/)
 
-The final signed Setup passed clean installation, desk startup, a seeded upgrade from 0.6.1
-and uninstall on hosted Windows. The [release acceptance record](docs/release-1.0-acceptance.md)
-records the remaining public verification. The corrected November 16 Lyons audio is at
-the media origin. The last check of the public download still returned the older file.
+The signed 1.0.0 Setup passed clean installation, desk startup, a seeded upgrade from 0.6.1
+and uninstall on hosted Windows. The [1.0 acceptance record](docs/release-1.0-acceptance.md)
+has the details.
 
 Not yet:
 
 - The email sign-up Worker (`worker/signup`, double opt-in) is built but not connected to a sending
-  account, and not on the Longmont site.
+  account, and is not on any city site.
 - The podcast feed follows the Apple Podcasts and Spotify formats but is not listed in either directory.
 - The cloud station with a Windows PC worker is built; the [Hostinger guide](docs/run-on-hostinger.md)
   has not been run on a Linux server.

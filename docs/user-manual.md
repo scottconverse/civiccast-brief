@@ -1,6 +1,6 @@
 # CivicCast Brief user manual
 
-This manual covers **CivicCast Brief 1.1.1**. It has five parts:
+This manual covers **CivicCast Brief 1.2.0**. It has five parts:
 
 1. [New users](#1-new-users): what the program is and your first hour with it.
 2. [How to set up](#2-how-to-set-up): what you need, install, the desk and the setup wizard.
@@ -36,8 +36,9 @@ topic and monthly archive pages, search, a sitemap and a podcast feed. An exampl
 
 Open an article citation to the meeting timestamp or document page. Speaker names come from
 official records such as a roll call, agenda or minutes. Unverified speakers stay anonymous.
-Automated checks catch unsupported details. Read the cited passage and check the **Problems**
-list before publishing a test item.
+Automated checks look for unsupported details, and a second model reads every line of the story and
+the audio script against the record. They can still miss a mistake. Read the cited passage, and the
+reason the desk gives for a stopped story, before you publish it.
 
 ### What you need
 
@@ -61,7 +62,7 @@ found and what to do about anything missing.
 
 ### Your first meeting
 
-1. **Install and sign in.** Run the [signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.1/CivicCastBrief-Setup-1.1.1.exe) for your user. Open
+1. **Install and sign in.** Run the [signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/CivicCastBrief-Setup-1.2.0.exe) for your user. Open
    **CivicCast Brief desk** from the Start menu and create your first local account.
 2. **Check your computer.** Open **This computer**. Resolve any missing tools, then confirm
    your writing and voice selections. The article skill uses Claude Code.
@@ -69,7 +70,7 @@ found and what to do about anything missing.
    city and state, select the matches, press **Add**, then choose **Check all sources**.
    **READ** shows the latest discovered meeting. **NOT READ** gives the reason to investigate.
 4. **Test one meeting.** Run **Test one meeting** in setup. Open the episode and article
-   under **Items**, and follow a citation from each. Use **Problems** to see failed checks.
+   under **Items**, and follow a citation from each. Each one says why it waits and what a check found.
    Test items stay in review, and the test does not build or update a public site.
 5. **Confirm and schedule.** Review **Everything works**, then choose your website and
    schedule when you are ready. In the automatic weekly run, items that pass can publish.
@@ -100,12 +101,12 @@ found and what to do about anything missing.
 
 The installers run for your user and require no administrator rights.
 
-1. Download the [signed CivicCastBrief-Setup-1.1.1.exe](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.1/CivicCastBrief-Setup-1.1.1.exe).
-2. Run Setup. Its digital signature names Scott Converse. You can compare the file's SHA-256 with the [release checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.1/SHA256SUMS.txt).
+1. Download the [signed CivicCastBrief-Setup-1.2.0.exe](https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/CivicCastBrief-Setup-1.2.0.exe).
+2. Run Setup. Its digital signature names Scott Converse. You can compare the file's SHA-256 with the [release checksums](https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/SHA256SUMS.txt).
 3. Open **CivicCast Brief desk** from the Start menu.
 
-The [pinned 1.1.1 script ZIP](https://github.com/scottconverse/civiccast-brief/releases/download/v1.1.1/civiccast-brief-install-v1.1.1.zip) includes `install.cmd`. Unpack it and double-click the command.
-Both installers fetch the version in the [v1.1.1 release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.1.1). The Setup uninstaller removes the program and shortcut.
+The [pinned 1.2.0 script ZIP](https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/civiccast-brief-install-v1.2.0.zip) includes `install.cmd`. Unpack it and double-click the command.
+Both installers fetch the version in the [v1.2.0 release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.2.0). The Setup uninstaller removes the program and shortcut.
 It keeps `Documents\CivicCast Brief`, including your desk database and city files.
 
 Setup checks Windows Smart App Control before it installs. If enforcement is on, Setup stops
@@ -122,7 +123,7 @@ This one installs the newest code on `main`.
 **What the installer does.** In order, `install.ps1`:
 
 1. Gets the code (when run without a copy) into `%LOCALAPPDATA%\CivicCastBrief\app`.
-2. Installs uv when it is missing, for this user only.
+2. Installs uv when it is missing, for this user only: one fixed version, checked against its SHA-256.
 3. Installs the Python packages with uv; uv brings Python 3.12 itself when the machine has none.
 4. Installs ffmpeg when it is missing, for this user only.
 5. Installs yt-dlp into CivicCast Brief's own folder.
@@ -134,8 +135,10 @@ The voice engine is not set up here.
 
 **Upgrade or repair.** Close the desk and let any weekly run finish. Keep a verified copy of
 `Documents\CivicCast Brief` and any separate city working folders before running the new signed
-Setup in the same user account. Setup replaces the program and keeps the existing Python
-environment when usable. It rebuilds an incomplete environment if it finds one. Reopen the
+Setup in the same user account. Setup stops a desk that is still open, replaces the program and keeps
+the existing Python environment when usable. Files you put in the program folder stay. A program file
+you changed is moved to a folder named `app-before-<date>` beside it, and so is the whole old program
+folder on the first upgrade from version 1.1.1 or older. You can delete that folder. It rebuilds an incomplete environment if it finds one. Reopen the
 desk, sign in and check your cities, existing items and next scheduled run. If Setup fails,
 read `%LOCALAPPDATA%\CivicCastBrief\install.log`. Keep your data copy and the previous installer
 available for recovery. See [backup and recovery](../ops/README.md#nightly-backup).
@@ -147,7 +150,7 @@ available for recovery. See [backup and recovery](../ops/README.md#nightly-backu
 2. **Follow the setup wizard.** A new install opens on the **setup wizard**: this computer, the
    cities, finding and checking their sources, rosters, models and voices, the website, a test
    meeting, and the weekly job. It handles one city or several at once. Once a city exists the
-   home page is the city list, with its **Set up** link back to the wizard.
+   desk opens on **Today**, with a **Set up cities** link back to the wizard.
 3. **Add a first city.** The cities step takes one city per line (`City, ST` or
    `City, ST, https://website`). Then find the city's sources, tick what was found, and check
    them. Each body (council, board, commission) shows READ with its newest meeting, or NOT READ
@@ -171,7 +174,7 @@ flowchart TD
     A["Install<br/>signed Windows Setup"] --> B["Open the desk<br/>Start menu or desk.cmd"]
     B --> C["Setup wizard<br/>this computer, models and voices"]
     C --> D["Add a city<br/>find and check its sources"]
-    D --> E["Test<br/>newest meeting, held for review"]
+    D --> E["Test<br/>newest meeting, waits in review"]
     E --> F["Every week<br/>one Windows scheduled task"]
 ```
 
@@ -186,7 +189,7 @@ You do not need to know any code to edit. Everything here happens in the browser
 The desk that `desk.cmd` starts can hold several cities. The menu at the side has a page for each
 kind of story, with the number of stories on it:
 
-- **Today**: the front page. Every story in every city that was stopped for review, newest first,
+- **Today**: the front page. Every story in every city that waits for your decision, newest first,
   each with the reason it stopped. Above the list, the desk names any story whose place on the site
   is not what you decided ("The site does not show what you decided").
 - **Held**: stories set aside, in three groups: **Did not run**, **Held** and **Old stories**.
@@ -195,12 +198,13 @@ kind of story, with the number of stories on it:
 - **Settings**: the desk's own settings.
 
 **Read** opens a story in the list, and its headline does the same. You can press **Publish**,
-**Hold** or **Kill** on one story, or tick several and use the buttons above the list. Held, Killed
-and Published can show one city only.
+**Hold** or **Kill** on one story, or tick several and use the buttons above the list. One press on one
+story acts at once. For several, Publish, Unpublish and Kill ask first. Then you are back on the same
+list, with a message that says what happened. Held, Killed and Published can show one city only.
 
 A city's own page, **Items**, shows what is **Waiting for you**, what is **Held**, **What went out**,
-and a list of all items with a tab for each state. Its **Control room** lists **Problems** and, on a
-station, the last and next weekly run. **Set up** *your city* lists the setup steps; each links to the
+and a list of all items with a tab for each state. Open its **Control room** for **Problems** and the
+last and next weekly run. **Set up** *your city* lists the setup steps; each links to the
 page that does it and is ticked when the step is really done.
 
 A desk started for one city only (an install from before the desk held several) opens on that
@@ -218,8 +222,10 @@ story). Each item is in one state:
 | Killed | will not run until it is edited or redrafted | no |
 | Published | out on the site | yes |
 
-During an automatic weekly run, an item that passes its checks can publish. A failed check
-leaves the item in review, and it is on **Today** with the reason. Use **Test one meeting** or run the
+During an automatic weekly run, an item that passes its checks can publish. A story that still fails
+after the software's own repairs is held: it is on **Held**, under **Did not run**, with the reason, and
+you may leave it there. A later run can still repair it, until you edit it or decide on it. An episode
+whose script still fails waits for review and is on **Today**. Use **Test one meeting** or run the
 weekly command with `--review-only` to keep checked results in review for an editor.
 
 ### The buttons
@@ -238,7 +244,7 @@ weekly command with `--review-only` to keep checked results in review for an edi
 ### When the site changes
 
 When the city has a website set up, Publish, Unpublish, Kill, and Save on a published item start a
-site update about 30 seconds after you press. Several quick presses go out together. The update
+site update about 30 seconds after you press. The page is on or off the site when that update ends. Several quick presses go out together. The update
 builds the site from what is published and deploys it; it does not look for meetings or ask a
 writing model. An episode that has no audio yet gets it first, which takes several minutes. When
 something is to come off the site, that is done before any audio is made.
@@ -270,6 +276,9 @@ unpublished or killed meanwhile, because Save would then do something else than 
 The desk tries a failed update again after 30 minutes, up to three times, and again when it
 restarts. Pressing any of these buttons also starts a new try.
 
+On a Cloudflare site, the old address of a page that was taken off goes to the home page until the
+item is published again. Without that rule, Cloudflare could show its old copy for up to a week.
+
 Once the site without the episode is deployed, the desk also removes that episode's audio, chapters
 and transcript from where readers get them. It keeps its own copy, so publishing the episode again
 puts everything back. Someone who has the audio file's direct address may still be able to play a
@@ -295,14 +304,21 @@ lists every action.
 - **Models**: which writing model each task uses, per body.
 - **Voices**: the voice engine, the engine to retry with if it fails, and each host's voice. It
   saves `voices.json` in the city folder, which the weekly run uses when it makes the audio.
-- **Weekly job**: (on a station) the last run, the next run, a queued publish and **Run now**.
+- **Weekly job**: the last run, the next run, a queued publish and **Run now**. A city that runs from
+  its own Windows task says so here and has no **Run now**.
+- **Newsletter**: a weekly newsletter made from what is published. See
+  [publisher-newsletter.md](publisher-newsletter.md).
+- **This computer**: what this PC has and what is missing.
 
 ### Signing in
 
 Every desk page needs a signed-in editor, on your own PC and on a server. The first time you
 open a new desk, make its account on the sign-up page: the first account owns the desk, and
-after that sign-up is closed. Sessions last 7 days. After 10 wrong passwords an account locks
-for 15 minutes.
+after that sign-up is closed. A password has 8 to 128 characters. A session ends after 7 days without
+use. After 10 wrong passwords an account locks for 15 minutes.
+
+The desk answers only to `127.0.0.1` and `localhost`. Behind a web server that uses another name, set
+the environment variable `CIVICCAST_DESK_HOSTS` to that name (several with commas) and restart the desk.
 
 ### Several cities on one desk
 
@@ -391,7 +407,7 @@ are shown too.
 - Each meeting has an audio episode with chapters and a transcript, and a player with volume and
   mute.
 - Board, topic and monthly archive pages, search, a podcast page and a feed.
-- A page that does not exist shows "Page not found".
+- A page that does not exist shows "Page not found". A page that was taken off leads to the home page.
 - Visits are counted with Cloudflare Web Analytics, which sets no cookies.
 
 ---
@@ -433,14 +449,15 @@ Each command takes `--help`.
 | `python -m civiccast_brief setup` | start a city folder: `city.json` and `roster.json` |
 | `python -m civiccast_brief city find` / `check` / `rosters` | find a city's meeting sources (no AI model); check each body reads; write each board's roster from its PrimeGov member list or its own page |
 | `python -m civiccast_brief tools` | install or update yt-dlp in CivicCast Brief's own folder |
+| `python -m civiccast_brief status` | the [status page](status-dashboard.md) of the run PC, at `http://127.0.0.1:8770` |
 | `python -m civiccast_brief evidence` | what the record holds for one meeting, and a draft check |
 | `python -m civiccast_brief.meeting run` | one meeting: transcript, speakers, recap |
 | `python -m civiccast_brief.script write` / `check` / `repair` / `roundup` | the podcast script and its no-new-claims check |
 | `python -m civiccast_brief.article write` / `check` / `title` / `skill` / `from-stories` / `golden` / `stage` | the news story, its check, and the desk stage |
 | `python -m civiccast_brief.episode stage` / `assemble` / `story` / `names` | put a meeting on the desk; build a site episode or story file; refresh name fixes |
-| `python -m civiccast_brief.review serve` / `export` | the editor desk, and the export of published items |
+| `python -m civiccast_brief.review serve` / `export` / `run-due` | the editor desk; the export of published items; every city's weekly job that is due (the Windows task runs this) |
 | `python -m civiccast_brief.audio` | render a script to MP3, chapters and VTT |
-| `python -m civiccast_brief.site build` / `home` | build a city site, or the civiccastbrief.org home page |
+| `python -m civiccast_brief.site build` / `home` / `live-check` | build a city site, or the civiccastbrief.org home page; check that each city's newest run reached its site |
 | `python -m civiccast_brief.weekly run` | the whole week, for every new meeting |
 | `python -m civiccast_brief.weekly publish` | rebuild the site from what is published now |
 | `python -m civiccast_brief.station serve` | the desk at `/desk` plus the weekly job on a schedule |
@@ -454,32 +471,40 @@ The flag groups, all read from `--help`:
 - **setup**: `--slug`, `--name`, `--state`, `--body`, `--contact-email`, `--podcast-email`,
   `--roster-page`, `--platform` (`youtube`, `granicus`, `cablecast`, `none`), `--granicus HOST`,
   `--view-id N`, `--cablecast HOST`.
+- **status**: `--port` (8770), `--host` (127.0.0.1), `--scratch` (the folder of the city folders),
+  `--backups`.
 - **city find**: `--name`, `--state`, `--website`, `--also "BODY | URL"` (repeatable), `--out`,
   `--dry-run`, `--verbose`. **city check**: `--city`, `--body` (repeatable), `--captions`.
   **city rosters**: `--city`.
 - **meeting run**: the video id; `--granicus HOST` + `--view-id N`, `--cablecast HOST`, or
   `--media-url URL` with `--captions-url URL` and `--title`; `--out`, `--agenda`, `--documents`,
   `--city`, `--roster`, `--meeting-date`, `--ytdlp-python`, `--window-minutes`, `--model`,
-  `--reuse-draft`, `--diarize`.
+  `--reuse-draft`, `--diarize`, `--video-url`, `--transcribe-youtube`.
 - **script**: `write --recap --out [--feedback --model --city --roster]`; `check --recap
-  --script [--model-check --model --report --roster --ask-again]`; `repair --recap --script --out
-  [--roster]`; `roundup --recap` (repeatable) `--out [--city]`.
+  --script [--model-check --model --report --roster --city --ask-again]`; `repair --recap --script --out
+  [--roster --city]`; `roundup --recap` (repeatable) `--out [--city]`.
 - **article**: `--recap`, `--out`, `--city`, `--model`, `--transcript`, `--documents`, `--roster`;
   `skill` takes `--work`, `--today`, `--model` (a claude CLI model or alias, default `opus`),
-  `--fixture`, `--story`; `from-stories` takes `--story` (repeatable) and `--out`; `stage` takes
-  `--db` as well.
-- **episode**: `stage --db --meeting --script`; `assemble --item --meeting --script --audio
-  --media-base-url --city --published --out [--article]`; `story --article --meeting --city
-  --published --out`; `names --file --meeting`.
+  `--fixture`, `--story`, `--brief` (`agenda` or `minutes`); `from-stories` takes `--story`
+  (repeatable), `--out` and `--city`; `stage` takes `--db` as well, and `--recheck`, `--repair`,
+  `--redo`, `--review-only`, `--require-published`.
+- **episode**: `stage --db --meeting --script [--roster --recheck --redo --review-only
+  --require-published]`; `assemble --item --meeting --script --audio
+  --media-base-url --city --published --out [--article --slug]`; `story --article --meeting --city
+  --published --out [--slug]`; `names --file --meeting`.
 - **review**: `serve --db [--city --work --port]`, or `serve --db --cities DIR [--port]` for
-  several cities; `export --db --out`.
+  several cities, both with `--no-schedule` to leave the weekly schedule off; `export --db --out`;
+  `run-due --cities DIR`.
 - **audio**: the script; `--engine` and `--fallback-engine` (`dia2`, `chatterbox`, `gemini`,
   `lfm3`, `fake`), `--out`, `--intro`, `--outro`, `--config`.
-- **site**: `build --episodes --out --base-url [--stills]`; `home [--cities] --out [--base-url]`.
+- **site**: `build --episodes --out --base-url [--stills --publisher-db --left-out --allow-empty
+  --past-pages]`; `home [--cities] --out [--base-url --count-live]`; `live-check --cities FILE`.
 - **weekly run**: `--city`, `--work`, `--db`, `--days` (default 7), `--first`, `--last`,
   `--limit`, `--time-budget-hours` (default 6, 0 means no budget), `--diarize`, `--episodes`,
   `--media`, `--site-out`, `--base-url`,
-  `--media-base-url`, `--audio-engine`, `--audio-fallback-engine`, `--worker`.
+  `--media-base-url`, `--audio-engine`, `--audio-fallback-engine`, `--voices`, `--worker`,
+  `--redo VIDEO_ID` (repeatable), `--transcribe-youtube VIDEO_ID`, `--document-briefs`,
+  `--review-only`.
 - **station**: `serve --config station.json [--port]`; `deploy cloudflare --site --media
   --project --bucket --prefix --media-url [--account]`; `deploy folder --site --media --out
   --media-out`; `worker --station URL [--work] [--every] [--once]`.
@@ -566,7 +591,13 @@ read and write only in that folder, runs the skill's check script and the comman
 counts as read-only (some describe the PC, such as `whoami` or `tasklist`; `git` is refused), and has
 no web or MCP tools. This needs Claude Code 2.1.259 or later.
 If a skill file differs from the hashes in `report-local-news/PIN.json`, no story is written.
-A second model (DeepSeek, through Ollama) then reads every printed line against the captions,
+
+When Claude is at its usage limit or signed out, the step runs on DeepSeek through Ollama instead, and
+the log says `fallback_from=claude:...` with the reason. After a usage limit the run skips Claude until
+the limit resets; after a sign-out, `claude auth login` fixes it. Details:
+[set-up-a-city.md, Pick the models](set-up-a-city.md#pick-the-models).
+
+A second model (always DeepSeek, through Ollama) then reads every printed line against the captions,
 document pages and recorded votes, together with the text its section prints before it, and copies
 the words that prove it. Code checks that those words are in the record the model was shown; that
 they prove the line is the model's judgment. The findings are in `story-check.json` beside the story.
@@ -646,7 +677,7 @@ and folders to retry a failure. An empty recap reply gets one retry, and a later
 successful windows for the same model. Exit 1 means a source, meeting or site-build step failed.
 Read the reported errors and reasons for skips or deferrals before interpreting a zero exit.
 
-The desk started with `--city` has a **Weekly job** page (in the nav) that sets this run's
+Each city on the desk has a **Weekly job** page (in the nav) that sets this run's
 schedule from a form, saved in `weekly.json` in the city folder; **Run now** runs it at once.
 That job finds the week's meetings, writes each brief, and publishes it on the desk when its checks
 pass. In an automatic run, a failed publication check is reported as a run failure. The desk item
@@ -688,7 +719,9 @@ Desk buttons that call Claude and the sign-in check do not wait.
 
 `--review-only` stages every item for review and publishes nothing, even items that pass their
 checks. It is for a test run; without it the run publishes each item that passes.
-Building and deploying the site stay with the weekly command's site options.
+
+From the command line, the site is built only with the site options below. The desk's own weekly job
+builds and deploys the site afterwards when the city has a website set up ([Your website](#your-website)).
 
 Before a change reaches the live sites, run it through Dev and then Test with
 `ops\stage.ps1`: Dev builds a copy of a city on this PC and serves it on `127.0.0.1` only (test-tone
@@ -712,7 +745,7 @@ To run it every week, add a Windows scheduled task, or run the station (below).
 
 - **Cloudflare (the default).** `station deploy cloudflare` uploads new or changed media to an
   R2 bucket and deploys the site to Cloudflare Pages with wrangler, which keeps the `_headers`
-  file. The token comes from `CLOUDFLARE_API_TOKEN` or, on Windows, Credential Manager under
+  and `_redirects` files. An upload or deploy that hangs is stopped after 15 minutes. The token comes from `CLOUDFLARE_API_TOKEN` or, on Windows, Credential Manager under
   `CivicCastBrief/cloudflare-deploy`. It is never printed.
 - **Any web server.** `station deploy folder` copies the site and media into folders a web
   server serves, and removes only files it put there itself.
@@ -726,7 +759,8 @@ To run it every week, add a Windows scheduled task, or run the station (below).
 database and `publish-city.ps1`. A failed run does not replace a good copy from the same day. `.wav`
 files are left out; finished MP3s are kept. Each desk database is copied with SQLite's backup API
 and checked with `PRAGMA integrity_check`. It keeps the newest 30 runs and the oldest run of each
-month for a year. `-DryRun` shows what it would do. Restore steps are in
+month for a year. `-Dest` picks another folder; give the status page the same one with `--backups`.
+`-DryRun` shows what it would do. Restore steps are in
 [ops/README.md](../ops/README.md#restore).
 
 ### The station and the PC worker
@@ -821,7 +855,7 @@ flowchart LR
 ```mermaid
 flowchart TB
     subgraph TOP["Top level"]
-        CLI["__main__<br/>setup, tools, evidence, city"]
+        CLI["__main__<br/>setup, tools, status, evidence, city"]
         CITY["city.py, sources.py<br/>settings files"]
         MODELS["models.py<br/>model picks"]
         TB["tools.py<br/>yt-dlp install"]
@@ -841,6 +875,7 @@ flowchart TB
         EPISODE["episode<br/>site JSON files"]
         REVIEW["review<br/>the desk and export"]
         SITE["site<br/>pages and feed"]
+        STATUS["status<br/>the run PC's status page"]
         WEEKLY["weekly<br/>the run and publish"]
         STATION["station<br/>serve, deploy, worker"]
     end
@@ -960,11 +995,15 @@ flowchart TD
     ROS["roster and printed names"] --> K
     K --> A["draft story<br/>s01 claim ids"]
     A --> N["names: a person prints only<br/>from the roster or the documents"]
-    N --> C{"Check against the record:<br/>numbers, names, votes, links"}
-    C -->|passes| P["article.json<br/>published at once"]
-    C -->|fails, first or second run| F["drop the unsupported parts<br/>keep the longest passing draft"]
-    F --> C
-    C -->|still fails| H["held in review<br/>never published by itself"]
+    N --> C{"Code checks:<br/>numbers, names, votes, links"}
+    C --> S{"Second model reads every line<br/>against captions, pages, votes"}
+    S -->|every line proven| P["article.json<br/>published at once"]
+    S -->|first draft fails| W["write once more<br/>with the exact faults"]
+    W --> C
+    S -->|second draft fails| F["cut what is not proven<br/>read what is left again"]
+    F -->|nothing more fails| P
+    F -->|top of the story fails| H["held: Did not run<br/>never published by itself"]
+    S -->|model does not answer| U["held: could not be checked<br/>a later run tries again"]
 ```
 
 A story's lead is the meeting's decision. A speaker's statement, a staff recommendation, a recap
@@ -977,11 +1016,14 @@ whole.
 ```mermaid
 stateDiagram-v2
     [*] --> published: checks pass (auto-publish)
-    [*] --> review: a check fails
+    [*] --> held: a story still fails (Did not run)
+    [*] --> review: an episode fails, or a review-only run
     review --> published: Publish
     review --> held: Hold
     review --> killed: Kill
     held --> published: Publish
+    held --> killed: Kill
+    held --> review: Edit or Redraft
     published --> held: Unpublish
     published --> killed: Kill
     killed --> review: Edit or Redraft
