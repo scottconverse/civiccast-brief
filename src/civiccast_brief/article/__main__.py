@@ -36,7 +36,6 @@ from typing import Any
 
 from civiccast_brief import models
 from civiccast_brief.article import golden, ground, skill
-from civiccast_brief.article.introduce import introduce
 from civiccast_brief.article.meeting_files import (
     _documents_data,
     _meeting_record,
@@ -650,12 +649,9 @@ def _trim(
     round only shortens the story, so this ends.
 
     Stops as it is when lines stay unread, since an outage is no reason to drop them, and past
-    ``TRIM_READS``. The caller's check then fails, and the story is held.
-
-    A person whose introduction was cut is named in full where they are named first now, and
-    that line is read again like any other."""
+    ``TRIM_READS``. The caller's check then fails, and the story is held."""
     assert draft.check is not None
-    cut, whole = Dropped(), draft.article
+    cut = Dropped()
     start = len(draft.check.lines)
     most = start + TRIM_READS * draft.check.count(draft.article)
     while not draft.unread:
@@ -663,8 +659,6 @@ def _trim(
         if kept == draft.article or len(draft.check.lines) > most:
             break
         cut.add(dropped)
-        kept, named = introduce(whole, kept)
-        cut.add(named)
         draft = read(replace(draft, article=kept))
     return draft, cut
 
@@ -798,14 +792,7 @@ class _StageCheck:
         before = draft.article
         if draft.check is None:
             article, dropped = self._cut(draft)
-            while article != draft.article:
-                article, named = introduce(before, article, reread=False)
-                dropped.add(named)
-                draft = replace(draft, article=article)
-                if not named.named and not named.sentences and not named.paragraphs:
-                    break
-                article, more = self._cut(draft)  # the changed line must pass too
-                dropped.add(more)
+            draft = replace(draft, article=article)
             report = self.check(draft)
         else:
             draft, dropped = _trim(draft, self._cut, self._read)

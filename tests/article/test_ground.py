@@ -1253,32 +1253,3 @@ def test_a_long_run_of_proofs_is_cut_between_two_of_them() -> None:
     [made] = site_claims(Recap("Boulder", "City Council", "November 12, 2026", "v", (claim,)))
     assert len(made["quote"]) <= 2000
     assert made["quote"].endswith("end")
-
-
-# -------------------------------------------- a person whose introduction was cut (Dec 18 2026)
-
-COCHAIR = (
-    "Larry Dorsey, who introduced himself as the commission's co-chair, welcomed the audience."
-)
-PRESENTER = "The presenter was Gail Beaton, who, {} said, has written books."
-
-
-def _superior(*unbacked: str):
-    return Placed(lambda line, _before: UNBACKED if line in unbacked else FACTS.get(line, HEARD))
-
-
-def test_a_person_whose_introduction_was_cut_is_named_in_full_at_the_next_mention(desk) -> None:
-    named = PRESENTER.format("Larry Dorsey")
-    reader = _superior(COCHAIR)
-    draft = _story(*GOOD_TOP, REZONE, COCHAIR, PRESENTER.format("Dorsey"), "Dorsey thanked them.")
-    assert desk.write(reader, draft) == 0
-    assert desk.texts() == [REZONE, named, "Dorsey thanked them."]
-    # The second reader was asked about the line as it is printed.
-    assert any(named in line for prompt in reader.prompts for _, line in _asked(prompt))
-
-
-def test_a_line_that_fails_with_the_full_name_goes_and_the_next_one_gets_it(desk) -> None:
-    reader = _superior(COCHAIR, PRESENTER.format("Larry Dorsey"))
-    draft = _story(*GOOD_TOP, REZONE, COCHAIR, PRESENTER.format("Dorsey"), "Dorsey thanked them.")
-    assert desk.write(reader, draft) == 0
-    assert desk.texts() == [REZONE, "Larry Dorsey thanked them."]
