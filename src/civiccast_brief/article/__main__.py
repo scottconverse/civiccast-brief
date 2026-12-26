@@ -652,8 +652,8 @@ def _trim(
     Stops as it is when lines stay unread, since an outage is no reason to drop them, and past
     ``TRIM_READS``. The caller's check then fails, and the story is held.
 
-    A surname whose introduction was cut is given in full, or its sentence goes; a changed line
-    is read again like any other."""
+    A person whose introduction was cut is named in full where they are named first now, and
+    that line is read again like any other."""
     assert draft.check is not None
     cut, whole = Dropped(), draft.article
     start = len(draft.check.lines)
@@ -663,7 +663,7 @@ def _trim(
         if kept == draft.article or len(draft.check.lines) > most:
             break
         cut.add(dropped)
-        kept, named = introduce(draft.article, kept, whole)
+        kept, named = introduce(whole, kept)
         cut.add(named)
         draft = read(replace(draft, article=kept))
     return draft, cut
@@ -799,7 +799,7 @@ class _StageCheck:
         if draft.check is None:
             article, dropped = self._cut(draft)
             while article != draft.article:
-                article, named = introduce(draft.article, article, before, reread=False)
+                article, named = introduce(before, article, reread=False)
                 dropped.add(named)
                 draft = replace(draft, article=article)
                 if not named.named and not named.sentences and not named.paragraphs:

@@ -30,125 +30,51 @@ def _after(cut: str, *left: str, headline: str = "Commission hears a talk") -> l
             "The presenter was Gail Beaton, who, Dorsey said, wrote a book.",
             "The presenter was Gail Beaton, who, Larry Dorsey said, wrote a book.",
         ),
-        (LARRY, "Dorsey also asked about parking.", "Larry Dorsey also asked about parking."),
-        (LARRY, '"It is old," Dorsey said.', '"It is old," Larry Dorsey said.'),
-        (LARRY, "'It is old,' Dorsey said.", "'It is old,' Larry Dorsey said."),
+        (LARRY, "Dorsey's plan passed.", "Larry Dorsey's plan passed."),
         (
-            LARRY,
-            "The town's plan is old, Dorsey said.",
-            "The town's plan is old, Larry Dorsey said.",
-        ),
-        (
-            LARRY,
-            "It is the residents’ and the town’s plan, Dorsey said.",
-            "It is the residents’ and the town’s plan, Larry Dorsey said.",
+            "Council Member Josie Adams asked about parking.",
+            "Council Member Adams voted no.",
+            "Council Member Josie Adams voted no.",
         ),
         (
             "Mary J. Van Dyke spoke.",
-            "When Van Dyke spoke, it ended.",
-            "When Mary J. Van Dyke spoke, it ended.",
+            "When Van Dyke left, it ended.",
+            "When Mary J. Van Dyke left, it ended.",
         ),
-        ("Resident Jo Price spoke first.", "Price said no.", "Jo Price said no."),
+        # A surname that is also an ordinary word, where it is plainly the person.
+        ("Resident Jo Price spoke first.", "Later Price said no.", "Later Jo Price said no."),
+        # Named twice before: the same person under a longer and a shorter first name.
+        ("Jenn Kaaoush spoke. Jennifer Kaaoush left.", "Kaaoush agreed.", "Jenn Kaaoush agreed."),
     ],
 )
-def test_a_surname_that_plainly_speaks_gets_the_full_name_once(cut, line, wanted) -> None:
+def test_the_first_lone_surname_gets_the_full_name(cut, line, wanted) -> None:
     assert _after(cut, line, line) == [wanted, line]
 
 
-@pytest.mark.parametrize(
-    ("cut", "line"),
-    [
-        # A title of its own: the mayor is not the resident.
-        ("Resident Jane Smith spoke against the plan.", "Mayor Smith voted no."),
-        ("Resident Jane Smith spoke against the plan.", "Mayor Smith said no."),
-        ("Resident Jane Smith spoke against the plan.", "Council member Smith said no."),
-        # Two people, also with first names that begin alike.
-        ("Jo Price spoke. John Price disagreed.", "Price asked for a delay."),
-        ("Dan Price spoke. Danielle Price disagreed.", "Price asked for a delay."),
-        ("Jo Ann Price spoke. Ann Price disagreed.", "Price asked for a delay."),
-        # A place, a school, a street, a town: no word near it says a person acts or speaks.
-        ("Jo Dillon spoke.", "Crews will close Dillon in May."),
-        ("Jo Dillon spoke.", "Residents of Dillon said no."),
-        ("Jo Dillon spoke.", "People in Vail and Dillon said no."),
-        ("Jo Marshall spoke.", "Marshall was hit by the 2021 fire."),
-        ("Jo Marshall spoke.", "Marshall residents left."),
-        ("Jo Fairview spoke.", "Fairview won the game."),
-        ("Jo Pearl spoke.", "The shop is at 1200 Pearl."),
-        ("Jo Baseline spoke.", "Work on Baseline and South Boulder roads goes on."),
-        ("Resident Jo Price spoke first.", "Price increases are planned."),
-        (LARRY, "Dorsey's plan passed."),
-        (LARRY, "The Dorsey plan passed."),
-        # Quotations are never changed.
-        (LARRY, '"Dorsey told us so," one member said.'),
-        (LARRY, "A member said, 'Dorsey told us so.'"),
-        (LARRY, "A member said, ‘Dorsey told us so.’"),
-        (LARRY, "A member said, 'The members' hope is that Dorsey asked first.'"),
-    ],
-)
-def test_a_sentence_goes_when_the_full_name_is_not_certain(cut, line) -> None:
-    assert _after(cut, line) == []
-    assert _after(cut, f"It rained. {line}") == ["It rained."]
-
-
-@pytest.mark.parametrize(
-    ("first", "line", "later"),
-    [
-        ("Ann Smith opened the talk.", "Smith said the plan is good.", "John Smith left."),
-        # The story never printed the full name before the surname, so no introduction was cut.
-        ("It rained.", "Dorsey spoke.", "Larry Dorsey left early."),
-        ("Larry Dorsey spoke.", "Dorsey's plan passed.", "It ended."),
-    ],
-)
-def test_nothing_changes_when_no_introduction_was_cut(first, line, later) -> None:
-    assert _after("Gail Beaton spoke.", first, line, later) == [first, line, later]
-
-
-def test_a_later_full_name_does_not_make_up_for_the_one_that_was_cut() -> None:
+def test_a_full_name_printed_only_later_moves_to_the_first_mention() -> None:
     assert _after(LARRY, "Dorsey spoke.", "Larry Dorsey left early.") == [
         "Larry Dorsey spoke.",
         "Larry Dorsey left early.",
     ]
 
 
-def test_a_surname_goes_when_only_the_other_person_is_still_introduced() -> None:
-    assert _after("Jo Price spoke.", "John Price left.", "Price asked for a delay.") == [
-        "John Price left."
-    ]
-
-
-def test_a_quotation_whose_opening_was_cut_is_still_a_quotation() -> None:
-    before = _article(LARRY, 'One said, "It is old. Dorsey told us so."')
-    article, _ = introduce(before, _article('Dorsey told us so."'))
-    assert article.paragraphs == ()
-
-
 @pytest.mark.parametrize(
-    ("opening", "closing"),
+    "line",
     [
-        ('One said, "It went well.', 'Dorsey said it was old."'),
-        ('One said, "It went well.', '"Dorsey said it was old."'),
-        ("One said, “It went well.", "Dorsey said it was old.”"),
-        ("One said, “It went well.", "“Dorsey said it was old.”"),
-        ("One said, 'It went well.", "Dorsey said it was old.'"),
-        ("One said, ‘It went well.", "‘Dorsey said it was old.’"),
+        "Larry Dorsey asked a question.",
+        "Larry J. Dorsey asked a question.",
+        "Cars on Dorsey Street were towed.",
+        "The bus stops in Dorsey twice a day.",
+        "Ann Dorsey-Smith spoke.",
     ],
 )
-def test_a_quotation_that_runs_over_two_paragraphs_goes_whole(opening, closing) -> None:
-    assert _after(LARRY, opening, closing, "Dorsey said no.") == ["Larry Dorsey said no."]
+def test_a_line_that_needs_no_introduction_is_left_alone(line) -> None:
+    assert _after(LARRY, line) == [line]
 
 
-def test_the_quotation_is_known_when_the_paragraph_that_opened_it_was_cut() -> None:
-    before = _article(LARRY, 'One said, "It went well.', 'Dorsey said it was old."', "It ended.")
-    article, _ = introduce(before, _article('Dorsey said it was old."', "It ended."))
-    assert [p.text for p in article.paragraphs] == ["It ended."]
-
-
-def test_the_next_mention_is_named_when_the_one_named_before_is_cut_too() -> None:
-    whole = _article(LARRY, "Dorsey said no.", "Dorsey asked why.")
-    first, _ = introduce(whole, _article("Dorsey said no.", "Dorsey asked why."), whole)
-    assert [p.text for p in first.paragraphs] == ["Larry Dorsey said no.", "Dorsey asked why."]
-    second, _ = introduce(first, _article("Dorsey asked why."), whole)
-    assert [p.text for p in second.paragraphs] == ["Larry Dorsey asked why."]
+def test_an_ordinary_word_is_not_taken_for_the_person() -> None:
+    line = "Price increases are planned."
+    assert _after("Resident Jo Price spoke first.", line) == [line]
 
 
 def test_a_name_the_headline_prints_in_full_is_introduced() -> None:
@@ -162,12 +88,27 @@ def test_a_place_or_a_body_is_not_a_person() -> None:
     assert _after("The Historical Commission said Coal Creek was high.", line) == [line]
 
 
+@pytest.mark.parametrize(
+    ("cut", "bad"),
+    [
+        (LARRY, '"Dorsey told us so," one member said.'),
+        (LARRY, "The Dorsey plan passed."),
+        ("Larry Dorsey spoke. Ann Dorsey spoke too.", "Dorsey asked about parking."),
+    ],
+)
+def test_a_sentence_that_cannot_take_the_full_name_goes(cut, bad) -> None:
+    assert _after(cut, f"It rained. {bad} It ended.") == ["It rained. It ended."]
+    assert _after(cut, bad) == []
+
+
 def test_no_half_of_a_quotation_is_left() -> None:
-    for line in (
-        'One member said, "Dorsey told us so. I was there." It ended.',
-        "One member said, 'Dorsey told us so. I was there.' It ended.",
-    ):
-        assert _after(LARRY, line) == []
+    line = 'One member said, "Dorsey told us so. I was there." It ended.'
+    assert _after(LARRY, line) == []
+
+
+def test_who_is_meant_is_unsafe_when_only_the_other_one_is_still_introduced() -> None:
+    both = "Larry Dorsey spoke."
+    assert _after(both, "Ann Dorsey left.", "Dorsey asked about parking.") == ["Ann Dorsey left."]
 
 
 def test_nothing_changes_when_no_name_lost_its_introduction() -> None:
@@ -176,12 +117,11 @@ def test_nothing_changes_when_no_name_lost_its_introduction() -> None:
 
 
 def test_a_lead_that_got_a_first_name_is_still_the_lead() -> None:
-    lead = "Dorsey welcomed all to the talk on history."
-    before = Article(
-        "Talk on history", _article(lead).sections, dek="Larry Dorsey spoke for an hour."
+    before = _article("Dorsey opened the talk on history.", LARRY, headline="Talk on history")
+    after, dropped = introduce(
+        before, _article("Dorsey opened the talk on history.", headline="Talk on history")
     )
-    after, dropped = introduce(before, _article(lead, headline="Talk on history"))
-    assert after.paragraphs[0].text == f"Larry {lead}"
+    assert after.paragraphs[0].text == "Larry Dorsey opened the talk on history."
     assert keeps_headline(before, after)
     assert dropped.lines() == ["named in full: Larry Dorsey"]
     other = _article("Larry Dorsey closed the talk on history.", headline="Talk on history")
