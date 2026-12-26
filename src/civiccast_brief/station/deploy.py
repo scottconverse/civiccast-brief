@@ -244,6 +244,12 @@ def _inside(folder: Path, path: Path) -> bool:
     return folder.resolve() in path.resolve().parents
 
 
+def _file_id(path: Path) -> tuple[int, int]:
+    """The same for two names of one file."""
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino
+
+
 def sync_folder(source: Path, out: Path, say: Callable[[str], None], what: str) -> None:
     """Make ``out`` hold ``source``'s files; remove only files an earlier sync wrote.
 
@@ -272,9 +278,11 @@ def sync_folder(source: Path, out: Path, say: Callable[[str], None], what: str) 
         shutil.copyfile(path, target)
         copied += 1
     removed = 0
+    # Where letter case does not count, an old name can be the very file just written.
+    kept = {_file_id(out / name) for name in now}
     for name in sorted(before - now):
         gone = out / name
-        if gone.is_file() and _inside(out, gone):
+        if gone.is_file() and _inside(out, gone) and _file_id(gone) not in kept:
             gone.unlink()
             removed += 1
     # The list is replaced, not written into, so a link in its place is not followed.

@@ -175,6 +175,19 @@ def test_a_folder_deploy_does_not_copy_through_a_link_that_leads_outside(tmp_pat
     assert list(other.iterdir()) == []
 
 
+@pytest.mark.parametrize("before", ["Episodes/one.html", "x/../Episodes/one.html"])
+def test_a_page_whose_name_changed_only_in_case_stays(tmp_path, before):
+    """Windows holds one file for both names, so removing the old one would remove the new."""
+    site, _ = _built(tmp_path)
+    web = tmp_path / "web"
+    (web / "Episodes").mkdir(parents=True)
+    (web / "x").mkdir()
+    (web / "Episodes" / "one.html").write_text("old", encoding="utf-8")
+    (web / deploy.MANIFEST).write_text(json.dumps([before]), encoding="utf-8")
+    deploy.sync_folder(site, web, lambda _line: None, "site")
+    assert (web / "episodes" / "one.html").read_text(encoding="utf-8") == "one"
+
+
 def test_the_file_list_is_not_written_through_a_link(tmp_path):
     site, _ = _built(tmp_path)
     web, mine = tmp_path / "web", tmp_path / "mine.txt"
