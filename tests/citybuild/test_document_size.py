@@ -49,10 +49,10 @@ def test_a_document_past_the_document_limit_is_refused(web, monkeypatch):
         read_document(PACKET, web.fetcher(), "agenda")
 
 
-def word_file(body: bytes, says: int | None = None) -> bytes:
+def word_file(body: bytes, says: int | None = None, method: int = zipfile.ZIP_DEFLATED) -> bytes:
     """A Word file holding ``body``; ``says`` is a false unpacked size for its directory."""
     out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(out, "w", method) as archive:
         archive.writestr("word/document.xml", body)
     content = out.getvalue()
     if says is None:
@@ -71,6 +71,63 @@ def test_a_word_file_that_lies_about_its_size_is_not_unpacked(monkeypatch):
         assert tracemalloc.get_traced_memory()[1] < 5_000_000
     finally:
         tracemalloc.stop()
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+@pytest.mark.parametrize("says", [None, 100])
+def test_a_word_file_packed_another_way_is_not_unpacked(method, says):
+    """Word writes only stored and deflated parts; the others unpack whole, whatever is asked."""
+    bomb = word_file(b" " * 60_000_000, says=says, method=method)
+    tracemalloc.start()
+    try:
+        with pytest.raises(FetchError, match="Word file"):
+            documents._docx_text(bomb, "a.docx")
+        assert tracemalloc.get_traced_memory()[1] < 5_000_000
+    finally:
+        tracemalloc.stop()
+
+
+def test_a_word_file_that_says_it_is_too_large_is_not_opened(monkeypatch):
+    monkeypatch.setattr(documents, "DOCX_BYTES", 1000)
+    large = word_file(b" " * 1001)
+    monkeypatch.setattr(zipfile.ZipFile, "open", lambda *a, **k: pytest.fail("it was opened"))
+    with pytest.raises(FetchError, match="too large to read"):
+        documents._docx_text(large, "a.docx")
+
+
+def test_a_stored_word_file_is_read():
+    body = b"<w:p><w:r><w:t>Call to Order</w:t></w:r></w:p>"
+    assert documents._docx_text(word_file(body, method=zipfile.ZIP_STORED), "a") == "Call to Order"
+
+
+def broken_word_file() -> bytes:
+    """A Word file whose packed text is not valid deflate."""
+    content = bytearray(word_file(b"some text " * 100))
+    start = 30 + len("word/document.xml")
+    content[start : start + 4] = b"\xff\xff\xff\xff"
+    return bytes(content)
+
+
+def locked_word_file() -> bytes:
+    """A Word file whose part is marked as encrypted, in both of its headers."""
+    content = bytearray(word_file(b"some text"))
+    content[6] |= 1
+    content[content.rindex(b"PK\x01\x02") + 8] |= 1
+    return bytes(content)
+
+
+def cut_word_file() -> bytes:
+    """A Word file whose packed text runs past the end of the file."""
+    content = bytearray(word_file(b"some text", method=zipfile.ZIP_STORED))
+    entry = content.rindex(b"PK\x01\x02")
+    content[entry + 20 : entry + 28] = (100_000).to_bytes(4, "little") * 2
+    return bytes(content)
+
+
+@pytest.mark.parametrize("make", [broken_word_file, locked_word_file, cut_word_file])
+def test_a_word_file_that_cannot_be_unpacked_is_a_fetch_error(make):
+    with pytest.raises(FetchError, match="not a Word file that could be read"):
+        documents._docx_text(make(), "a.docx")
 
 
 def test_a_word_file_is_read_up_to_the_limit_and_not_past_it(monkeypatch):
