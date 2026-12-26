@@ -31,9 +31,11 @@ captions through its existing paths.
    captions, by transcribing the audio on your own machine. A speaker is named only when a city
    record prints the name.
 3. Fills each body's roster from the meeting's own records, then writes a recap and a news story.
-   Automated checks flag unsupported claims, numbers and names against the meeting record. A second
-   model, which did not write the story, reads every line beside the captions, document pages and
-   votes and must copy the words that prove it. The audio script gets the same reading.
+   Automated checks flag unsupported claims, numbers and names against the meeting record. A separate
+   model check, always DeepSeek, reads every line beside the captions, document pages and
+   votes and must copy the words that prove it. The audio script gets the same
+   check. Claude normally writes the story; when DeepSeek wrote the text, the same model checks it in
+   a separate call.
 4. Writes a two-host podcast script for Pat and Alex and renders it with Gemini TTS, with LFM3 on
    the PC as the fallback; Dia2 and Chatterbox are also available.
 5. Builds a static city site: stories with a picture on each card, an audio player with volume and
@@ -45,11 +47,12 @@ Editors work in the desk, a local web app. In automatic weekly runs, items that 
 publish. A story that fails is repaired or held, with the reason. The setup wizard's
 **Test one meeting** keeps both items in review.
 
-The desk opens on **Today**, the stories that wait for an editor in every city. **Held**, **Killed**
+A new install's desk opens on **Today**, the stories that wait for an editor in every city. **Held**, **Killed**
 and **Published** are lists too. **Read** opens a story in place, and each row has its own Publish,
 Hold, Kill or Unpublish button. When a city has a website, the desk starts updating it about 30
-seconds after a press and says when the story is on or off the site. The old address of a page that
-was taken off leads to the home page.
+seconds after a press and says when the story is on or off the site. On Cloudflare, the old address
+of a page that was taken off leads to the home page. A desk set up earlier for one city keeps its
+single-city desk and opens on that city's **Items** page.
 
 If Claude is at its usage limit or signed out, the step runs on DeepSeek through Ollama instead.
 

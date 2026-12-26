@@ -300,9 +300,10 @@ apply. Code gets a writer for a task with
 `civiccast_brief.models.complete_for(city_dir, task, body)`, which returns a function that takes a
 prompt and returns the text and a receipt (provider, model, seconds).
 
-The second reader, which checks each finished story and audio script against the record, is not a
+The model check (the second reader), which reads each finished story and audio script against the record, is not a
 pick: it is always `deepseek-v4.1-flash:1214-cloud` through Ollama, so a Claude writer never checks
-its own work. Every city therefore needs Ollama, also one whose picks are all Claude.
+its own work. When DeepSeek wrote the text (most audio scripts by default, and a story when Claude is
+not available), the same model checks it, in a separate call. Every city therefore needs Ollama, also one whose picks are all Claude.
 
 When a `claude` pick fails because the subscription is out of allowance ("hit your ... limit",
 "usage limit", "out of usage credits", "rate limit reached" or "exceeded", "429 Too Many Requests",
@@ -507,13 +508,14 @@ item page:
   item cannot be published until it is edited or redrafted.
 - **Unpublish** (published items) holds the item and takes it off the site.
 - **Hold** and **Kill** keep an item out of the export. Kill also takes a published item off the site.
-- When the city has a website set up, Publish, Save on a published item, Unpublish and Kill rebuild
+- When the city has a website set up, Publish, Unpublish, Kill, and Save or Redraft on a published item rebuild
   and deploy the site about half a minute later, and the item says when that worked. Without one,
-  the change goes out with the next weekly run. The address of a page that was taken off then goes
-  to the home page, so an old copy kept by Cloudflare is not shown. That ends when the item is
+  the change goes out with the next weekly run. On Cloudflare, the address of a page that was taken off
+  then goes to the home page, so an old copy kept by Cloudflare is not shown. That ends when the item is
   published again.
 - **Redraft** sends your note and the current draft to the writer (the city's model pick for that
-  body) and puts the new draft in review. It runs the same checks as the weekly run: one rewrite
+  body) and puts the new draft in review. A published item goes back to review too, and comes off the
+  site until you publish the new draft. It runs the same checks as the weekly run: one rewrite
   with the check report, then anything still unsupported is cut. The writer works from the
   meeting's folder in the weekly run, so start the desk with that folder:
   `python -m civiccast_brief.review serve --db desk.db --city cities/yourcity --work runs/weekly`.
@@ -683,8 +685,8 @@ meeting with no roster fails with a message that names the file to add.
 **Reruns.** `weekly-state.json` in the work folder records each meeting's progress. Keep this file
 with the rest of the run. Use the same city, date window, work folder and desk database to retry.
 A meeting that failed, is still waiting, or was cut off by the time budget is tried again by later
-runs even after its date has left their window: for 21 days after the run that first left it
-unfinished, and at most 3 attempts. Then the log says `GAVE UP`, with the last problem and
+runs: in every run while its date is in the run's window, and after that only until 21 days from the
+run that first left it unfinished, while it has had fewer than 3 attempts. Then the log says `GAVE UP`, with the last problem and
 the video's link. When a city posts one meeting as several videos, only one of them is run; the
 others, and a brief written from that day's documents, are settled once a video is done. If the
 state file cannot be read, the run stops and leaves it as it is: put back a good copy.

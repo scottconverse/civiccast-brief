@@ -28,13 +28,13 @@ A bounded weekly run uses `--time-budget-hours` with default 6 and `0` for none.
 
 ## The check against the record
 
-After the code checks, a second model reads every printed line of a story, and every spoken line and chapter title of a script, beside the meeting's captions, document pages and recorded votes. It is always `deepseek-v4.1-flash:1214-cloud` through Ollama, never the Claude writer. It must copy the words that prove the line, and code looks for those words in the record it was shown. Whether they prove the line is the model's judgment; code does not check that. Findings are saved in `story-check.json` and `script-check.json`.
+After the code checks, a separate model check reads every printed line of a story, and every spoken line and chapter title of a script, beside the meeting's captions, document pages and recorded votes. It is always `deepseek-v4.1-flash:1214-cloud` through Ollama. Claude normally writes the story. When DeepSeek wrote the text (most audio scripts by default, and a story when Claude is not available), the same model checks it, in a separate call. It must copy the words that prove the line, and code looks for those words in the record it was shown. Whether they prove the line is the model's judgment; code does not check that. Findings are saved in `story-check.json` and `script-check.json`.
 
 A story with a fault is written once more with the exact faults named. What still fails is cut, and what is left is read again. A fault in the headline, the line under it or the first paragraph holds the story. When the model does not answer, the item is "could not be checked", and a later run tries again. `script write`, `script check` and `script repair` exit 4 in that case. The code is in `article/ground.py` and the `script` package.
 
 ## From a desk press to the site
 
-Publish, Unpublish, Kill, and Save on a published item queue a site update that starts about 30 seconds later, when the city has a website (`site.json`, or the city's own `weekly-<city>.ps1`). The update runs `python -m civiccast_brief.station publish cloudflare` or `publish folder`. The desk says "Off the site" or "This version is on the site" only after the deploy worked. A deploy that hangs is stopped after 15 minutes. A failed update is tried again after 30 minutes, up to three times. On Cloudflare the address of a page that was taken off goes to the home page.
+Publish, Unpublish, Kill, and Save or Redraft on a published item queue a site update that starts about 30 seconds later, when the city has a website (`site.json`, or the city's own `weekly-<city>.ps1`). A redraft puts a published item back in review, so it comes off the site until the new draft is published. The update runs `python -m civiccast_brief.station publish cloudflare` or `publish folder`. The desk says "Off the site" or "This version is on the site" only after the deploy worked. A deploy that hangs is stopped after 15 minutes. A failed update is tried again after 30 minutes, up to three times. On Cloudflare the address of a page that was taken off goes to the home page.
 
 ## Redo a meeting
 

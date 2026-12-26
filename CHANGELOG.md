@@ -6,18 +6,18 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 What an editor gains:
 
-- One desk for all cities. It opens on **Today**, the stories that need a decision, with the reason
+- One desk for all cities (a desk set up earlier for one city stays as it is). It opens on **Today**, the stories that need a decision, with the reason
   each one stopped. Read a story in place, then Publish, Hold or Kill it with one press, or tick many.
 - The desk updates the public site itself, starting about 30 seconds after a press, and says when a
-  story is on or off the site. A killed page's address goes to the home page.
-- A second model that did not write the story or the audio script reads every line of it against the
-  meeting's record. A line without proof is repaired or cut, or the story is held.
+  story is on or off the site. On Cloudflare, a killed page's address goes to the home page.
+- A separate model check, always DeepSeek, reads every line of the story and the audio script against
+  the meeting's record. When DeepSeek wrote the text, the same model checks it in a separate call. A line without proof is repaired or cut, or the story is held.
 - When Claude is at its limit or signed out, the work goes on with DeepSeek.
 - A status page on this PC shows every city's runs, problems and backups, each with its reason.
 
 ### A killed page stays down
 
-- The address of a page that left the site now goes to the home page: an episode, transcript or
+- On Cloudflare, the address of a page that left the site now goes to the home page: an episode, transcript or
   story that was taken off, and a board, topic or month page that went with its last item. Before, Cloudflare could show its old copy of the page for up to a week.
 
 ### Problems are reported
@@ -60,8 +60,8 @@ What an editor gains:
 ### Story checking
 
 - A meeting story no longer proves itself. Before, the source list the writer made was taken as the
-  evidence, so a story with an invented vote or accusation could pass. Now a second model that did
-  not write the story reads the headline, the line under it and every sentence beside the captions,
+  evidence, so a story with an invented vote or accusation could pass. Now a separate model
+  check, always DeepSeek, reads the headline, the line under it and every sentence beside the captions,
   document pages and recorded votes, and must copy the words that prove each one.
 - What code checks: the copied words are in the record that model was shown. The desk's own labels
   and notes never count, and the meeting header and the list of names count only for a line that
@@ -74,7 +74,7 @@ What an editor gains:
   about something else. A line whose "it" or "the motion" is not clear there is refused.
 - When the documents give two versions of a number, date or name, a line that follows either one is
   accepted. Before a line is called wrong, code looks for its exact figure or name in the whole
-  record and shows those places to the second model. The "wrong" is taken back only for words that
+  record and shows those places to the checking model. The "wrong" is taken back only for words that
   hold the disputed figure, date, name or whole vote count: "Item 6, Section 1" does not prove
   "6 to 1". When the finding says what the record has instead ("$300,000"), only the quoted words of
   that kind are in dispute, not everything the finding quotes. That goes for amounts, dates and vote
@@ -177,8 +177,9 @@ What an editor gains:
   Only something withdrawn on the desk overrides that, until a deploy without it has worked: a
   killed item always leaves the site (`site build --allow-empty`).
 - A meeting that failed, was still waiting, or was cut off by the time budget is no longer dropped
-  when its date leaves the run's window. The next runs look for it again, for 21 days after the run
-  that first left it unfinished and at most 3 attempts (waiting is not an attempt). Then the log
+  when its date leaves the run's window. The next runs look for it again until 21 days after the run
+  that first left it unfinished, while it has had fewer than 3 attempts (waiting is not an attempt).
+  Inside the window it is tried in every run. Then the log
   says `GAVE UP`, with the last problem and the video's link, and the run exits 1. This
   includes failures already in `weekly-state.json`. A scheduled live event that never aired is
   dropped with one plain line instead, and is not a failure.
@@ -253,7 +254,8 @@ What an editor gains:
 - One desk serves all the cities, also those that run from their own Windows task. It never starts the
   weekly job of such a city. When two folders hold the same city, it uses the one with the newest items.
 - The desk has a new look, light and dark, on every page, and says why a story stopped in plain words.
-- The desk opens on **Today**: every story that waits for an editor, in every city.
+- The desk opens on **Today**: every story that waits for an editor, in every city. A desk set up
+  earlier for one city stays a single-city desk and opens on that city's Items page.
 - The desk can answer to its own name behind a web server: set `CIVICCAST_DESK_HOSTS` to that name
   (several with commas). `127.0.0.1` and `localhost` always work and need no setting. The status page
   now refuses other names too, so a web page cannot read it through a name of its own; a status page

@@ -4,7 +4,7 @@ CivicCast Brief 1.2.0 runs as a local desk and city runtime on a Windows PC. The
 
 Public records are the source. The meeting pipeline reads publisher captions or runs speech-to-text when the source and run settings allow it. It may add optional speaker diarization. Official documents and roster pages shape source facts. Configured models help draft the recap, article and script and assess claim support. The verifier checks quotations against the transcript and screens claims against available evidence. The judge path accepts supported judgments with contiguous evidence from the quote. The run and review store apply the checks and control whether a row can publish. Editors can review, edit, publish, unpublish, hold or kill desk items.
 
-Each finished story and audio script gets one more check. A second model that did not write it (always DeepSeek, through Ollama) reads every line beside the captions, document pages and recorded votes, and copies the words that prove it. Code checks that those words are in the record the model was shown. A line without proof is written again or cut, or the item is held. The findings are in `story-check.json` and `script-check.json`. The story writer (`claude`, running the report-local-news skill) is limited by the CLI's rules to its run folder, with no web or MCP tools. When Claude is at its usage limit or signed out, the step runs on DeepSeek.
+Each finished story and audio script gets one more check. A separate model check (always DeepSeek, through Ollama) reads every line beside the captions, document pages and recorded votes, and copies the words that prove it. Code checks that those words are in the record the model was shown. Claude normally writes the story. When DeepSeek wrote the text (most audio scripts by default, and a story when Claude is not available), the same model checks it, in a separate call. A line without proof is written again or cut, or the item is held. The findings are in `story-check.json` and `script-check.json`. The story writer (`claude`, running the report-local-news skill) is limited by the CLI's rules to its run folder, with no web or MCP tools. When Claude is at its usage limit or signed out, the step runs on DeepSeek.
 
 ```mermaid
 flowchart TD
@@ -33,7 +33,7 @@ flowchart TD
   weeklyRun --> captions
   captions --> modelCalls
   modelCalls --> localChecks
-  localChecks --> secondReader["Second model reads every line of story and script"]
+  localChecks --> secondReader["Separate model check of every line of story and script"]
   secondReader --> deskDb
   deskDb --> published
   published --> hashCheck
@@ -46,9 +46,9 @@ flowchart TD
   transport --> publicChecks["Public feed and page checks"]
 ```
 
-The ordinary flow is automatic. The weekly run resumes from `weekly-state.json`, keeps caption and draft windows, builds only published exports, and publishes story and episode separately. `review/export.py` writes an item only when status is published, a publish record exists, and current content hash equals the published hash. The exporter skips ineligible rows and removes their stale copies within the export folder. The local static build makes the site, RSS and separate MP3, VTT and chapters assets. Transport sends them to Pages and R2 or copies them. The build also writes `_redirects`, which sends the address of a page that was taken off to the home page.
+The ordinary flow is automatic. The weekly run resumes from `weekly-state.json`, keeps caption and draft windows, builds only published exports, and publishes story and episode separately. `review/export.py` writes an item only when status is published, a publish record exists, and current content hash equals the published hash. The exporter skips ineligible rows and removes their stale copies within the export folder. The local static build makes the site, RSS and separate MP3, VTT and chapters assets. Transport sends them to Pages and R2 or copies them. The build also writes `_redirects`, which sends the address of a page that was taken off to the home page on a host that reads that file, such as Cloudflare Pages.
 
-The desk updates the site too. When a city has a website, Publish, Unpublish, Kill and a Save on a published item queue an update that starts about 30 seconds later. It runs `civiccast_brief.station publish`: build, deploy, then remove the media of withdrawn episodes. The desk and the weekly run take turns through `publish.lock`, next to the city's `desk.db`. For a city that runs from its own Windows task, only the computer with that enabled task may update the site. A failed update is tried again after 30 minutes, up to three times.
+The desk updates the site too. When a city has a website, Publish, Unpublish, Kill, and Save or Redraft on a published item queue an update that starts about 30 seconds later. It runs `civiccast_brief.station publish`: build, deploy, then remove the media of withdrawn episodes. The desk and the weekly run take turns through `publish.lock`, next to the city's `desk.db`. For a city that runs from its own Windows task, only the computer with that enabled task may update the site. A failed update is tried again after 30 minutes, up to three times.
 
 Public checks compare local and public feeds and inspect episode pages and enclosures.
 

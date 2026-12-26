@@ -36,7 +36,7 @@ topic and monthly archive pages, search, a sitemap and a podcast feed. An exampl
 
 Open an article citation to the meeting timestamp or document page. Speaker names come from
 official records such as a roll call, agenda or minutes. Unverified speakers stay anonymous.
-Automated checks look for unsupported details, and a second model reads every line of the story and
+Automated checks look for unsupported details, and a separate model check reads every line of the story and
 the audio script against the record. They can still miss a mistake. Read the cited passage, and the
 reason the desk gives for a stopped story, before you publish it.
 
@@ -238,13 +238,13 @@ weekly command with `--review-only` to keep checked results in review for an edi
 | **Unpublish** | Holds a published item and takes it off the site. |
 | **Hold** | Sets an item aside before it is published. |
 | **Kill** | Stops an item. If it was published, takes it off the site. A killed item needs an edit or a redraft before it can be published. |
-| **Redraft** | Sends your note and the draft to the writing model. The new draft is checked and goes to review. It takes a few minutes. |
+| **Redraft** | Sends your note and the draft to the writing model. The new draft is checked and goes to review. A published item goes back to review too, and comes off the site until you publish the new draft. It takes a few minutes. |
 | **Regenerate audio** | (episodes) Asks for new audio for the current script. |
 
 ### When the site changes
 
-When the city has a website set up, Publish, Unpublish, Kill, and Save on a published item start a
-site update about 30 seconds after you press. The page is on or off the site when that update ends. Several quick presses go out together. The update
+When the city has a website set up, Publish, Unpublish, Kill, and Save or Redraft on a published item
+start a site update about 30 seconds after you press. The page is on or off the site when that update ends. Several quick presses go out together. The update
 builds the site from what is published and deploys it; it does not look for meetings or ask a
 writing model. An episode that has no audio yet gets it first, which takes several minutes. When
 something is to come off the site, that is done before any audio is made.
@@ -365,7 +365,7 @@ where the desk puts the city's site:
 
 The build lives in the city's work folder: `site\episodes`, `site\media` and `site\out`, next to
 `desk.db`. The desk rebuilds the site after every weekly run and about half a minute after you
-publish, unpublish, edit or kill a public item, then deploys it to the place you chose.
+publish, unpublish, edit, redraft or kill a public item, then deploys it to the place you chose.
 
 A live city run by its own `weekly-<city>.ps1` needs no `site.json`: the desk reads the addresses,
 bucket, prefix, project and voices from that script when it starts, and uses the same `live`
@@ -407,7 +407,7 @@ are shown too.
 - Each meeting has an audio episode with chapters and a transcript, and a player with volume and
   mute.
 - Board, topic and monthly archive pages, search, a podcast page and a feed.
-- A page that does not exist shows "Page not found". A page that was taken off leads to the home page.
+- A page that does not exist shows "Page not found". On Cloudflare, the address of a page that was taken off leads to the home page.
 - Visits are counted with Cloudflare Web Analytics, which sets no cookies.
 
 ---
@@ -597,7 +597,7 @@ the log says `fallback_from=claude:...` with the reason. After a usage limit the
 the limit resets; after a sign-out, `claude auth login` fixes it. Details:
 [set-up-a-city.md, Pick the models](set-up-a-city.md#pick-the-models).
 
-A second model (always DeepSeek, through Ollama) then reads every printed line against the captions,
+A separate model check (always DeepSeek, through Ollama) then reads every printed line against the captions,
 document pages and recorded votes, together with the text its section prints before it, and copies
 the words that prove it. Code checks that those words are in the record the model was shown; that
 they prove the line is the model's judgment. The findings are in `story-check.json` beside the story.
@@ -608,6 +608,9 @@ reached, or cannot answer about a line, the story is held as "could not be check
 draft is asked for. The weekly run tries it again in every run while the meeting's date is in its
 window. After that it is tried only until 21 days from the first run that left it unfinished, and
 only if it has had fewer than 3 attempts, the ones in the window included.
+
+Claude normally writes the story. When DeepSeek wrote the text, as it does for most audio scripts by
+default and for a story when Claude is not available, the same model checks it, in a separate call.
 
 The audio script gets the same check after its own: every spoken line and chapter title is read
 against the same record, and the findings are in `script-check.json`. `script write`, `script check`
@@ -702,8 +705,9 @@ weekly roundup is skipped.
 meeting left is listed with a "not started" line and is picked up by the next run. The roundup and
 the site build still run.
 
-An unfinished meeting (failed, waiting, or cut off by the time budget) is tried again by later runs
-even after its date has left their window, for 21 days and at most 3 attempts. After that the log
+An unfinished meeting (failed, waiting, or cut off by the time budget) is tried again
+in every run while its date is in the run's window. After that it is tried only until 21 days from the
+first run that left it unfinished, and only while it has had fewer than 3 attempts. Then the log
 says `GAVE UP` with the last problem, and the run exits 1.
 
 A run starts nothing more, saves its state and skips the rest when the Windows scheduled task that
@@ -758,8 +762,8 @@ To run it every week, add a Windows scheduled task, or run the station (below).
 `D:\CivicCast-Brief-backups` each night: every city folder, the desk accounts
 database and `publish-city.ps1`. A failed run does not replace a good copy from the same day. `.wav`
 files are left out; finished MP3s are kept. Each desk database is copied with SQLite's backup API
-and checked with `PRAGMA integrity_check`. It keeps the newest 30 runs and the oldest run of each
-month for a year. `-Dest` picks another folder; give the status page the same one with `--backups`.
+and checked with `PRAGMA integrity_check`. It keeps the newest 30 good copies and the oldest good
+copy of each month for a year; a failed copy does not count. `-Dest` picks another folder; give the status page the same one with `--backups`.
 `-DryRun` shows what it would do. Restore steps are in
 [ops/README.md](../ops/README.md#restore).
 
@@ -996,7 +1000,7 @@ flowchart TD
     K --> A["draft story<br/>s01 claim ids"]
     A --> N["names: a person prints only<br/>from the roster or the documents"]
     N --> C{"Code checks:<br/>numbers, names, votes, links"}
-    C --> S{"Second model reads every line<br/>against captions, pages, votes"}
+    C --> S{"Separate model check of every line<br/>against captions, pages, votes"}
     S -->|every line proven| P["article.json<br/>published at once"]
     S -->|first draft fails| W["write once more<br/>with the exact faults"]
     W --> C
@@ -1026,6 +1030,7 @@ stateDiagram-v2
     held --> review: Edit or Redraft
     published --> held: Unpublish
     published --> killed: Kill
+    published --> review: Redraft (comes off the site)
     killed --> review: Edit or Redraft
     published --> published: Save (the edit goes out)
 ```
