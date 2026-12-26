@@ -122,3 +122,15 @@ def test_the_worker_folder_refuses_files_a_job_does_not_take(tmp_path):
     else:
         raise AssertionError("finished without all the audio files")
     assert inbox.ready(AUDIO, "k1") is None
+
+
+def test_a_cloud_run_never_transcribes_youtube_audio(tmp_path):
+    settings = _with_worker(_settings(tmp_path), tmp_path)
+    inbox = WorkerFolder(settings.worker)
+    run_week(settings, [COUNCIL_MEETING], LAST, Fake().steps())
+    caption = {"oWZpzjzjwnE.en.srv3": "<timedtext/>", "oWZpzjzjwnE.info.json": "{}"}
+    _deliver(inbox, CAPTIONS, "oWZpzjzjwnE", caption, tmp_path)
+    fake = Fake()
+    run_week(settings, [COUNCIL_MEETING], LAST, fake.steps())
+    assert fake.calls[0][0] == "meeting"
+    assert not any(arg.startswith("--transcribe") for arg in fake.calls[0][1])

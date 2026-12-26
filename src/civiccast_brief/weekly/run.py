@@ -950,6 +950,8 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
                 argv += ["--title", meeting.title]
             if settings.transcribe_youtube == meeting.video:
                 argv.append("--transcribe-youtube")
+            elif settings.worker is None:  # a cloud run has no speech program
+                argv.append("--transcribe-uncaptioned")
         if meeting.agenda is not None:
             agenda = folder / "agenda.txt"
             agenda.write_text(meeting.agenda.text(date.today()), encoding="utf-8", newline="\n")

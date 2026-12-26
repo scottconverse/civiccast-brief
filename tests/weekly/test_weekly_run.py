@@ -2980,3 +2980,9 @@ def test_an_old_failed_roundup_is_left_alone_and_fails_nothing(tmp_path):
     assert "roundup: off" in report.lines
     state = json.loads(path.read_text(encoding="utf-8"))
     assert state["roundups"][LAST.isoformat()] == before
+
+
+def test_the_weekly_run_lets_a_youtube_video_without_captions_be_transcribed(tmp_path):
+    fake = Fake()
+    run_week(_settings(tmp_path), [COUNCIL_MEETING], LAST, fake.steps())
+    assert "--transcribe-uncaptioned" in fake.calls[0][1]

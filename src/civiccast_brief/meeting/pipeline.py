@@ -98,6 +98,7 @@ def run(
     reuse_draft: bool = False,
     diarize: bool = False,
     transcribe_youtube: bool = False,
+    transcribe_uncaptioned: bool = False,
     granicus_host: str | None = None,
     granicus_view_id: int | None = None,
     cablecast_host: str | None = None,
@@ -117,6 +118,8 @@ def run(
     listing's title, used when the command cannot read one.
     ``transcribe_youtube`` opts one public recording into the same local speech program when
     YouTube lists no English caption track and the transcript panel yields none.
+    ``transcribe_uncaptioned``, the weekly run's own, does so only for a video posted a week or
+    more ago that YouTube confirms has no captions.
 
     ``complete`` writes the recap drafts and ``judge_complete`` judges the claims; each falls
     back to the Ollama ``model``. ``models.complete_for`` makes them from the city's picks.
@@ -249,6 +252,7 @@ def run(
                 raw_dir,
                 python=ytdlp_python,
                 allow_local_transcription=transcribe_youtube,
+                transcribe_uncaptioned=transcribe_uncaptioned,
             )
         except RecordedVideoWithoutCaptions as exc:
             log(f"[{youtube_id}] capture: local speech transcription of the YouTube audio")
