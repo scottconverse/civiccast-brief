@@ -204,6 +204,9 @@ class StatusCollector:
         self._backups_panel = _Panel[dict[str, Any]]("backups")
         self._machine_panel = _Panel[dict[str, Any]]("machine")
         self._audience_panel = _Panel[dict[str, Any]]("audience")
+        #: The panels that the last refresh had no value for. Taken from what its waits gave: a
+        #: value that comes later in the same refresh is not in the snapshot.
+        self._unread: list[str] = []
         self.log_cache = cities_collector.LogCache()
         self.backup_size_cache = backups_collector.SizeCache()
         self._audience_reader = audience_reader
@@ -429,9 +432,9 @@ class StatusCollector:
         )
 
     def _audience(
-        self, collection: cities_collector.CitiesCollection, now: datetime
+        self, collection: cities_collector.CitiesCollection | None, now: datetime
     ) -> dict[str, Any]:
-        if self._cities_panel.value is not None:
+        if collection is not None:
             self._audience_panel.start(lambda: self._audience_for(collection.cities, now))
         audience = self._audience_panel.wait(time.monotonic() + self.panel_wait_seconds)
         if audience is None:
@@ -477,11 +480,8 @@ class StatusCollector:
             self._cities_panel.start(lambda: self._read_cities(current))
             self._backups_panel.start(lambda: self._read_backups(current))
             self._machine_panel.start(lambda: self._machine(current))
-            tasks_ok, tasks, tasks_message = self._tasks_panel.wait(deadline) or (
-                False,
-                {},
-                STILL_READING,
-            )
+            tasks_read = self._tasks_panel.wait(deadline)
+            tasks_ok, tasks, tasks_message = tasks_read or (False, {}, STILL_READING)
             cities_read = self._cities_panel.wait(deadline)
             collection = cities_read or self._no_cities(STILL_READING, current)
             for city in collection.cities:
@@ -515,13 +515,21 @@ class StatusCollector:
             for city in collection.cities:
                 city.site = sites.get(city.slug, {"available": False, "ok": False})
             desk = self._desk()
-            backups = self._backups_panel.wait(deadline) or self._no_backups(STILL_READING)
-            machine = self._machine_panel.wait(deadline) or {
+            backups_read = self._backups_panel.wait(deadline)
+            backups = backups_read or self._no_backups(STILL_READING)
+            machine_read = self._machine_panel.wait(deadline)
+            machine = machine_read or {
                 "available": False,
                 "sampled_at": current.isoformat(),
                 "error": STILL_READING,
             }
-            audience = self._audience(collection, current)
+            values = (tasks_read, cities_read, backups_read, machine_read)
+            self._unread = [
+                panel.name
+                for panel, value in zip(self._watched(), values, strict=True)
+                if value is None
+            ]
+            audience = self._audience(cities_read, current)
 
             model_usage: dict[str, Any]
             try:
@@ -552,11 +560,11 @@ class StatusCollector:
                     desk=desk,
                     tasks_available=tasks_ok,
                     now=current,
-                    unread=[panel.name for panel in self._watched() if panel.value is None],
+                    unread=self._unread,
                     stale=[
                         panel.name
                         for panel in self._watched()
-                        if panel.value is not None and panel.stale
+                        if panel.stale and panel.name not in self._unread
                     ],
                 )
                 problems_available = True
@@ -681,7 +689,7 @@ class StatusCollector:
             self._refresh_quietly()
 
     def _pause(self) -> float:
-        if any(panel.value is None for panel in self._watched()):
+        if self._unread:
             return min(FIRST_READ_RETRY_SECONDS, self.refresh_seconds)
         return self.refresh_seconds
 

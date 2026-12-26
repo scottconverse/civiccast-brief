@@ -393,3 +393,65 @@ def test_slow_city_folders_show_as_still_being_read_with_no_false_problems(
     collector.panel_wait_seconds = 20
     data = collector.refresh()
     assert {city["error"] for city in data["cities"]} == {"run folder not found"}
+
+
+def test_a_panel_that_is_read_a_moment_too_late_is_still_being_read(tmp_path: Path) -> None:
+    """The snapshot holds what the wait gave; a value that comes during the rest of the refresh
+    must not turn "still being read" into "unavailable"."""
+    late = threading.Event()
+
+    def backups() -> dict[str, Any]:
+        assert late.wait(20)
+        return {"available": True, "last_result": {"status": "OK"}, "age_hours": 1.0}
+
+    collector = _panel_collector(tmp_path, _backup_reader=backups)
+    collector.panel_wait_seconds = 0.5
+
+    def audience(_: Any) -> dict[str, Any]:
+        late.set()
+        thread = collector._backups_panel._thread  # pyright: ignore[reportPrivateUsage]
+        assert thread is not None
+        thread.join(20)
+        return not_connected()
+
+    collector._audience_reader = audience  # pyright: ignore[reportPrivateUsage]
+    data = collector.refresh()
+
+    messages = [problem["message"] for problem in data["problems"]]
+    assert data["backups"]["error"] == "Still being read"
+    assert "Still being read: backups" in messages
+    assert "Backup unavailable" not in messages
+    assert collector._pause() == 5.0  # pyright: ignore[reportPrivateUsage]
+
+
+def test_cities_read_a_moment_too_late_get_no_audience_numbers_yet(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from civiccast_brief.status import collector as collector_mod
+
+    late = threading.Event()
+    real = collector_mod.cities_collector.collect_cities
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        assert late.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(collector_mod.cities_collector, "collect_cities", slow)
+    collector = _panel_collector(tmp_path)
+    collector.panel_wait_seconds = 0.5
+
+    def desk(url: str) -> dict[str, Any]:
+        late.set()
+        thread = collector._cities_panel._thread  # pyright: ignore[reportPrivateUsage]
+        assert thread is not None
+        thread.join(20)
+        return {"ok": True}
+
+    asked: list[Any] = []
+    collector.desk_probe = desk
+    collector._audience_reader = asked.append  # pyright: ignore[reportPrivateUsage]
+    data = collector.refresh()
+
+    assert "Still being read: cities" in [p["message"] for p in data["problems"]]
+    assert not any(p["city"] for p in data["problems"])
+    assert asked == [], "the empty city list is not asked about, nor remembered for five minutes"
