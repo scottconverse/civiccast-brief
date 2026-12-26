@@ -717,3 +717,22 @@ def test_a_kill_that_is_being_worked_on_is_no_problem(
     _kill_on_a_live_site(folder, state, minutes_ago=0.5 if station == "just pressed" else 60)
     _station(folder, pid=os.getpid() if station == "running" else None, queued=station == "queued")
     assert _problems(collect_cities(tmp_path, now=NOW, cities=("erie",))) == []
+
+
+def test_a_recording_with_less_sound_than_its_length_is_amber_and_the_run_stays_ok(
+    tmp_path: Path,
+) -> None:
+    text = (
+        "[m] audio: the source states no length, so it could not be checked that the recording "
+        "is whole\n"
+        "2026-12-15 City Council: AUDIO PROBLEM: 30 min of sound for a recording of 60 min\n"
+        "2026-12-20T06:10:00 weekly run exit code 0\n"
+    )
+    _install_log(tmp_path, "erie", "2026-12-20_0600.log", text)
+    collection = collect_cities(tmp_path, now=NOW, cities=("erie",))
+    [problem] = _problems(collection)
+    last_run = collection.cities[0].last_run
+    assert last_run is not None and last_run["status"] == "ok"
+    assert (problem.severity, problem.source) == ("amber", "run")
+    assert problem.message == "Erie: 1 recording has less sound than its length - Dec 20"
+    assert problem.reason == "2026-12-15 City Council: 30 min of sound for a recording of 60 min"

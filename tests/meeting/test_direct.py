@@ -359,7 +359,25 @@ def test_a_complete_recording_with_less_sound_than_picture_is_kept_and_reported(
     assert _fetch_audio(tmp_path, monkeypatch, got_s=1800, said=said, track=track).exists()
     said_line = capsys.readouterr().out
     assert "30 min of sound for a recording of 60 min" in said_line and "meeting-9" in said_line
-    assert [p.name for p in tmp_path.iterdir()] == ["meeting-9.wav"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["meeting-9.short.txt", "meeting-9.wav"]
+
+
+@pytest.mark.parametrize("folder", ["raw/audio", "audio"])
+def test_what_was_short_is_there_for_the_report_until_the_recording_comes_whole(
+    tmp_path, monkeypatch, folder
+):
+    work = tmp_path / folder
+    _fetch_audio(work, monkeypatch, got_s=1800, said=HOUR)
+    [line] = direct.short_recordings(tmp_path)
+    assert line.startswith("30 min of sound for a recording of 60 min")
+    (work / "meeting-9.wav").unlink()
+    _fetch_audio(work, monkeypatch, got_s=3600, said=HOUR)
+    assert direct.short_recordings(tmp_path) == []
+
+
+def test_a_recording_with_no_stated_length_is_in_the_log_only(tmp_path, monkeypatch):
+    _fetch_audio(tmp_path / "audio", monkeypatch, got_s=1800, said=b"")
+    assert direct.short_recordings(tmp_path) == []
 
 
 def test_a_short_download_that_the_second_try_completes_is_the_second_one(tmp_path, monkeypatch):

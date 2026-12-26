@@ -642,20 +642,32 @@ def build_problems(
                 )
             )
         for field, one, many in (
-            ("partial_problems", "part of its sources", "parts of its sources"),
-            ("document_problems", "meeting document", "meeting documents"),
+            (
+                "partial_problems",
+                "part of its sources could not be read",
+                "parts of its sources could not be read",
+            ),
+            (
+                "document_problems",
+                "meeting document could not be fetched",
+                "meeting documents could not be fetched",
+            ),
+            (
+                "audio_problems",
+                "recording has less sound than its length",
+                "recordings have less sound than their length",
+            ),
         ):
             missed = _string_list(last_run.get(field))
             if not missed:
                 continue
-            verb = "fetched" if field == "document_problems" else "read"
             day = _day_label(last_run.get("started_at"))
             problems.append(
                 Problem(
                     "amber",
                     54,
                     f"{city.name}: {len(missed)} {one if len(missed) == 1 else many}"
-                    f" could not be {verb}" + (f" - {day}" if day else ""),
+                    + (f" - {day}" if day else ""),
                     "run",
                     city.slug,
                     reason=_clip(missed[0]),

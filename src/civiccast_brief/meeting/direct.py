@@ -55,6 +55,8 @@ _LENGTH_GUESSED = b"Estimating duration from bitrate"
 _READ_ERROR_RE = re.compile(rb"Stream ends prematurely|: partial file|Failed to open segment")
 #: How far into the recording it had come, on its last line.
 _REACHED_RE = re.compile(rb"\btime=(\d+):(\d\d):(\d\d(?:\.\d+)?)")
+#: The file beside the audio that says how it is short of the recording's length.
+SHORT_NOTE = ".short.txt"
 #: Two tries that end this near each other ended at the same place.
 SAME_S = 2.0
 #: Fetches the recording once more, to the path given; returns what ffmpeg said.
@@ -309,8 +311,9 @@ def _ends_early_at_the_source(got: float, stated: float, said: bytes, sound: flo
 
 def _whole(
     part: Path, said: bytes, meeting_id: str, sound: Callable[[], float | None], again: Fetch
-) -> None:
-    """Raise when ``part`` is only the start of the recording. ffmpeg ends with exit code 0 when
+) -> str:
+    """Raise when ``part`` is only the start of the recording. Returns how a complete one is short
+    of its stated length, or "". ffmpeg ends with exit code 0 when
     the connection drops, so what it got is measured.
 
     Being short is not enough: a complete recording can have less sound than its stated length.
@@ -329,9 +332,9 @@ def _whole(
             f"[{meeting_id}] audio: the source states no length, so it could not be checked "
             "that the recording is whole"
         )
-        return
+        return ""
     if not _is_short(got, stated):
-        return
+        return ""
     if not broken and not _ends_early_at_the_source(got, stated, said, sound()):
         other = part.with_suffix(".again.wav")
         try:
@@ -339,7 +342,7 @@ def _whole(
             second = _wav_seconds(other)
             if second is not None and not _is_short(second, stated):
                 other.replace(part)
-                return
+                return ""
             broken = broken or second is None or abs(second - got) > SAME_S
         finally:
             other.unlink(missing_ok=True)
@@ -348,10 +351,19 @@ def _whole(
             f"the recording of {meeting_id} is not whole: only {got / 60:.0f} min of its "
             f"{stated / 60:.0f} min arrived"
         )
-    print(
-        f"[{meeting_id}] audio: {got / 60:.0f} min of sound for a recording of "
-        f"{stated / 60:.0f} min; the source has no more, so it is used as it is"
+    short = (
+        f"{got / 60:.0f} min of sound for a recording of {stated / 60:.0f} min; the source has "
+        "no more, so it is used as it is"
     )
+    print(f"[{meeting_id}] audio: {short}")
+    return short
+
+
+def short_recordings(folder: Path) -> list[str]:
+    """What :func:`fetch_audio` noted, for a meeting folder's report, about a recording with less
+    sound than its length. The audio is fetched to transcribe it, to label voices, or both."""
+    notes = [*folder.glob(f"raw/audio/*{SHORT_NOTE}"), *folder.glob(f"audio/*{SHORT_NOTE}")]
+    return list(dict.fromkeys(note.read_text(encoding="utf-8") for note in notes))
 
 
 def _download(media_url: str, part: Path, meeting_id: str, ffmpeg: str) -> bytes:
@@ -400,7 +412,7 @@ def fetch_audio(media_url: str, work_dir: Path, meeting_id: str, *, ffmpeg: str 
     part = wav.with_suffix(".part.wav")
     said = _download(media_url, part, meeting_id, ffmpeg)
     try:
-        _whole(
+        short = _whole(
             part,
             said,
             meeting_id,
@@ -410,5 +422,10 @@ def fetch_audio(media_url: str, work_dir: Path, meeting_id: str, *, ffmpeg: str 
     except DirectError:
         part.unlink()
         raise
+    note = work_dir / f"{meeting_id}{SHORT_NOTE}"
+    if short:
+        note.write_text(short, encoding="utf-8")
+    else:
+        note.unlink(missing_ok=True)
     part.replace(wav)
     return wav

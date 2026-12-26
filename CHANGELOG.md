@@ -33,7 +33,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - A recording that is transcribed here is measured against the length its media states. One that is
   more than a minute and more than 5% short is refused when there were read errors or a second try
   ends somewhere else; the meeting is reported as failed and the next run fetches it again. A
-  complete recording with less sound than picture is used, and the log says so. When the media states no length, the log says so and the run goes on.
+  complete recording with less sound than picture is used; that is an `AUDIO PROBLEM` line in the
+  report and amber on the status page. When the media states no length, the log says so and the run goes on.
 
 ### Story checking
 

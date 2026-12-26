@@ -554,6 +554,7 @@ def _log_summary(folder: Path, city: str, now: datetime, cache: LogCache) -> dic
             "source_problems": list(newest.source_problems),
             "partial_problems": list(newest.partial_problems),
             "document_problems": list(newest.document_problems),
+            "audio_problems": list(newest.audio_problems),
             "traceback": newest.traceback,
             "log": str(newest.path or ""),
         }
