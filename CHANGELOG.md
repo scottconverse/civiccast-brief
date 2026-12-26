@@ -16,6 +16,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - A listed packet, agenda or minutes that could not be fetched is a `DOCUMENT PROBLEM` line in the
   run's report, also when the meeting failed, and an amber problem on the status page. The meeting
   still runs on what there is. A document that came but has no text to read stays a note.
+- A site build that stops part way can no longer be deployed. The build removes the home page first
+  and writes it last, and every deploy looks for the home page.
 - A Granicus or Cablecast page cut off on the way is reported as that page not fetched, and a cut-off
   Cablecast caption part is asked for again. A cut-off thumbnail is not kept as a story's picture.
 - A recording that is transcribed here is measured against the length its media states. One that is

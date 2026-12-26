@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from site_support import BASE_URL, FIXTURES, NOW
 
+from civiccast_brief.site import build as site_build
 from civiccast_brief.site.build import MARKER, build_site
 from civiccast_brief.site.urls import Urls
 
@@ -191,3 +192,32 @@ def test_a_page_of_many_meetings_prints_each_with_its_own_fixes(tmp_path: Path) 
         assert "Council Member Shaw casts" not in page, rel
         assert "Resident Bob Shaw asks" in page, rel
         assert "Resident Bob Shah" not in page, rel
+
+
+@pytest.mark.parametrize("stops_at", ["clear", "page", "feed", "publisher"])
+def test_an_interrupted_build_leaves_no_home_page_to_deploy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stops_at: str
+) -> None:
+    """Every deploy asks whether index.html is there, so it must be there only on a whole site."""
+    out = tmp_path / "site"
+    build_site(FIXTURES, out, BASE_URL, now=NOW)
+
+    def stop(*_: object, **__: object) -> None:
+        raise KeyboardInterrupt
+
+    if stops_at == "clear":
+        monkeypatch.setattr(site_build.shutil, "rmtree", stop)
+    elif stops_at == "page":
+        pages = iter(["<html>the first page</html>"])  # the second has none to give
+        monkeypatch.setattr(site_build, "render", lambda *_: next(pages, None) or stop())
+    elif stops_at == "feed":
+        monkeypatch.setattr(site_build, "build_feed", stop)
+    else:
+        monkeypatch.setattr(site_build.publisher.PublisherPages, "export", stop)
+    with pytest.raises(KeyboardInterrupt):
+        build_site(FIXTURES, out, BASE_URL, now=NOW)
+
+    assert not (out / "index.html").exists()
+    monkeypatch.undo()
+    build_site(FIXTURES, out, BASE_URL, now=NOW)
+    assert (out / "index.html").is_file()
