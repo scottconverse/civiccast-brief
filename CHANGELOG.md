@@ -255,6 +255,9 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   the source says "ordinance", a street or project the source's topic names ("At Seward", "the
   Bikeway design"), or a date the captions ran together ("31527" for March 15, 2027). It also stops
   accepting a wrong name whose first letter alone differs ("Seaver" for "Weaver").
+- The manual, README and product page now describe the desk as it is (Today, Held, Killed,
+  Published, Cities), say that the default writing model needs an Ollama account, and name the folder
+  the one-line install uses.
 
 ## 1.1.1 — 2026-12-07
 

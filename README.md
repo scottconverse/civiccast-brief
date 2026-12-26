@@ -60,9 +60,10 @@ powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/sco
 ```
 
 It installs the program and the tools it runs, then says what is still missing (Chrome, Ollama).
-Then run `.\desk.cmd` and follow [Set up a city](docs/set-up-a-city.md). You need Google Chrome,
-Ollama for the default writing model, and Claude Code signed in to a Claude subscription for the
-weekly story writer. The audio runs on Gemini TTS (a Google API key) or LFM3 through llama.cpp on
+Then run `%LOCALAPPDATA%\CivicCastBrief\app\desk.cmd` (or `desk.cmd` in your own copy of the code)
+and follow [Set up a city](docs/set-up-a-city.md). You need Google Chrome; Ollama, signed in to an
+Ollama account, for the default writing model; and Claude Code, signed in to a Claude subscription,
+for the weekly story writer. The audio runs on Gemini TTS (a Google API key) or LFM3 through llama.cpp on
 the PC; an NVIDIA GPU is needed only for the optional Dia2 and Chatterbox engines.
 
 ## Documentation

@@ -361,7 +361,8 @@
           <b>You need</b>
           <ul>
             <li>Windows 11 and Google Chrome</li>
-            <li>Ollama, or a Claude subscription, for writing</li>
+            <li>Ollama, signed in to an Ollama account, for the default writing model, which runs in Ollama's cloud</li>
+            <li>Claude Code, signed in to a Claude subscription, for the weekly stories and City Council</li>
             <li>A Gemini API key, or the local LFM3 model, for audio; Gemini sends the script to Google</li>
             <li>An NVIDIA GPU only if you choose the Dia2 voice engine</li>
           </ul>
@@ -374,7 +375,7 @@
 <span class="p">&gt; </span>powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/scottconverse/civiccast-brief/main/install.ps1 | iex"
 
 <span class="c"># 2. Open the editor desk</span>
-<span class="p">&gt; </span>.\desk.cmd
+<span class="p">&gt; </span>&amp; "$env:LOCALAPPDATA\CivicCastBrief\app\desk.cmd"
 
 <span class="c"># 4. Run the week for your city</span>
 <span class="p">&gt; </span>python -m civiccast_brief.weekly run --city cities/yourcity `
