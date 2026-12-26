@@ -96,6 +96,18 @@ def test_one_sign_in_covers_every_city(hub_app):
             assert "Items" in page.text
 
 
+def test_a_city_s_form_with_no_length_is_counted_as_it_arrives(hub_app):
+    """The city's desk reads the form, behind the hub's guard and its own."""
+    app, _, _ = hub_app
+    with anon(app) as client:
+        sign_up(client)
+        pieces = (b"a=" + b"a" * 99_997 + b"&" for _ in range(30))
+        kind = {"Content-Type": "application/x-www-form-urlencoded"}
+        reply = client.post("/c/alpha/sign-out", content=pieces, headers=kind)
+        assert (reply.status_code, reply.text) == (413, "The form is too large.\n")
+        assert client.get("/c/alpha/").status_code == 200
+
+
 def test_each_city_shows_only_its_own_items(hub_app):
     app, _, _ = hub_app
     with anon(app) as client:

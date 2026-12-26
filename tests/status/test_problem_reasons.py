@@ -341,7 +341,7 @@ def test_api_problems_carry_reason_evidence_and_log(tmp_path: Path) -> None:
         clock=lambda: NOW,
     )
     app = create_app(config, start_collector=False, collector=collector)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1:8770") as client:
         response = client.get("/api/status")
 
     assert response.status_code == 200

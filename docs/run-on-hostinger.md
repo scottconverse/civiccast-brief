@@ -100,6 +100,7 @@ After=network-online.target
 User=YOU
 WorkingDirectory=/home/YOU/station
 EnvironmentFile=/home/YOU/station/worker.env
+Environment=CIVICCAST_DESK_HOSTS=desk.example.org
 ExecStart=/home/YOU/civiccast-brief/.venv/bin/python -m civiccast_brief.station serve --config /home/YOU/station/station.json
 Restart=on-failure
 
@@ -117,6 +118,9 @@ journalctl -u civiccast-station -f
 
 The station listens on `127.0.0.1:8765` only. The web server in front of it is what the internet
 reaches.
+
+`CIVICCAST_DESK_HOSTS` is the desk's public name, or several with commas. The desk refuses a request
+that names any other host.
 
 ### 5. The web server in front
 

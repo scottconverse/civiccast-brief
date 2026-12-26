@@ -10,11 +10,12 @@ from pathlib import Path
 from typing import Any, Final, Protocol, cast
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.middleware.base import RequestResponseEndpoint
 
+from civiccast_brief.hosts import LOOPBACK_HOSTS, REFUSAL, host_allowed
 from civiccast_brief.status.collector import StatusCollector, StatusConfig
 
 BIND_HOST: Final = "127.0.0.1"
@@ -105,11 +106,16 @@ def create_app(
     *,
     start_collector: bool = True,
     collector: StatusSource | None = None,
+    host: str = BIND_HOST,
 ) -> FastAPI:
     """Build the dashboard app.
 
     In production the collector refreshes in a background thread. Tests and local render
     checks can pass ``start_collector=False`` for one synchronous, isolated refresh.
+
+    ``host`` is the address the page is served on. On this computer's own address only the names
+    in ``hosts.py`` are answered. A page put on the network with ``--host`` answers to any name,
+    because its owner opened it to that network and other computers reach it by names of their own.
     """
     status_collector = collector if collector is not None else StatusCollector(config)
     if not start_collector:
@@ -139,10 +145,11 @@ def create_app(
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="status-static")
 
     @app.middleware("http")
-    async def add_security_headers(
-        request: Request, call_next: RequestResponseEndpoint
-    ) -> Response:
-        response = await call_next(request)
+    async def guard(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        if host in LOOPBACK_HOSTS and not host_allowed(request.headers.get("host", "")):
+            response: Response = PlainTextResponse(REFUSAL, status_code=400)
+        else:
+            response = await call_next(request)
         for name, value in SECURITY_HEADERS.items():
             response.headers[name] = value
         return response
@@ -176,7 +183,7 @@ def serve(config: StatusConfig, *, host: str = BIND_HOST, port: int = DEFAULT_PO
     """Run the dashboard on the local machine until interrupted."""
     import uvicorn
 
-    app = create_app(config)
+    app = create_app(config, host=host)
     # No console logging config: under pythonw.exe (the logon task) sys.stdout is None and
     # uvicorn's default formatter would fail on stdout.isatty() before the server starts.
     uvicorn.run(app, host=host, port=port, log_level="warning", log_config=None)

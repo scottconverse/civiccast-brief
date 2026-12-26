@@ -11,6 +11,7 @@ import io
 import logging
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Final
@@ -192,14 +193,23 @@ def _docx_text(content: bytes, url: str) -> str:
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             info = archive.getinfo("word/document.xml")
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                # Word writes no other kind, and zipfile unpacks the others whole in one step.
+                raise FetchError(f"{url} is a Word file packed in a way that is not read")
             if info.file_size > DOCX_BYTES:
                 raise FetchError(f"{url} is a Word file too large to read")
-            body = archive.read(info).decode("utf-8", errors="replace")
-    except (zipfile.BadZipFile, KeyError) as exc:
+            # That size may be false, so what is unpacked is counted too.
+            with archive.open(info) as part:
+                body = part.read(DOCX_BYTES + 1)
+    except FetchError:
+        raise  # it is a RuntimeError too, which zipfile raises for an encrypted part
+    except (zipfile.BadZipFile, zlib.error, KeyError, EOFError, RuntimeError) as exc:
         raise FetchError(f"{url} is not a Word file that could be read: {exc}") from exc
+    if len(body) > DOCX_BYTES:
+        raise FetchError(f"{url} is a Word file too large to read")
     return "\n".join(
         html.unescape("".join(_RUN_TEXT.findall(paragraph)))
-        for paragraph in _PARAGRAPH.findall(body)
+        for paragraph in _PARAGRAPH.findall(body.decode("utf-8", errors="replace"))
     )
 
 
