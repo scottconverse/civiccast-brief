@@ -25,28 +25,27 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from civiccast_brief.claude_lock import claude_turn
 from civiccast_brief.models import (
-    DEEPSEEK_NO_MCP_ARGS,
+    NO_MCP_ARGS,
+    SIGN_IN_TOKEN,
     ModelCallError,
+    agent_env,
     backup_reason,
-    child_env,
     claude_skipped,
     deepseek_child_env,
     error_text,
     log_fallback,
     note_usage_limit,
+    run_claude,
 )
 from civiccast_brief.script import llm
 from civiccast_brief.script.recap import Recap, seconds_of
-from civiccast_brief.speech.windows_process import hidden_process_kwargs
 
 #: The files a usable skill folder must hold.
 REQUIRED_FILES = ("SKILL.md", "scripts/audit.py")
@@ -113,14 +112,14 @@ def _sha256(path: Path) -> str:
 
 
 def skill_pin_ok(directory: Path | None = None) -> bool:
-    """True when the vendored files are the ones PIN.json lists."""
+    """True when PIN.json lists every file a run uses and each one is as it says."""
     base = directory or skill_dir()
     try:
         pin = json.loads((base / "PIN.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     files = pin.get("files") or {}
-    return all(
+    return set(REQUIRED_FILES) <= set(files) and all(
         (base / name).is_file() and _sha256(base / name) == digest for name, digest in files.items()
     )
 
@@ -155,6 +154,28 @@ def format_transcript(title: str, date: str, media: str, segments: Sequence[Tran
     )
 
 
+def _tool_lines() -> list[str]:
+    """What the writer can do under the lock, so it does not lose time on what is refused."""
+    return [
+        "## Your tools",
+        (
+            "- You can read, search, write and edit files in your working folder with your file "
+            "tools. SKILL.md and the scripts folder are read-only."
+        ),
+        (
+            f"- The only program you can run is the audit script, exactly as: {AUDIT_COMMAND} "
+            "(you may add > audit-final.txt; if that is refused, save the output with Write)."
+        ),
+        (
+            "- You cannot run scripts of your own, any other program, or anything on the web. A "
+            "refused call stays refused: do not try it another way. Do not write helper scripts. "
+            "Do not change folder: the audit script runs only from your working folder. "
+            "Read a long file in parts and write a long file with Write, then Edit."
+        ),
+        "",
+    ]
+
+
 def assignment_prompt(input: dict[str, str]) -> str:
     """The assignment handed to the agent. The skill is the only rule set."""
     return "\n".join(
@@ -187,11 +208,8 @@ def assignment_prompt(input: dict[str, str]) -> str:
                 "step in SKILL.md. Everything you may use is in this folder. Write only what the "
                 "supplied material supports, and say in the EDITOR FILE what it does not show."
             ),
-            (
-                "- The audit script is at scripts/audit.py. Run it with: python scripts/audit.py "
-                "story.txt --meeting"
-            ),
             "",
+            *_tool_lines(),
             "## Output",
             (
                 "- Write the full deliverable (both blocks, exactly as the skill lays them out) "
@@ -255,12 +273,52 @@ def roster_text(roster: Any, path: str = "") -> str:
 AgentRunner = Callable[[str, Path, str, int], tuple[int, str, str]]
 
 
-def _agent_command(model: str, *, deepseek: bool) -> list[str]:
-    args = [
+#: The one command the writer may run, word for word. A pattern such as ``audit.py *`` would let it
+#: name any file on the disk as the draft and read the script's findings about it.
+AUDIT_COMMAND = "python scripts/audit.py story.txt --meeting"
+#: The writer's tools. A Windows PC without Git Bash has only PowerShell.
+SHELLS = ("Bash", "PowerShell")
+AGENT_TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", *SHELLS)
+#: ``Edit`` rules cover every tool that writes a file, and a command's ``>`` too.
+AGENT_ALLOWED = ("Edit(./**)", *(f"{shell}({AUDIT_COMMAND})" for shell in SHELLS))
+#: The check script is run, so a writer that could change it could run anything.
+#: The CLI runs read-only git without a rule, and when the run folder is inside a checkout, git
+#: shows every file of it. Other ways to call git (``git.exe``, a full path) match no rule.
+AGENT_DENIED = (
+    "Edit(./scripts/**)",
+    "Edit(./SKILL.md)",
+    *(f"{shell}(git *)" for shell in SHELLS),
+    "WebFetch",
+    "WebSearch",
+    "mcp__*",
+)
+
+
+def _agent_command(model: str) -> list[str]:
+    """The CLI arguments that lock the writer in its run folder.
+
+    The meeting text it reads comes from the internet, so words in it could try to steer it.
+    ``--restricted`` keeps the file tools in the folder and ignores the owner's own settings;
+    ``--permission-prompts none`` refuses what no rule allows, since nobody is there to answer.
+    ``dontAsk`` would do that too, but the CLI goes back to its default mode when ``agent_env``
+    tells it to keep credentials from commands. Without a rule the CLI still runs commands it
+    counts as read-only, some of which describe this PC (``tasklist``, ``ipconfig /all``)."""
+    return [
         "-p",
-        "--dangerously-skip-permissions",
+        "--restricted",
         "--permission-mode",
-        "bypassPermissions",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+        "--tools",
+        ",".join(AGENT_TOOLS),
+        "--allowedTools",
+        *AGENT_ALLOWED,
+        "--disallowedTools",
+        *AGENT_DENIED,
+        *NO_MCP_ARGS,
+        "--disable-slash-commands",
+        "--no-chrome",
         "--no-session-persistence",
         "--settings",
         json.dumps(
@@ -277,48 +335,15 @@ def _agent_command(model: str, *, deepseek: bool) -> list[str]:
         "--output-format",
         "json",
     ]
-    if deepseek:
-        args += list(DEEPSEEK_NO_MCP_ARGS)
-    return args
-
-
-def _run_agent(
-    prompt: str,
-    work_dir: Path,
-    model: str,
-    timeout_s: int,
-    env: Mapping[str, str],
-    *,
-    deepseek: bool,
-) -> tuple[int, str, str]:
-    program = shutil.which("claude")
-    if program is None:
-        raise ModelCallError("'claude' is not on PATH; install Claude Code and sign in")
-    args = [program, *_agent_command(model, deepseek=deepseek)]
-    with claude_turn():
-        done = subprocess.run(
-            args,
-            input=prompt,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=dict(env),
-            cwd=str(work_dir),
-            timeout=timeout_s,
-            check=False,
-            **hidden_process_kwargs(),
-        )
-    return done.returncode, done.stdout, done.stderr
 
 
 def claude_agent(prompt: str, work_dir: Path, model: str, timeout_s: int) -> tuple[int, str, str]:
     """``claude -p`` with tools, in the run folder, on the owner's subscription.
 
-    The child gets no ``ANTHROPIC_API_KEY`` or ``ANTHROPIC_AUTH_TOKEN``, so it can
-    never bill an API key. Permission bypass is explicit, as TownReporter's agent
-    run does; the folder is the only place the assignment lets it work.
+    The child gets only the variables ``agent_env`` lists, so no API key or other
+    secret of this PC reaches it. ``_agent_command`` keeps it in the folder.
     """
-    return _run_agent(prompt, work_dir, model, timeout_s, child_env(), deepseek=False)
+    return run_claude(_agent_command(model), prompt, agent_env(), work_dir, timeout_s)
 
 
 def claude_agent_deepseek(
@@ -327,9 +352,12 @@ def claude_agent_deepseek(
     """The same agent run, with the CLI pointed at local Ollama's DeepSeek.
 
     Used only when Claude reports a usage limit or is signed out: same folder, same prompt,
-    same tools. No MCP servers and no API key, as TownReporter's DeepSeek agent run.
+    same lock. It has no use for the Claude sign-in token, so it does not get it.
     """
-    return _run_agent(prompt, work_dir, model, timeout_s, deepseek_child_env(), deepseek=True)
+    env = agent_env()
+    env.pop(SIGN_IN_TOKEN, None)
+    env = deepseek_child_env(env)
+    return run_claude(_agent_command(model), prompt, env, work_dir, timeout_s)
 
 
 @dataclass(frozen=True)
@@ -840,6 +868,7 @@ def brief_assignment_prompt(input: dict[str, str], brief: str) -> str:
             ),
             "- No interviews and no quotes from people: the documents have no spoken words.",
             "",
+            *_tool_lines(),
             "## Output",
             (
                 "- Write the full deliverable (both blocks, exactly as the skill lays them out) "
@@ -881,6 +910,17 @@ def _failure_reason(out: str, err: str) -> str:
         return (err or out).strip()[-300:]
 
 
+def _lay_out(directory: Path, folder: Path) -> None:
+    """Put the skill's own files in the run folder, in place of an earlier run's."""
+    scripts = folder / "scripts"
+    # Python looks for modules beside the script first, so nothing an earlier run left stays there.
+    if scripts.exists():
+        shutil.rmtree(scripts)
+    scripts.mkdir(parents=True)
+    for name in REQUIRED_FILES:
+        shutil.copyfile(directory / name, folder / name)
+
+
 def run_skill(
     *,
     folder: Path,
@@ -905,10 +945,24 @@ def run_skill(
     missing = skill_missing(directory)
     if missing:
         return SkillRun(False, folder, error=f"the skill folder is missing {', '.join(missing)}")
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "scripts").mkdir(exist_ok=True)
-    for name in REQUIRED_FILES:
-        shutil.copyfile(directory / name, folder / name)
+    if not skill_pin_ok(directory):
+        # The writer follows SKILL.md and runs audit.py, so neither may change unnoticed.
+        return SkillRun(
+            False,
+            folder,
+            error=(
+                f"the story writer was not started: the skill files in {directory} are not the "
+                "ones PIN.json lists. Restore that folder from the release"
+            ),
+        )
+    try:
+        _lay_out(directory, folder)
+    except OSError as exc:
+        return SkillRun(
+            False,
+            folder,
+            error=f"the story writer was not started: {folder} could not be made ready: {exc}",
+        )
     transcript = "" if brief else format_transcript(title, date, media, segments)
     (folder / "transcript.txt").write_text(transcript, encoding="utf-8", newline="\n")
     (folder / "documents.txt").write_text(documents, encoding="utf-8", newline="\n")
@@ -953,12 +1007,12 @@ def run_skill(
             used_fallback = True
         else:
             code, out, err = run(prompt, folder, model, timeout_s)
-    except (OSError, subprocess.SubprocessError, ModelCallError) as exc:
+    except (OSError, ModelCallError) as exc:
         return SkillRun(
             False,
             folder,
             error=(
-                f"the writer could not start: {exc}"
+                f"the writer failed: {exc}"
                 f"{f'; Claude said (reason={why}): {claude_reason}' if claude_reason else ''}"
             ),
         )
@@ -974,12 +1028,12 @@ def run_skill(
             story_path.unlink(missing_ok=True)
             try:
                 code, out, err = fallback(prompt, folder, llm.DEFAULT_MODEL, timeout_s)
-            except (OSError, subprocess.SubprocessError, ModelCallError) as exc:
+            except (OSError, ModelCallError) as exc:
                 return SkillRun(
                     False,
                     folder,
                     error=(
-                        f"the writer could not start: {exc}"
+                        f"the writer failed: {exc}"
                         f"{f'; Claude said (reason={why}): {claude_reason}' if claude_reason else ''}"
                     ),
                 )

@@ -53,7 +53,7 @@ from civiccast_brief.meeting.speakers import (
     split_turns,
 )
 from civiccast_brief.meeting.verify import TranscriptIndex, verify
-from civiccast_brief.models import ModelCallError
+from civiccast_brief.models import ModelCallError, ModelCallTimeout
 from civiccast_brief.script import llm
 from civiccast_brief.script.recap import (
     DEFAULT_VIDEO_PLACE,
@@ -587,6 +587,9 @@ def _drafts(
             draft: WindowDraft = draft_window(call, prompt, window.index)
         except llm.ModelUnreachable:
             # No server answered. That is not an incomplete draft to retry later: name it.
+            raise
+        except ModelCallTimeout:
+            # The next window would most likely hang as long. The windows done so far are saved.
             raise
         except (llm.ModelError, ModelCallError, OSError) as exc:
             message = str(exc)

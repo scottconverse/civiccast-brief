@@ -325,8 +325,8 @@ def test_episode_audio_must_be_a_type_the_directories_play(episodes_dir: Path) -
     data = json.loads(path.read_text(encoding="utf-8"))
     data["audio"]["type"] = "audio/ogg"
     path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(InputError, match=r"audio.type must be one of audio/mpeg, audio/x-m4a"):
-        load_site_input(episodes_dir)
+    why = dict(load_site_input(episodes_dir).excluded)[f"episodes/{path.name}"]
+    assert "audio.type must be one of audio/mpeg, audio/x-m4a" in why
 
 
 def test_jpeg_size_is_read_past_other_segments() -> None:

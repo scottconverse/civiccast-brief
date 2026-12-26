@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+
+import pytest
+
 from civiccast_brief.article import skill
+from civiccast_brief.script import llm
 from civiccast_brief.script.recap import Claim, Recap
 
 STORY = """Superior adopts the 2024 International Fire Code
@@ -162,3 +168,139 @@ def test_documents_text_labels_every_page() -> None:
     )
     assert "=== minutes, page 3 ===" in text
     assert "https://example.test/m.pdf" in text
+
+
+# ----- the writer's lock ------------------------------------------------------------------------
+
+
+def _values(command: list[str], flag: str) -> list[str]:
+    """What follows a flag, up to the next one."""
+    rest = command[command.index(flag) + 1 :]
+    return rest[: next((i for i, part in enumerate(rest) if part.startswith("--")), len(rest))]
+
+
+def test_the_writer_runs_locked_and_never_waits_for_an_answer() -> None:
+    command = skill._agent_command("claude-opus-5-5")
+    assert not any("bypass" in part or "dangerously" in part for part in command)
+    assert "--restricted" in command
+    assert _values(command, "--permission-mode") == ["dontAsk"]
+    assert _values(command, "--permission-prompts") == ["none"]
+    [tools] = _values(command, "--tools")
+    assert set(tools.split(",")) == {"Read", "Write", "Edit", "Glob", "Grep", "Bash", "PowerShell"}
+
+
+def test_the_writer_may_run_the_check_script_only_and_not_change_it() -> None:
+    command = skill._agent_command("claude-opus-5-5")
+    script = "python scripts/audit.py story.txt --meeting"
+    assert _values(command, "--allowedTools") == [
+        "Edit(./**)", f"Bash({script})", f"PowerShell({script})",
+    ]  # fmt: skip
+    denied = _values(command, "--disallowedTools")
+    assert {"Edit(./scripts/**)", "Edit(./SKILL.md)", "WebFetch", "WebSearch"} <= set(denied)
+    # The CLI runs read-only git without a rule, and git shows any file of a checkout.
+    assert {"Bash(git *)", "PowerShell(git *)"} <= set(denied)
+
+
+def _started(monkeypatch, agent, tmp_path) -> tuple[list[str], dict[str, str]]:
+    """The arguments and environment one of the two agents gives its child."""
+    seen: list = []
+
+    def run(args, prompt, env, work_dir, timeout_s):
+        seen.extend([args, dict(env)])
+        return 0, "", ""
+
+    monkeypatch.setattr(skill, "run_claude", run)
+    agent("PROMPT", tmp_path, "a-model", 60)
+    return seen[0], seen[1]
+
+
+@pytest.mark.parametrize("agent", [skill.claude_agent, skill.claude_agent_deepseek])
+def test_both_writers_get_no_mcp_server_and_none_of_this_pc_s_secrets(monkeypatch, tmp_path, agent):
+    for name in ("AWS_SECRET_ACCESS_KEY", "GEMINI_API_KEY", "GH_TOKEN", "PYTHONPATH", "NEW_THING"):
+        monkeypatch.setenv(name, "secret-value")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "secret-value")
+    command, env = _started(monkeypatch, agent, tmp_path)
+    assert "secret-value" not in env.values()
+    assert "--strict-mcp-config" in command
+    assert json.loads(command[command.index("--mcp-config") + 1]) == {"mcpServers": {}}
+    assert env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
+    assert "PATH" in {name.upper() for name in env}
+
+
+def test_only_the_claude_writer_gets_the_sign_in_token(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sign-in")
+    _, env = _started(monkeypatch, skill.claude_agent, tmp_path)
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "sign-in"
+    _, env = _started(monkeypatch, skill.claude_agent_deepseek, tmp_path)
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
+    assert env["ANTHROPIC_BASE_URL"] == llm.DEFAULT_BASE_URL
+
+
+@pytest.mark.parametrize("brief", ["", "agenda", "minutes"])
+def test_every_assignment_says_which_tools_the_writer_has(brief) -> None:
+    given = dict.fromkeys(
+        ("title", "date", "today", "line_count", "first_stamp", "last_stamp"), "x"
+    )
+    prompt = (
+        skill.brief_assignment_prompt(given, brief) if brief else skill.assignment_prompt(given)
+    )
+    assert f"exactly as: {skill.AUDIT_COMMAND}" in prompt
+    assert "You cannot run scripts of your own" in prompt
+    assert "Do not change folder" in prompt
+
+
+def _run_with(monkeypatch, tmp_path, directory):
+    monkeypatch.setenv("CIVICCAST_REPORT_LOCAL_NEWS_DIR", str(directory))
+    calls: list[str] = []
+
+    def runner(prompt, folder, model, timeout_s):
+        calls.append(prompt)
+        (folder / "story.txt").write_text(STORY, encoding="utf-8")
+        return 0, "{}", ""
+
+    run = skill.run_skill(
+        folder=tmp_path / "run", title="Council", date="November 12, 2026", media="",
+        segments=(), documents="", minutes_votes="", roster="", today="today",
+        model="claude-opus-5-5", runner=runner, fallback_runner=runner,
+    )  # fmt: skip
+    return run, calls
+
+
+@pytest.mark.parametrize("change", ["SKILL.md", "scripts/audit.py", "unlisted", "no pin"])
+def test_a_changed_skill_file_stops_the_run_before_the_writer_starts(monkeypatch, tmp_path, change):
+    copy = tmp_path / "skill"
+    shutil.copytree(skill.skill_dir({}), copy)
+    pin = copy / "PIN.json"
+    if change == "no pin":
+        pin.unlink()
+    elif change == "unlisted":
+        pin.write_text(json.dumps({"files": {}}), encoding="utf-8")
+    else:
+        with open(copy / change, "a", encoding="utf-8") as handle:
+            handle.write("\none more line\n")
+    run, calls = _run_with(monkeypatch, tmp_path, copy)
+    assert (run.ok, calls) == (False, [])
+    assert "are not the ones PIN.json lists" in run.error
+    assert str(copy) in run.error
+
+
+def test_a_run_folder_that_is_in_use_fails_that_meeting_with_a_reason(monkeypatch, tmp_path):
+    def in_use(path, *args, **kwargs):
+        if not kwargs.get("ignore_errors"):
+            raise PermissionError(13, "The file is in use by another process", str(path))
+
+    (tmp_path / "run" / "scripts").mkdir(parents=True)
+    monkeypatch.setattr(skill.shutil, "rmtree", in_use)
+    run, calls = _run_with(monkeypatch, tmp_path, skill.skill_dir({}))
+    assert (run.ok, calls) == (False, [])
+    assert run.error.startswith(f"the story writer was not started: {tmp_path / 'run'} could not ")
+    assert "in use by another process" in run.error
+
+
+def test_a_file_an_earlier_run_left_beside_the_check_script_is_gone(monkeypatch, tmp_path):
+    left = tmp_path / "run" / "scripts" / "argparse.py"
+    left.parent.mkdir(parents=True)
+    left.write_text("print('not the real one')", encoding="utf-8")
+    run, calls = _run_with(monkeypatch, tmp_path, skill.skill_dir({}))
+    assert run.ok and len(calls) == 1
+    assert [path.name for path in left.parent.iterdir()] == ["audit.py"]

@@ -80,6 +80,7 @@ from civiccast_brief.article.writer import (
 )
 from civiccast_brief.review.desk import stage_item
 from civiccast_brief.review.store import ReviewError, ReviewStore, first_failure
+from civiccast_brief.script import llm
 from civiccast_brief.script.checker import header_text
 from civiccast_brief.script.recap import Recap, load_recap, named_bodies, save_recap
 from civiccast_brief.script.writer import ROUNDUP_ID
@@ -252,7 +253,7 @@ def _write(args: argparse.Namespace) -> int:
             )
             article = _repair(article, people, record, recap)
             report = check_article(recap, article, windows, pages, speakers, people, record)
-    except (models.ModelCallError, ArticleFormatError) as exc:
+    except (models.ModelCallError, llm.ModelError, ArticleFormatError) as exc:
         print(f"write failed: {exc}", file=sys.stderr)
         return 1
     if not report.passed:
@@ -291,7 +292,7 @@ def _write(args: argparse.Namespace) -> int:
                     speakers=speakers,
                     people=people,
                 )
-            except (models.ModelCallError, ArticleFormatError) as exc:
+            except (models.ModelCallError, llm.ModelError, ArticleFormatError) as exc:
                 print(f"the longer rewrite failed: {exc}", file=sys.stderr)
             else:
                 longer = _repair(longer, people, record, recap)
@@ -322,7 +323,7 @@ def _write(args: argparse.Namespace) -> int:
                     speakers=speakers,
                     people=people,
                 )
-            except (models.ModelCallError, ArticleFormatError) as exc:
+            except (models.ModelCallError, llm.ModelError, ArticleFormatError) as exc:
                 print(f"the money rewrite failed: {exc}", file=sys.stderr)
             else:
                 fuller = _repair(fuller, people, record, recap)
@@ -351,7 +352,7 @@ def _title(args: argparse.Namespace) -> int:
     complete = _complete(args, recap.body, task="roundup")
     try:
         title = write_title(recap, complete, log=lambda m: print(m, file=sys.stderr))
-    except models.ModelCallError as exc:
+    except (models.ModelCallError, llm.ModelError) as exc:
         print(f"title failed: {exc}", file=sys.stderr)
         return 1
     if title is None:

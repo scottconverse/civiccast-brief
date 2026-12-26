@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import copy
 import json
+import sys
 from pathlib import Path
 
 import pytest
 from site_support import FIXTURES
 
-from civiccast_brief.site.model import InputError, load_site_input
+from civiccast_brief.site.model import InputError, SiteInput, load_site_input
 from civiccast_brief.site.timecode import clock, iso_duration, parse_seconds, timecode, vtt_time
 
 
@@ -19,6 +20,13 @@ def _episode(path: Path) -> dict:
 
 def _write(directory: Path, name: str, data: dict) -> None:
     (directory / name).write_text(json.dumps(data), encoding="utf-8")
+
+
+def _left_out(directory: Path, name: str) -> tuple[SiteInput, str]:
+    """The site without one bad episode file, and why that file was left out."""
+    site = load_site_input(directory)
+    assert site.episodes, "the other episodes stay"
+    return site, dict(site.excluded)[f"episodes/{name}"]
 
 
 def test_fixture_loads_approved_episodes_newest_first_and_excludes_unapproved() -> None:
@@ -62,9 +70,9 @@ def test_script_tags_must_name_a_speaker(episodes_dir: Path) -> None:
     data = _episode(path)
     data["script"] = "[S1] Fine.\nNo tag on this line."
     _write(episodes_dir, path.name, data)
-    with pytest.raises(InputError) as caught:
-        load_site_input(episodes_dir)
-    assert any("line 2 must start with a speaker tag" in p for p in caught.value.problems)
+    site, why = _left_out(episodes_dir, path.name)
+    assert "line 2 must start with a speaker tag" in why
+    assert [e.id for e in site.episodes] == ["2026-10-20-example-council"]
 
 
 def test_every_problem_is_reported_together(episodes_dir: Path) -> None:
@@ -76,9 +84,7 @@ def test_every_problem_is_reported_together(episodes_dir: Path) -> None:
     data["recap"]["claims"][1]["timestamp"] = "0:99:00"
     data["video_url"] = "javascript:alert(1)"
     _write(episodes_dir, path.name, data)
-    with pytest.raises(InputError) as caught:
-        load_site_input(episodes_dir)
-    problems = "\n".join(caught.value.problems)
+    _site, problems = _left_out(episodes_dir, path.name)
     assert "published must include a timezone offset" in problems
     assert "meeting_date must be a date" in problems
     assert "bytes must be greater than zero" in problems
@@ -106,15 +112,15 @@ def test_episode_must_match_the_city(episodes_dir: Path) -> None:
     data = _episode(path)
     data["city"] = "elsewhere"
     _write(episodes_dir, path.name, data)
-    with pytest.raises(InputError, match="does not match city.json"):
-        load_site_input(episodes_dir)
+    assert "does not match city.json" in _left_out(episodes_dir, path.name)[1]
 
 
-def test_duplicate_episode_ids_are_refused(episodes_dir: Path) -> None:
+def test_the_second_file_of_one_episode_id_is_left_out(episodes_dir: Path) -> None:
     source = _episode(episodes_dir / "ep-2026-10-06-example-sample.json")
-    _write(episodes_dir, "copy-of-sample.json", source)
-    with pytest.raises(InputError, match="is also used by"):
-        load_site_input(episodes_dir)
+    _write(episodes_dir, "ep-copy-of-sample.json", source)
+    site, why = _left_out(episodes_dir, "ep-copy-of-sample.json")
+    assert "is also used by ep-2026-10-06-example-sample.json" in why
+    assert len(site.episodes) == 2
 
 
 def test_approval_needs_a_name(episodes_dir: Path) -> None:
@@ -122,14 +128,160 @@ def test_approval_needs_a_name(episodes_dir: Path) -> None:
     data = _episode(path)
     del data["approved_by"]
     _write(episodes_dir, path.name, data)
-    with pytest.raises(InputError, match="approved_by is required"):
-        load_site_input(episodes_dir)
+    assert "approved_by is required" in _left_out(episodes_dir, path.name)[1]
 
 
 def test_invalid_json_is_reported_with_its_file(episodes_dir: Path) -> None:
     (episodes_dir / "broken.json").write_text("{not json", encoding="utf-8")
-    with pytest.raises(InputError, match="broken.json: not valid JSON"):
+    site, why = _left_out(episodes_dir, "broken.json")
+    assert why.startswith("not valid JSON")
+    assert len(site.episodes) == 2
+
+
+def test_a_size_that_is_no_number_costs_that_episode_only(episodes_dir: Path) -> None:
+    path = episodes_dir / "ep-2026-10-06-example-sample.json"
+    data = _episode(path)
+    data["audio"]["bytes"] = float("nan")
+    _write(episodes_dir, path.name, data)
+    assert _left_out(episodes_dir, path.name)[1].endswith("not JSON compliant: nan)")
+
+
+def _set(data: dict, path: tuple, value: object) -> None:
+    for key in path[:-1]:
+        data = data[key]
+    data[path[-1]] = value
+
+
+CITE = ("article", "sections", 0, "paragraphs", 0, "cites", 0, "start_s")
+
+
+@pytest.mark.parametrize(
+    ("where", "value", "said"),
+    [
+        (("audio", "bytes"), 10**400, "bytes must be a number"),
+        (("audio", "bytes"), 10**5000, "not valid JSON"),
+        (CITE, float("nan"), "nan"),
+        (CITE, float("inf"), "inf"),
+        (("chapters", 0, "start"), float("nan"), "nan"),
+        (("chapters", 0, "start"), 10**400, "is outside one day"),
+        (("video_url",), "https://[bad", "video_url must be an http or https address"),
+        (("transcript", 0, "text"), "bad \ud800", "surrogates not allowed"),
+        (("headline",), "bad \ud800", "surrogates not allowed"),
+        (("published",), "0001-01-01T00:00:00+14:00", "published must be"),
+    ],
+    ids=lambda value: "" if isinstance(value, int) else None,
+)  # fmt: skip
+def test_a_value_no_page_can_show_costs_that_episode_only(
+    episodes_dir: Path, tmp_path: Path, where: tuple, value: object, said: str
+) -> None:
+    from civiccast_brief.site.build import build_site
+
+    path = episodes_dir / "ep-2026-10-20-example-council.json"
+    data = _episode(path)
+    _set(data, where, value)
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(0)
+    text = json.dumps(data)
+    sys.set_int_max_str_digits(limit)
+    path.write_text(text, encoding="utf-8")
+    report = build_site(episodes_dir, tmp_path / "site", "https://x.example.org")
+    assert said in dict(report.excluded)[f"episodes/{path.name}"]
+    assert report.episodes == 1
+
+
+def test_a_number_too_large_in_a_story_costs_the_story(episodes_dir: Path) -> None:
+    path = episodes_dir / "ep-2026-10-20-example-council.json"
+    data = _episode(path)
+    _set(data, CITE, 10**400)
+    _write(episodes_dir, path.name, data)
+    site = load_site_input(episodes_dir)
+    assert len(site.episodes) == 2
+    assert path.name in dict(site.excluded)
+
+
+@pytest.mark.parametrize("folder", ["", "stories"])
+def test_a_file_nested_too_deep_is_left_out(episodes_dir: Path, folder: str) -> None:
+    file = episodes_dir / folder / "ep-deep.json"
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("[" * 200_000, encoding="utf-8")
+    site = load_site_input(episodes_dir)
+    assert len(site.episodes) == 2
+    assert "RecursionError" in dict(site.excluded)[f"{folder or 'episodes'}/ep-deep.json"]
+
+
+def test_an_error_nobody_foresaw_is_named_by_its_kind(episodes_dir: Path, monkeypatch) -> None:
+    from civiccast_brief.site import model
+
+    real = model._script
+
+    def script(check, data):
+        if check.where == "ep-2026-10-06-example-sample.json":
+            raise TypeError("unhashable type: 'list'")
+        return real(check, data)
+
+    monkeypatch.setattr(model, "_script", script)
+    why = _left_out(episodes_dir, "ep-2026-10-06-example-sample.json")[1]
+    assert why == "the check of this file stopped with TypeError: unhashable type: 'list'"
+
+
+@pytest.mark.parametrize("value", ["/\\server\\share", "//server/share"])
+def test_an_address_a_browser_takes_for_another_site_is_refused(
+    episodes_dir: Path, value: str
+) -> None:
+    path = episodes_dir / "ep-2026-10-20-example-council.json"
+    data = _episode(path)
+    data["video_url"] = value
+    _write(episodes_dir, path.name, data)
+    assert "video_url must be an http or https" in _left_out(episodes_dir, path.name)[1]
+
+
+@pytest.mark.parametrize("name", ["ep-2026-10-06-example-sample.json", "stories/one.json"])
+@pytest.mark.parametrize("fails", [2, 10_000])
+def test_a_file_that_cannot_be_read_now_is_tried_again_and_then_stops_the_build(
+    episodes_dir: Path, monkeypatch, name: str, fails: int
+) -> None:
+    """A lock is not bad content: leaving the file out would take a good page off the site."""
+    from civiccast_brief.site import model
+
+    path = episodes_dir / name
+    if not path.is_file():
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+    real, tries = Path.read_text, []
+
+    def read_text(self, *args, **kwargs):
+        if self == path:
+            tries.append(1)
+            if len(tries) <= fails:
+                raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(model, "READ_WAIT_S", 0)
+    if fails == 2:
+        assert len(load_site_input(episodes_dir).episodes) == 2
+        return
+    with pytest.raises(InputError, match="cannot be read now, so nothing was built"):
         load_site_input(episodes_dir)
+
+
+def test_a_site_with_no_usable_episode_or_story_is_refused_not_emptied(
+    episodes_dir: Path, tmp_path: Path
+) -> None:
+    from civiccast_brief.site.cli import main
+
+    out, left_out = tmp_path / "site", tmp_path / "left-out.json"
+    argv = ["build", "--episodes", str(episodes_dir), "--out", str(out), "--base-url"]
+    argv += ["https://x.example.org", "--left-out", str(left_out)]
+    assert main(argv) == 0
+    pages = sorted(out.glob("episodes/*/index.html"))
+    for path in episodes_dir.glob("ep-*.json"):
+        path.write_text("{not json", encoding="utf-8")
+    assert main(argv) == 1
+    assert pages and sorted(out.glob("episodes/*/index.html")) == pages
+    assert len(json.loads(left_out.read_text("utf-8"))) == 3  # each file's reason is still told
+    assert main([*argv, "--allow-empty"]) == 0
+    assert not list(out.glob("episodes/*/index.html"))
 
 
 def test_artwork_must_stay_inside_the_episodes_folder(episodes_dir: Path, tmp_path: Path) -> None:

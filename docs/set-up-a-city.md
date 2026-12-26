@@ -690,7 +690,8 @@ meeting already in progress finishes first.
 **One Claude run at a time.** On one PC, weekly runs take turns for `claude -p`: the batch weekly
 run sets `CIVICCAST_CLAUDE_TURNS=1`, so two cities' runs wait for each other, and the waiting run
 prints `claude: waiting for another Claude run on this PC to finish`. Desk buttons and the sign-in
-check do not wait.
+check do not wait. A Claude run that hangs is stopped at its time limit (45 minutes for a story, 30
+for other calls), which ends its turn and fails that meeting only.
 
 **Documents.** The run reads the video captions, the agenda and, for a PrimeGov meeting, the
 packet and the minutes (the published minutes, or the draft minutes in the next regular session's

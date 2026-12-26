@@ -102,6 +102,15 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   the episode's page still shows an older version, the log and the desk say that. A long
   paragraph that rests on one source no longer makes such a file: its source text is cut after a
   whole sentence.
+- One episode file the site cannot use costs that episode's page only, not the whole site build. Its
+  story still has a page of its own. The log names the episode, with why, as a failure of the run,
+  the desk says it is not on the site, and every publish first builds such a file again, with its
+  first publish date. A file that cannot be read at that moment, such as a locked one, is tried again for
+  a second and then stops the build, so the site stays as it is. `site build` lists a left-out file
+  in `--left-out` as `episodes/<file>`. When no page at all would be left, the old
+  site stays online, the run says which files are damaged, and the next publish builds them again.
+  Only something withdrawn on the desk overrides that, until a deploy without it has worked: a
+  killed item always leaves the site (`site build --allow-empty`).
 - A meeting that failed, was still waiting, or was cut off by the time budget is no longer dropped
   when its date leaves the run's window. The next runs look for it again, for 21 days after the run
   that first left it unfinished and at most 3 attempts (waiting is not an attempt). Then the log
@@ -116,6 +125,16 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   made none. A roundup leaves out a second video of a body and day an earlier roundup covered.
 - Of several videos of one meeting, the one tried least often goes first, so a broken portal video no
   longer blocks a good upload.
+- A Claude call that hangs is now really stopped at its time limit (45 minutes for a story, 30 for
+  the rest), with every program it started. Before, the run could wait for ever on a program the
+  stopped one had left behind, and other cities' runs waited for its turn. The meeting it was
+  working on fails and is tried again next run, which keeps the recap parts already done. The run
+  goes on with the next meeting. An answer is no longer lost when a program Claude started stays
+  open after it, and that program is stopped too. Waiting for another city's turn still has no
+  time limit.
+- A roundup whose title could not be written, because the model did not answer or could not be
+  reached, keeps its dated title. Before, that error failed the whole roundup. `article write` reports the
+  same errors in one line too.
 - A `--redo` works in a new folder under `redo/` and replaces the earlier run only when it ends well.
   One that fails or is cut off leaves the earlier run and its "done" record as they were.
 - A crash while `weekly-state.json` is being saved no longer damages it. A state file that cannot be
@@ -140,9 +159,22 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### Writer models
 
-- When Claude is signed out, the step now runs on the DeepSeek backup, as it already did at a usage
-  limit. The log and receipt say `reason=signed_out`; `claude auth login` fixes the sign-in. Claude
-  is tried again at the next step.
+- The story writer is locked in its run folder. It reads meeting text from the internet, so words in
+  that text could try to steer it. Before, it could run any program and saw every variable of the PC,
+  keys included. Now it reads and writes only in its folder, cannot change the skill's own files,
+  runs the skill's check script, has no web tools and no MCP servers, and gets only the variables it
+  needs to start and sign in. The CLI still runs commands it counts as read-only: some list the
+  folder, and some describe the PC, such as `whoami`, `tasklist`, `ipconfig /all`, `netstat -an` and
+  `Get-ComputerInfo`. `git` is refused, because it can show files outside the folder. Anything else
+  is refused at once, not asked. Your own Claude settings are not read or changed. The lock is a set of rules in the `claude`
+  CLI, not a wall in Windows, and it does not stop words in a meeting from changing what the story
+  says: the checks after the writer are for that. It needs Claude Code 2.1.259 or later.
+- The skill's files are compared with the hashes in `PIN.json` before each story. When one was
+  changed, no story is written and the error names the folder. A run folder with a file open in
+  another program fails that meeting with one clear reason.
+- When Claude is signed out or its login has expired, the step now runs on the DeepSeek backup,
+  as it already did at a usage limit. The log and receipt say `reason=signed_out`;
+  `claude auth login` fixes the sign-in. Claude is tried again at the next step.
 - The DeepSeek writer model is now `deepseek-v4.1-flash:1214-cloud` (run
   `ollama pull deepseek-v4.1-flash:1214-cloud`). Picks already saved in `models.json` are not changed.
 

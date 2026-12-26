@@ -1,9 +1,13 @@
 """Keep console-child windows hidden when the desktop app has no console."""
 
+import contextlib
 import os
 import subprocess
 import sys
+import tempfile
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
+from typing import IO, Any
 
 
 def hidden_process_kwargs() -> dict[str, int]:
@@ -40,6 +44,96 @@ def kill_owned_tree(proc: subprocess.Popen) -> None:
         proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
         pass
+
+
+@contextlib.contextmanager
+def _owned(argv: Sequence[str], **options: Any) -> Iterator[subprocess.Popen]:
+    """Start a program, and on the way out stop it and every program it started.
+
+    On Windows it runs in a job object of its own. What it starts joins that job by itself, so
+    ending the job reaches a program whose parent is gone, and can reach nothing else. It starts
+    suspended, so it can start nothing before it is in the job. A job in a job is allowed. If
+    Windows gives no job, only a program that still runs is stopped, with its tree."""
+    if sys.platform != "win32":
+        process = subprocess.Popen(argv, **options)
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                kill_owned_tree(process)
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    create_suspended = 0x4
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    ntdll = ctypes.WinDLL("ntdll")
+    ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    flags = hidden_process_kwargs()["creationflags"] | create_suspended
+    job = kernel32.CreateJobObjectW(None, None)
+    try:
+        process = subprocess.Popen(argv, creationflags=flags, **options)
+        in_job = False
+        try:
+            handle = int(process._handle)  # type: ignore[attr-defined]
+            in_job = bool(job and kernel32.AssignProcessToJobObject(job, handle))
+            if ntdll.NtResumeProcess(handle) < 0:
+                raise OSError(f"Windows could not start {argv[0]}")
+            yield process
+        finally:
+            if in_job:
+                kernel32.TerminateJobObject(job, 1)
+            if process.poll() is None:
+                kill_owned_tree(process)
+    finally:
+        if job:
+            kernel32.CloseHandle(job)
+
+
+def _text(output: IO[bytes]) -> str:
+    """What a child wrote. A bad byte, which one cut character makes, does not lose the rest."""
+    output.seek(0)
+    text = output.read().decode("utf-8", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def run_to_deadline(
+    argv: Sequence[str],
+    stdin: str,
+    timeout: float,
+    *,
+    cwd: Path,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """``subprocess.run`` with captured text, that really ends at its timeout.
+
+    On Windows ``subprocess.run`` stops only the child and then waits until every program the
+    child started has closed the output. It also writes ``stdin`` before it starts to count, so a
+    child that never reads a long prompt hangs it for good. Here the prompt and the output are
+    files, so only the child itself is waited for, and what it started is stopped when it ends.
+    Raises ``subprocess.TimeoutExpired``."""
+    with (
+        tempfile.TemporaryFile() as prompt,
+        tempfile.TemporaryFile() as out,
+        tempfile.TemporaryFile() as err,
+    ):
+        prompt.write(stdin.encode("utf-8"))
+        prompt.seek(0)
+        with _owned(
+            list(argv),
+            stdin=prompt,
+            stdout=out,
+            stderr=err,
+            env=None if env is None else dict(env),
+            cwd=cwd,
+        ) as process:
+            code = process.wait(timeout=timeout)
+        return subprocess.CompletedProcess(process.args, code, _text(out), _text(err))
 
 
 def parent_alive(pid: int) -> bool:

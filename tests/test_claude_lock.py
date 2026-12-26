@@ -131,13 +131,13 @@ def _recording_turn(events: list[str]):
 def test_run_process_runs_claude_inside_a_turn(tmp_path, monkeypatch):
     events: list[str] = []
 
-    def fake_run(cmd, **kwargs):
+    def fake_run(cmd, *args, **kwargs):
         events.append("run")
         return subprocess.CompletedProcess(cmd, 0, "out", "err")
 
     monkeypatch.setattr(M, "claude_turn", lambda: _recording_turn(events))
     monkeypatch.setattr(M.shutil, "which", lambda name: f"/fake/{name}")
-    monkeypatch.setattr(M.subprocess, "run", fake_run)
+    monkeypatch.setattr(M, "run_to_deadline", fake_run)
 
     assert M.run_process(["claude", "-p"], "PROMPT", {}) == (0, "out", "err")
     assert events == ["enter", "run", "leave"]
@@ -146,13 +146,13 @@ def test_run_process_runs_claude_inside_a_turn(tmp_path, monkeypatch):
 def test_claude_agent_runs_inside_a_turn(tmp_path, monkeypatch):
     events: list[str] = []
 
-    def fake_run(cmd, **kwargs):
+    def fake_run(cmd, *args, **kwargs):
         events.append("run")
         return subprocess.CompletedProcess(cmd, 0, "out", "err")
 
-    monkeypatch.setattr(skill, "claude_turn", lambda: _recording_turn(events))
-    monkeypatch.setattr(skill.shutil, "which", lambda name: f"/fake/{name}")
-    monkeypatch.setattr(skill.subprocess, "run", fake_run)
+    monkeypatch.setattr(M, "claude_turn", lambda: _recording_turn(events))
+    monkeypatch.setattr(M.shutil, "which", lambda name: f"/fake/{name}")
+    monkeypatch.setattr(M, "run_to_deadline", fake_run)
 
     code, out, err = skill.claude_agent("PROMPT", tmp_path, "claude-opus-5-5", 60)
     assert (code, out, err) == (0, "out", "err")

@@ -896,3 +896,21 @@ def test_a_published_story_the_site_cannot_use_is_told_on_the_desk_with_why(city
     wanted, state, reason = city.change(story)
     assert (wanted, state) == ("on", "failed")
     assert reason == "its story is not on the site: recap.claims[1]: text is too long"
+
+
+def test_a_takedown_counts_as_done_only_after_a_deploy_that_worked(city):
+    def withdrawing() -> bool:
+        state = W.State(city.work / W.STATE_NAME, publishing=True)
+        W._settle_withdrawal(city.site, state)
+        return state.data["withdrawing"]
+
+    city.press("publish")
+    assert city.publish() == 0
+    assert not withdrawing()
+    city.press("kill")
+    city.wrangler.fail = {"pages"}
+    assert city.publish() == 1
+    assert withdrawing()
+    city.wrangler.fail = set()
+    assert city.publish() == 0
+    assert not withdrawing()

@@ -12,7 +12,15 @@ from typing import Any
 from civiccast_brief.article.names import apply_fixes
 from civiccast_brief.site import graphics, images, publisher, seo, stills
 from civiccast_brief.site.feed import artwork_path, build_feed
-from civiccast_brief.site.model import Episode, InputError, SiteInput, Story, load_site_input
+from civiccast_brief.site.model import (
+    EPISODES_KEY,
+    Episode,
+    InputError,
+    NoPageLeft,
+    SiteInput,
+    Story,
+    load_site_input,
+)
 from civiccast_brief.site.pages import (
     FAVICON_PNG,
     ROBOTS_PATH,
@@ -168,14 +176,22 @@ def build_site(
     fetch_still: stills.Fetch | None = None,
     fetch_media: stills.MediaFetch | None = None,
     publisher_db: Path | None = None,
+    allow_empty: bool = False,
 ) -> BuildReport:
     """Build the site. Raises InputError for bad input and ValueError for an unsafe output folder.
 
     ``fetch_still`` downloads a YouTube meeting video's still image; ``fetch_media`` takes one
     frame from a meeting's own media (see :mod:`stills`). Without them only stills already in the
-    cache folder are used."""
+    cache folder are used.
+
+    When damaged episode files leave no page at all, NoPageLeft is raised and the old site stays,
+    so a fault in every file cannot empty it. ``allow_empty`` builds the empty site, for when an
+    item was withdrawn: that must leave the site whatever the other files hold."""
     urls = Urls.from_base(base_url)
     site = with_own_name_fixes(load_site_input(episodes_dir))
+    lost = tuple(entry for entry in site.excluded if entry[0].startswith(EPISODES_KEY))
+    if lost and not allow_empty and not site.episodes and not site.stories:
+        raise NoPageLeft(lost)
     # Rebuild an existing site even after its last item is withdrawn. The output marker
     # survives an interrupted rebuild, so the next publish can still clear the old deployment.
     if not site.episodes and not site.stories and not is_site_output(out_dir):

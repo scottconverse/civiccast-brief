@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import json
 import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, urlparse
 
 from civiccast_brief.site import directories
 from civiccast_brief.site.timecode import parse_seconds
@@ -27,6 +30,11 @@ CITY_FILE = "city.json"
 ROSTER_FILE = "roster.json"
 #: Folder (inside the episodes directory) of stories that have no episode yet.
 STORIES_DIR = "stories"
+#: How an episode file that cannot be used is named in ``excluded``: this, then the file's name.
+EPISODES_KEY = "episodes/"
+#: A file another program holds or is still writing is read again after this long, this many times.
+READ_TRIES = 5
+READ_WAIT_S = 0.2
 #: The longest id the site accepts: an episode and a story id is a public address and a media key.
 SLUG_MAX_LENGTH = 80
 #: The most characters of a claim's text and of its quote.
@@ -44,6 +52,14 @@ class InputError(ValueError):
     def __init__(self, problems: list[str]) -> None:
         self.problems = problems
         super().__init__("; ".join(problems))
+
+
+class NoPageLeft(InputError):
+    """No file in the folder can be used. ``left_out`` has each one's name and why."""
+
+    def __init__(self, left_out: tuple[tuple[str, str], ...]) -> None:
+        self.left_out = left_out
+        super().__init__([f"{name}: {why}" for name, why in left_out])
 
 
 @dataclass(frozen=True)
@@ -276,11 +292,27 @@ class SiteInput:
     episodes: tuple[Episode, ...]
     """Approved episodes, newest first."""
     excluded: tuple[tuple[str, str], ...]
-    """(episode id, reason) for each file that was valid but not approved."""
+    """(name, reason) for each file, or story in a file, that is not used (load_site_input)."""
     stories: tuple[Story, ...] = ()
     """Approved stories with no episode of the same id, newest first."""
     merged_stories: tuple[str, ...] = ()
     """Ids of stories whose meeting has an episode: the story's address redirects to it."""
+
+
+def _number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        return float(value)
+    except OverflowError:  # a whole number with hundreds of digits
+        return None
+
+
+def _parsed(value: str) -> ParseResult | None:
+    try:
+        return urlparse(value)
+    except ValueError:  # such as "https://[bad"
+        return None
 
 
 class _Checker:
@@ -328,10 +360,11 @@ class _Checker:
         value = self.text(data, key, required=required, limit=2048)
         if not value:
             return None
-        if value.startswith("/") and not value.startswith("//"):
+        # A browser reads "/\\" as "//", which is another site.
+        if value.startswith("/") and not value.startswith(("//", "/\\")):
             return value
-        parsed = urlparse(value)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        parsed = _parsed(value)
+        if parsed is None or parsed.scheme not in ("http", "https") or not parsed.netloc:
             self.fail(key, "must be an http or https address, or a path starting with /")
             return None
         return value
@@ -340,8 +373,8 @@ class _Checker:
         value = self.text(data, key, required=False, limit=2048)
         if not value:
             return None
-        parsed = urlparse(value)
-        if parsed.scheme != "https" or not parsed.hostname:
+        parsed = _parsed(value)
+        if parsed is None or parsed.scheme != "https" or not parsed.hostname:
             self.fail(key, "must be an https address, such as https://signup.example.org/subscribe")
             return None
         return value
@@ -362,7 +395,9 @@ class _Checker:
             return None
         try:
             parsed = datetime.fromisoformat(value)
-        except ValueError:
+            if parsed.tzinfo is not None:
+                parsed.astimezone(UTC)  # the feed needs it; year 1 has none in some timezones
+        except (ValueError, OverflowError):
             self.fail(
                 key, "must be a date and time with a timezone, such as 2026-10-21T09:00:00-06:00"
             )
@@ -383,22 +418,24 @@ class _Checker:
             return None
 
     def number(self, data: dict[str, Any], key: str, *, positive: bool = True) -> float | None:
-        value = data.get(key)
-        if isinstance(value, bool) or not isinstance(value, int | float):
+        value = _number(data.get(key))
+        if value is None:
             self.fail(key, "must be a number")
             return None
         if positive and value <= 0:
             self.fail(key, "must be greater than zero")
             return None
-        return float(value)
+        return value
 
 
 def load_site_input(directory: Path) -> SiteInput:
     """Read ``city.json`` and every other ``*.json`` file in ``directory``.
 
-    Raises InputError listing every problem. Episodes that are valid but not approved are returned
-    in ``excluded`` and are not in ``episodes``. A story that cannot be used costs only that story:
-    ``excluded`` has it as "stories/<file>", or as "<file>" when it is in an episode's, with why.
+    Raises InputError listing every problem of ``city.json``. Episodes that are valid but not
+    approved are returned in ``excluded`` and are not in ``episodes``. A file that cannot be used
+    costs only its own page: ``excluded`` has an episode's as "episodes/<file>", a story's as
+    "stories/<file>", and a story inside an episode's file as "<file>", with why. A file that
+    cannot be read at this moment is an InputError too (_read_json).
     """
     if not directory.is_dir():
         raise InputError([f"{directory}: not a directory"])
@@ -408,36 +445,44 @@ def load_site_input(directory: Path) -> SiteInput:
         raise InputError([f"{city_path}: city.json is required in the episodes directory"])
     city = _load_city(city_path, directory, problems)
 
+    if problems:
+        raise InputError(problems)
+
     approved: list[Episode] = []
     excluded: list[tuple[str, str]] = []
+    #: Each episode file that cannot be used, with why.
+    unusable: list[tuple[str, str]] = []
     seen_ids: dict[str, str] = {}
     #: Why the story in an episode's file cannot be used, by episode id.
     bad_stories: dict[str, str] = {}
     for path in sorted(directory.glob("*.json")):
         if path.name in (CITY_FILE, ROSTER_FILE):
             continue
-        episode = _load_episode(path, problems, bad_stories)
+        name = f"{EPISODES_KEY}{path.name}"
+        faults: list[str] = []
+        episode = _checked(partial(_load_episode, path, faults, bad_stories), faults)
         if episode is None:
+            said = (
+                fault.removeprefix(f"{path}: ").removeprefix(f"{path.name}: ") for fault in faults
+            )
+            unusable.append((name, "; ".join(said)))
             continue
         if episode.id in seen_ids:
-            problems.append(
-                f"{path.name}: id {episode.id!r} is also used by {seen_ids[episode.id]}"
-            )
+            why = f"id {episode.id!r} is also used by {seen_ids[episode.id]}"
+            unusable.append((name, why))
+            continue
+        if episode.city != city.slug:
+            why = f"city {episode.city!r} does not match city.json ({city.slug!r})"
+            unusable.append((name, why))
             continue
         seen_ids[episode.id] = path.name
-        if episode.city != city.slug:
-            problems.append(
-                f"{path.name}: city {episode.city!r} does not match city.json ({city.slug!r})"
-            )
-            continue
         if episode.approved_by:
             approved.append(episode)
         else:
             excluded.append((episode.id, "not approved"))
 
-    if problems:
-        raise InputError(problems)
     stories = _load_stories(directory / STORIES_DIR, city, excluded)
+    excluded += unusable
     approved.sort(key=lambda item: (item.published, item.meeting_date, item.id), reverse=True)
     approved, alone, merged = _merge_stories(approved, stories)
     # The story's own file, when it has a good one, takes the place of the copy in the episode.
@@ -450,6 +495,16 @@ def load_site_input(directory: Path) -> SiteInput:
         stories=alone,
         merged_stories=merged,
     )
+
+
+def usable_episode(path: Path) -> bool:
+    """Whether the site can use one episode's file. One that cannot be read now counts as usable:
+    nothing says its content is bad."""
+    problems: list[str] = []
+    try:
+        return _checked(partial(_load_episode, path, problems, {}), problems) is not None
+    except InputError:
+        return True
 
 
 def _merge_stories(
@@ -476,6 +531,18 @@ def _merge_stories(
     return episodes, tuple(alone), tuple(sorted(merged))
 
 
+def _checked[T](load: Callable[[], T | None], problems: list[str]) -> T | None:
+    """What ``load`` made of one file. An error no check foresaw costs that file only, and is
+    named by its kind: it can be a fault of this program as well as of the file."""
+    try:
+        return load()
+    except InputError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported as the reason this file is left out
+        problems.append(f"the check of this file stopped with {type(exc).__name__}: {exc}")
+        return None
+
+
 def _load_stories(directory: Path, city: City, excluded: list[tuple[str, str]]) -> list[Story]:
     stories: list[Story] = []
     if not directory.is_dir():
@@ -484,7 +551,7 @@ def _load_stories(directory: Path, city: City, excluded: list[tuple[str, str]]) 
     for path in sorted(directory.glob("*.json")):
         name = f"{STORIES_DIR}/{path.name}"
         problems: list[str] = []
-        story = _load_story(path, problems)
+        story = _checked(partial(_load_story, path, problems), problems)
         if story is None:
             excluded.append((name, "; ".join(p.removeprefix(f"{name}: ") for p in problems)))
         elif story.id in seen:
@@ -540,13 +607,35 @@ def _load_story(path: Path, problems: list[str]) -> Story | None:
     )
 
 
+def _read_json(path: Path) -> Any:
+    """The JSON in a file. One that Windows will not let us read says nothing about its content,
+    so it stops the build: the site stays as it is, and no good page leaves it."""
+    for attempt in range(1, READ_TRIES + 1):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            # Python reads NaN, Infinity and half of a character pair, but no page can hold them.
+            json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8")
+            return data
+        except (OSError, ValueError) as exc:
+            if attempt < READ_TRIES:
+                time.sleep(READ_WAIT_S)
+            elif isinstance(exc, OSError):
+                why = f"{path}: cannot be read now, so nothing was built ({exc})"
+                raise InputError([why]) from exc
+            else:
+                raise
+    raise AssertionError("unreachable")
+
+
 def _read_object(path: Path, problems: list[str]) -> dict[str, Any] | None:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError) as exc:
-        problems.append(f"{path}: cannot read ({exc})")
+        data = _read_json(path)
+    except InputError:
+        raise
+    except UnicodeError as exc:
+        problems.append(f"{path}: not good text ({exc})")
         return None
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         problems.append(f"{path}: not valid JSON ({exc})")
         return None
     if not isinstance(data, dict):
@@ -897,11 +986,11 @@ def _transcript(check: _Checker, data: dict[str, Any]) -> tuple[TranscriptLine, 
 
 
 def _start(check: _Checker, item: dict[str, Any], label: str) -> float | None:
-    value = item.get("start_s")
-    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+    value = _number(item.get("start_s"))
+    if value is None or value < 0:
         check.fail(f"{label}.start_s", "must be a number of seconds, 0 or more")
         return None
-    return float(value)
+    return value
 
 
 def _list(check: _Checker, data: dict[str, Any], key: str) -> list[Any]:
@@ -1100,4 +1189,5 @@ __all__ = [
     "Story",
     "TranscriptLine",
     "load_site_input",
+    "usable_episode",
 ]

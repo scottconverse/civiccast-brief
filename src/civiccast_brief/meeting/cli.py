@@ -128,7 +128,8 @@ def _run(args: argparse.Namespace) -> int:
         # YouTube has not made this new video's captions yet: nothing to report, so try later.
         print(f"not run: {exc}", file=sys.stderr)
         return CAPTIONS_NOT_YET_EXIT
-    except IncompleteRecapError as exc:
+    except (IncompleteRecapError, models.ModelCallTimeout) as exc:
+        # The next run keeps the windows that are done.
         print(f"run failed: {exc}", file=sys.stderr)
         return INCOMPLETE_RECAP_EXIT
     except (
