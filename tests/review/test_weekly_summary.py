@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 
 from desk_signin import signed_in
@@ -115,3 +116,46 @@ def test_weekly_job_keeps_its_summary_after_test_and_publish_runs(tmp_path):
         assert f'href="/runs/{weekly_id}">Run output' in page.text
         assert "script repair failed" in page.text
         assert "output unrelated" not in page.text
+
+
+def test_an_old_roundup_is_not_in_the_summary_while_roundups_are_off(
+    tmp_path, monkeypatch, article
+):
+    city, work = tmp_path / "city", tmp_path / "runs" / "weekly"
+    logs = tmp_path / "live" / "logs"
+    for folder in (city, work, logs):
+        folder.mkdir(parents=True)
+    at = datetime.fromisoformat("2026-12-03T06:47:32").astimezone().isoformat()
+    monkeypatch.setattr(review_store, "_now", lambda: at)
+    with ReviewStore(tmp_path / "desk.db") as store:
+        held = store.add_item(
+            meeting_id="roundup December 3, 2026",
+            title="The week",
+            meeting_date="December 3, 2026",
+            kind="article",
+            article=article,
+            checks_passed=False,
+            auto_publish=True,
+        )
+        (logs / "2026-12-03_0600.log").write_text(
+            "2026-12-03T06:00:01 weekly run started\n"
+            f"staged article item {held.id} (review)\n"
+            "roundup: failed: roundup article stage failed\n"
+            "2026-12-03T07:24:51 weekly run exit code 1\n"
+            "2026-12-03T07:25:22 deploy exit code 0\n",
+            encoding="utf-8",
+        )
+        client = signed_in(make_desk_app(store, city_dir=city, weekly_work=work))
+
+        def summary() -> str:
+            page = client.get("/").text.split('aria-labelledby="weekly-summary-title">', 1)[1]
+            return page.split("</section>", 1)[0]
+
+        assert "Needs attention (1)" not in summary()
+        assert "roundup article stage failed" not in summary()
+        assert "Weekly roundup (article)" not in summary()
+        (work / "weekly-state.json").write_text(
+            json.dumps({"meetings": {}, "roundups": {}, "roundups_on": True}), encoding="utf-8"
+        )
+        assert "roundup article stage failed" in summary()
+        assert "Weekly roundup (article)" in summary()

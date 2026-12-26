@@ -90,7 +90,9 @@ def _legacy_run(db: Path, newer_than: datetime | None) -> Run | None:
     return None
 
 
-def _item_results(store: ReviewStore, run: Run, ids: set[int]) -> tuple[list[Entry], list[Entry]]:
+def _item_results(
+    store: ReviewStore, run: Run, ids: set[int], roundups: bool
+) -> tuple[list[Entry], list[Entry]]:
     published: list[Entry] = []
     held: list[Entry] = []
     assert run.finished_at is not None
@@ -114,6 +116,8 @@ def _item_results(store: ReviewStore, run: Run, ids: set[int]) -> tuple[list[Ent
         ):
             current = "" if item.status == "published" else f"Now {item.status} on the desk."
             published.append(Entry(label, current, link))
+        elif item.meeting_id.startswith("roundup ") and not roundups:
+            continue
         elif item.status in ("review", "held") and any(
             event.action in ("staged", "rechecked")
             and not event.note.startswith(REVIEW_ONLY_STAGE_NOTE)
@@ -128,8 +132,9 @@ def _item_results(store: ReviewStore, run: Run, ids: set[int]) -> tuple[list[Ent
     return published, held
 
 
-def latest(store: ReviewStore, station: Station | None) -> Summary | None:
-    """Summarize one actual week. Test and publish-only jobs do not replace it."""
+def latest(store: ReviewStore, station: Station | None, *, roundups: bool = True) -> Summary | None:
+    """Summarize one actual week. Test and publish-only jobs do not replace it. With ``roundups``
+    off, a roundup left from before that failed or is held is not reported."""
     station_run = station.last_weekly_run() if station is not None else None
     run = _legacy_run(store.path, station_run.started_at if station_run else None) or station_run
     if run is None:
@@ -141,6 +146,7 @@ def latest(store: ReviewStore, station: Station | None) -> Summary | None:
     ids: set[int] = set()
     delivery = ""
     built = False
+    old_roundup = False
     run_href = f"/runs/{run.id}" if run.id else ""
     for line in run.log.splitlines():
         if match := _STAGED.fullmatch(line) or _EPISODE_HELD.fullmatch(line):
@@ -159,6 +165,8 @@ def latest(store: ReviewStore, station: Station | None) -> Summary | None:
                     failed.append(Entry(title, reason, run_href))
             elif result.startswith("not started: "):
                 failed.append(Entry(title, result.removeprefix("not started: "), run_href))
+        elif line.startswith("roundup: failed: ") and not roundups:
+            old_roundup = True
         elif line.startswith(("roundup: failed: ", "source problem: ")):
             name, _, reason = line.partition(": ")
             failed.append(Entry(name.capitalize(), reason.removeprefix("failed: "), run_href))
@@ -180,8 +188,10 @@ def latest(store: ReviewStore, station: Station | None) -> Summary | None:
             # If this command is followed by a failure, the deployment did not finish.
             delivery = "Website delivery did not report success."
 
-    published, held = _item_results(store, run, ids)
-    if not failed and run.status in ("failed", "interrupted"):
+    published, held = _item_results(store, run, ids, roundups)
+    if not failed and run.status in (
+        ("interrupted",) if old_roundup else ("failed", "interrupted")
+    ):
         failed.append(Entry("Weekly job", f"The run {run.status}. Check its output.", run_href))
     if built and not delivery:
         delivery = "Website built. Delivery is unconfirmed."
