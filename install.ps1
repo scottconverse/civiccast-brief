@@ -73,10 +73,19 @@ function Invoke-Checked([string]$what, [scriptblock]$block) {
     if ($LASTEXITCODE -ne 0) { throw "$what failed with exit code $LASTEXITCODE" }
 }
 
+# The SHA-256 of a file. Get-FileHash is not there when Windows PowerShell is started from
+# PowerShell 7, which hands it a module path of its own.
+function Get-Sha256([string]$path) {
+    $stream = [IO.File]::OpenRead($path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-' }
+    finally { $sha.Dispose(); $stream.Dispose() }
+}
+
 # Download one file, and keep it only when its SHA-256 is the expected one.
 function Get-CheckedFile([string]$what, [string]$uri, [string]$file, [string]$want) {
     Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $file
-    $got = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    $got = Get-Sha256 $file
     if ($got -ne $want) {
         Remove-Item -LiteralPath $file
         throw "the $what download does not match its published SHA-256 ($got, expected $want)"
@@ -121,8 +130,8 @@ function Install-Code([string]$from, [string]$app) {
             if ((Get-Block $name) -or -not (Test-Path -LiteralPath $old -PathType Leaf) -or (Test-Link $old)) { continue }
             # A list without checksums cannot say whether the user changed the file; the new code can.
             $new = Join-Path $from $name
-            if (-not $hash -and (Test-Path -LiteralPath $new -PathType Leaf)) { $hash = (Get-FileHash -LiteralPath $new).Hash }
-            if ((Get-FileHash -LiteralPath $old).Hash -eq $hash) { Remove-Item -LiteralPath $old -Force }
+            if (-not $hash -and (Test-Path -LiteralPath $new -PathType Leaf)) { $hash = Get-Sha256 $new }
+            if ((Get-Sha256 $old) -eq $hash) { Remove-Item -LiteralPath $old -Force }
             else { Move-Aside $name }
         }
     } else {
@@ -143,7 +152,7 @@ function Install-Code([string]$from, [string]$app) {
     }
     # The list goes in before the code, so a run that is cut off here can be run again. It replaces
     # the old one whole, so it is not written through a link either.
-    $lines = $names | ForEach-Object { "$((Get-FileHash -LiteralPath (Join-Path $from $_)).Hash)  $_" }
+    $lines = $names | ForEach-Object { "$(Get-Sha256 (Join-Path $from $_))  $_" }
     if (Test-Path -LiteralPath "$list.new") { Remove-Item -LiteralPath "$list.new" -Force }
     Set-Content -LiteralPath "$list.new" -Value $lines -Encoding UTF8
     Move-Item -LiteralPath "$list.new" -Destination $list -Force

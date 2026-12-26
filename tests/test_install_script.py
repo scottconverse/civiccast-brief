@@ -141,7 +141,7 @@ def _run_function(name: str, call: str) -> subprocess.CompletedProcess[str]:
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $tree = [Management.Automation.Language.Parser]::ParseFile('{SCRIPT}', [ref]$null, [ref]$null)
-foreach ($name in 'Note', '{name}') {{
+foreach ($name in 'Note', 'Get-Sha256', '{name}') {{
     $found = $tree.Find({{ param($n) $n.Name -eq $name -and
         $n -is [Management.Automation.Language.FunctionDefinitionAst] }}, $true)
     if (-not $found) {{ throw "install.ps1 has no function $name" }}
