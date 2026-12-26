@@ -62,8 +62,8 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument(
         "--past-pages",
         type=Path,
-        help='JSON list of the pages the site ever had ("episodes/<id>", "stories/<id>"), the '
-        "latest change first; one that is not in this build redirects to the home page",
+        help='JSON list of the paths of the pages the site ever had ("/episodes/<id>/"), the most '
+        "wanted rule first; one that is not in this build redirects to the home page",
     )
     home = commands.add_parser("home", help="write the civiccastbrief.org home page")
     home.add_argument(

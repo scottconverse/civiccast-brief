@@ -6,8 +6,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ### A killed page stays down
 
-- The address of an episode, transcript or story that was taken off the site now goes to the home
-  page. Before, Cloudflare could show its old copy of the page for up to a week.
+- The address of a page that left the site now goes to the home page: an episode, transcript or
+  story that was taken off, and a board, topic or month page that went with its last item. Before, Cloudflare could show its old copy of the page for up to a week.
 
 ### Problems are reported
 
