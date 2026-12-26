@@ -14,6 +14,9 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# robocopy ends with a code above 0 when all went well. Windows PowerShell 5.1 has no such
+# setting and only gains a variable that nothing reads.
+$PSNativeCommandUseErrorActionPreference = $false
 
 $KeepDaily  = 30          # newest dated folders to keep
 $MonthlyMax = 366         # keep one folder per month if younger than this
@@ -77,29 +80,15 @@ function Get-FolderMb([string]$path) {
 
 # robocopy returns 0-7 for success. Return the code without treating it as an error.
 function Invoke-Robocopy([string]$src, [string]$dst, [string[]]$extra) {
-    $old = $PSNativeCommandUseErrorActionPreference
-    $PSNativeCommandUseErrorActionPreference = $false
-    try {
-        & robocopy $src $dst /E /XF *.wav desk*.db desk*.db-wal desk*.db-shm desk*.db-journal `
-            /R:2 /W:5 /NP /NFL /NDL @extra | Out-Null
-        return $LASTEXITCODE
-    }
-    finally {
-        $PSNativeCommandUseErrorActionPreference = $old
-    }
+    & robocopy $src $dst /E /XF *.wav desk*.db desk*.db-wal desk*.db-shm desk*.db-journal `
+        /R:2 /W:5 /NP /NFL /NDL @extra | Out-Null
+    return $LASTEXITCODE
 }
 
 # Run the venv python and return its exit code.
 function Invoke-Python([string]$code, [string[]]$pyArgs) {
-    $old = $PSNativeCommandUseErrorActionPreference
-    $PSNativeCommandUseErrorActionPreference = $false
-    try {
-        & $Python -I -c $code @pyArgs
-        return $LASTEXITCODE
-    }
-    finally {
-        $PSNativeCommandUseErrorActionPreference = $old
-    }
+    & $Python -I -c $code @pyArgs
+    return $LASTEXITCODE
 }
 
 # Copy one SQLite database safely with the SQLite backup API.
@@ -126,8 +115,9 @@ function Copy-SqliteDb([string]$srcFile, [string]$dstFile) {
 function Test-SqliteIntegrity([string]$file) {
     if ((Get-Item -LiteralPath $file).Length -eq 0) { return $true }  # empty db is valid
     $uri = "file:" + $file.Replace('\', '/') + '?mode=ro&immutable=1'
-    $code = "import sqlite3,sys; c=sqlite3.connect(sys.argv[1], uri=True); print(c.execute('PRAGMA integrity_check').fetchone()[0])"
-    $out = & $Python -I -c $code $uri 2>&1
+    # The error is printed as output: 5.1 turns a program's redirected error text into an exception.
+    $code = "import sqlite3,sys`ntry:`n c=sqlite3.connect(sys.argv[1], uri=True); print(c.execute('PRAGMA integrity_check').fetchone()[0])`nexcept Exception as e:`n print(e); sys.exit(1)"
+    $out = & $Python -I -c $code $uri
     return (($LASTEXITCODE -eq 0) -and (($out | Out-String).Trim() -eq 'ok'))
 }
 

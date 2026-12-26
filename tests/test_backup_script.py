@@ -14,10 +14,11 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "ops" / "backup-brief.ps1"
-PWSH = shutil.which("pwsh")
+#: The scheduled task may use either: PowerShell 7, or the Windows PowerShell 5.1 of every PC.
+SHELLS = [name for name in ("pwsh", "powershell") if shutil.which(name)]
 
 pytestmark = pytest.mark.skipif(
-    sys.platform != "win32" or PWSH is None,
+    sys.platform != "win32" or not SHELLS,
     reason="ops\\backup-brief.ps1 is a Windows PowerShell script",
 )
 
@@ -38,7 +39,8 @@ def _value(path: Path) -> str:
 class Box:
     """A run PC's folders, small."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, shell: str) -> None:
+        self.shell = shell
         self.source = root / "scratch"
         self.dest = root / "backups"
         self.accounts = root / "accounts" / "desk.db"
@@ -48,8 +50,7 @@ class Box:
         (self.erie / "story.txt").write_text("first", encoding="utf-8")
         _database(self.accounts, "accounts")
 
-    def run(self, *more: str) -> subprocess.CompletedProcess[str]:
-        assert PWSH is not None
+    def command(self, *more: str) -> list[str]:
         paths = {
             "-Source": self.source,
             "-Dest": self.dest,
@@ -57,8 +58,12 @@ class Box:
             "-Python": sys.executable,
         }
         args = [str(part) for pair in paths.items() for part in pair]
+        shell = [self.shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
+        return [*shell, "-File", str(SCRIPT), *args, *more]
+
+    def run(self, *more: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [PWSH, "-NoProfile", "-NonInteractive", "-File", str(SCRIPT), *args, *more],
+            self.command(*more),
             capture_output=True,
             text=True,
             timeout=120,
@@ -77,9 +82,11 @@ class Box:
         return (self.dest / "last-result.txt").read_text(encoding="utf-8").strip()
 
 
-@pytest.fixture
-def box(tmp_path: Path) -> Box:
-    return Box(tmp_path)
+@pytest.fixture(params=SHELLS)
+def box(tmp_path: Path, request: pytest.FixtureRequest) -> Box:
+    root = tmp_path / "CivicCast Brief"  # the real accounts folder has a space in it
+    root.mkdir()
+    return Box(root, request.param)
 
 
 def test_every_city_and_the_accounts_are_backed_up(box: Box) -> None:
