@@ -277,7 +277,11 @@ def sync_folder(source: Path, out: Path, say: Callable[[str], None], what: str) 
         if gone.is_file() and _inside(out, gone):
             gone.unlink()
             removed += 1
-    manifest.write_text(json.dumps(sorted(now), indent=1), encoding="utf-8")
+    # The list is replaced, not written into, so a link in its place is not followed.
+    fresh = out / f"{MANIFEST}.new"
+    fresh.unlink(missing_ok=True)
+    fresh.write_text(json.dumps(sorted(now), indent=1), encoding="utf-8")
+    fresh.replace(manifest)
     say(f"{what}: {copied} file(s) copied, {removed} removed, into {out}")
 
 

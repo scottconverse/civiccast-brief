@@ -175,6 +175,18 @@ def test_a_folder_deploy_does_not_copy_through_a_link_that_leads_outside(tmp_pat
     assert list(other.iterdir()) == []
 
 
+def test_the_file_list_is_not_written_through_a_link(tmp_path):
+    site, _ = _built(tmp_path)
+    web, mine = tmp_path / "web", tmp_path / "mine.txt"
+    web.mkdir()
+    mine.write_text("mine", encoding="utf-8")
+    # A hard link needs no special rights on Windows; a symbolic link goes the same way.
+    (web / deploy.MANIFEST).hardlink_to(mine)
+    deploy.sync_folder(site, web, lambda _line: None, "site")
+    assert mine.read_text(encoding="utf-8") == "mine"
+    assert "index.html" in json.loads((web / deploy.MANIFEST).read_text(encoding="utf-8"))
+
+
 def _link_folder(link: Path, target: Path) -> None:
     """A folder link; on Windows a junction, which needs no special rights."""
     if sys.platform == "win32":
