@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import pytest
 
+from civiccast_brief.meeting.roster import Member, Roster
 from civiccast_brief.script.checker import (
     CheckReport,
     _named_voters,
@@ -1217,3 +1218,104 @@ def test_another_code_or_an_amount_said_digit_by_digit_fails(claim, line):
         code for _, code in _middle_errors(_fact_recap(claim), ScriptLine("S1", line, ("c1",)))
     }
     assert "number" in codes
+
+
+# --- Plain words read as names, Lyons, Dec 7 2026: each of these cut a true line -------------
+
+LYONS = {
+    "c39": ("Seward preapplication", "A speaker said preapp was expected to happen in 2027."),
+    "c114": ("Ordinance 1225", "A motion was made to continue ordinance 1225."),
+    "c191": ("Neighbor concerns on Bikeway", "Neighbors had more concerns about the design."),
+    "c236": ("Final actions", "Ordinance 1225 was continued to a date certain of 31527."),
+}
+
+
+def _lyons_errors(text: str, *ids: str, roster: Roster | None = None) -> list[str]:
+    recap = Recap(
+        city="Lyons",
+        body="Board of Trustees",
+        meeting_date="December 7, 2026",
+        video_id="81apkvljg4",
+        claims=tuple(Claim(cid, *LYONS[cid], "0:00:00", "") for cid in ids),
+    )
+    lines = [
+        ScriptLine("S1", "Welcome to CivicCast Brief."),
+        ScriptLine("S2", text, ids),
+        ScriptLine("S1", "Right."),
+    ]
+    return [i.message for i in check_script(recap, lines, roster=roster).errors if i.line == 2]
+
+
+@pytest.mark.parametrize(
+    ("text", "cited"),
+    [
+        ("At Seward, preapplication was expected in twenty twenty-seven.", "c39"),
+        ("Preapplication was expected in twenty twenty-seven.", "c39"),
+        ("Neighbors raised concerns about the Bikeway design.", "c191"),
+        ("A motion was made to continue Ordinances twelve twenty-five.", "c114"),
+        ("Ordinance twelve twenty-five was continued to March fifteenth.", "c236"),
+        ("It was continued to March fifteenth, twenty twenty-seven.", "c236"),
+    ],
+)
+def test_a_plain_word_the_cited_claim_supports_is_not_a_name(text, cited):
+    assert _lyons_errors(text, cited) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "cited", "wrong"),
+    [
+        # A topic can start with a person's name, so a topic word that acts is still checked.
+        ("Seward said preapplication was expected in twenty twenty-seven.", "c39", "Seward"),
+        ("A speaker thanked Seward.", "c39", "Seward"),
+        ("At Seward Quorbex, preapplication was expected.", "c39", "Seward"),
+        ("At Quorbex, preapplication was expected in twenty twenty-seven.", "c39", "Quorbex"),
+        ("Neighbors raised concerns about the Quorbex design.", "c191", "Quorbex"),
+        ("Ordinance twelve twenty-five was continued to April fifteenth.", "c236", "April"),
+        ("Ordinance twelve twenty-five was continued to March sixteenth.", "c236", "16"),
+        ("A motion was made to continue the ordinance to March.", "c114", "March"),
+    ],
+)
+def test_a_name_or_date_the_cited_claim_lacks_still_fails(text, cited, wrong):
+    assert any(wrong in message for message in _lyons_errors(text, cited))
+
+
+def test_the_end_of_a_spelled_out_plural_is_not_a_name():
+    from civiccast_brief.script.checker import _proper_nouns
+
+    assert _proper_nouns("They passed two A-T-Bs with Lee-Hobbs.") == ["Lee", "Hobbs"]
+
+
+def test_a_roster_name_in_a_topic_is_still_a_person():
+    roster = Roster(
+        city="Lyons",
+        body="Board of Trustees",
+        state="CO",
+        sources=(),
+        members=(Member("Ann Seward", "Ann", "Seward", "Trustee"),),
+    )
+    assert _lyons_errors("At Seward, preapplication was expected.", "c39", roster=roster)
+
+
+def test_a_plural_is_matched_and_a_different_surname_is_not():
+    from civiccast_brief.script.checker import _loose_phrase_in
+
+    for word, claim in (
+        ("Ordinances", "ordinance 1225"),
+        ("Business", "the businesses"),
+        ("House", "two houses"),
+        ("Policies", "a policy"),
+        ("Boulder's", "Boulder"),
+    ):
+        assert _loose_phrase_in(word, [claim]), word
+    for word, claim in (("Jones", "Jon spoke"), ("Browne", "Brown"), ("Kaplan", "Raplan")):
+        assert not _loose_phrase_in(word, [claim]), word
+
+
+def test_a_date_run_together_by_the_captions_is_read_only_one_way():
+    from civiccast_brief.script.checker import _run_together_dates
+
+    assert _run_together_dates("to a date certain of 31527.") == {"march", "15", "2027"}
+    # January 11 or November 1: not clear, so it gives nothing.
+    assert _run_together_dates("to a date certain of 11127.") == set()
+    # A number that is not called a date is a number.
+    assert _run_together_dates("The bid was 31527 dollars.") == set()

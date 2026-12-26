@@ -251,6 +251,10 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   beside it, `app-before-<date>`, which you can delete.
 - The installer gets one fixed version of uv and checks it against its SHA-256. It no longer runs a
   setup script from the web.
+- The script check no longer cuts a true line for a plain word it took for a name: "Ordinances" when
+  the source says "ordinance", a street or project the source's topic names ("At Seward", "the
+  Bikeway design"), or a date the captions ran together ("31527" for March 15, 2027). It also stops
+  accepting a wrong name whose first letter alone differs ("Seaver" for "Weaver").
 
 ## 1.1.1 — 2026-12-07
 
