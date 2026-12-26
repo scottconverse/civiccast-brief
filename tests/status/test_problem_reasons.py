@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import Any, cast
 
 from fastapi.testclient import TestClient
 
-from civiccast_brief.review.store import ReviewStore
+from civiccast_brief.review.store import ALWAYS, ReviewStore
 from civiccast_brief.status.app import create_app
 from civiccast_brief.status.audience import not_connected
 from civiccast_brief.status.cities import CityData, _desk_summary, collect_cities
@@ -572,3 +573,82 @@ def test_a_part_of_a_source_that_was_not_read_is_amber_and_the_run_stays_ok(tmp_
     assert (problem.severity, problem.source) == ("amber", "run")
     assert problem.message == "Erie: 1 part of its sources could not be read - Dec 20"
     assert problem.reason == "civicplus:x: /Archive.aspx answered HTTP 403"
+
+
+def _desk_with_change(folder: Path, *, state: str, reason: str) -> str:
+    """A desk whose one published story had its last press recorded so. Returns the text's hash."""
+    sections = [{"paragraphs": [{"text": "x", "cites": []}]}]
+    with ReviewStore(folder / "desk.db") as store:
+        item = store.add_item(
+            kind="article",
+            meeting_id="m1",
+            title="Council story",
+            meeting_date="December 15, 2026",
+            article={"headline": "Council story", "sections": sections},
+        )
+        store.publish(item.id, site=ALWAYS)
+        [change] = store.site_changes().values()
+        store.settle_site_change(change, state, reason)
+        return item.content_hash
+
+
+def _write_state(folder: Path, **data: Any) -> None:
+    path = folder / "runs" / "weekly" / "weekly-state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"meetings": {}, **data}), encoding="utf-8")
+
+
+def test_a_deploy_by_the_desk_clears_an_earlier_failed_one(tmp_path: Path) -> None:
+    folder = tmp_path / "weekly-erie"
+    text = "2026-12-19T06:10:00 weekly run exit code 0\n2026-12-19T06:12:00 deploy exit code 1\n"
+    _install_log(tmp_path, "erie", "2026-12-19_0600.log", text)
+    _write_state(folder, on_site={"at": "2026-12-18T10:00:00+00:00", "items": {}})
+    [problem] = _problems(collect_cities(tmp_path, now=NOW, cities=("erie",)))
+    assert "the website update failed" in problem.message
+
+    _write_state(folder, on_site={"at": "2026-12-20T10:00:00+00:00", "items": {}})
+    collection = collect_cities(tmp_path, now=NOW, cities=("erie",))
+    assert _problems(collection) == []
+    deploy = collection.cities[0].last_deploy
+    assert deploy is not None and deploy["ok"] is True
+    assert datetime.fromisoformat(deploy["at"]) == datetime(2026, 12, 20, 10, 0, tzinfo=UTC)
+
+
+def test_a_failed_deploy_by_the_desk_is_a_problem_until_the_site_has_the_change(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "weekly-erie"
+    folder.mkdir()
+    why = "the Pages deploy failed (exit code 1)"
+    text = _desk_with_change(folder, state="failed", reason=why)
+    _write_state(folder, on_site={"at": "2026-12-20T10:00:00+00:00", "items": {}})
+
+    [problem] = _problems(collect_cities(tmp_path, now=NOW, cities=("erie",)))
+    assert (problem.severity, problem.source) == ("red", "deploy")
+    assert problem.message == "Erie: a change made on the desk is not on the website"
+    assert why in problem.reason
+    assert "Council story" in problem.evidence
+
+    # The weekly run has put it on since; the old press proves nothing then.
+    items = {"article:m1": text}
+    _write_state(folder, on_site={"at": "2026-12-20T12:00:00+00:00", "items": items})
+    assert _problems(collect_cities(tmp_path, now=NOW, cities=("erie",))) == []
+
+
+def test_a_change_from_the_desk_that_worked_or_waits_is_no_problem(tmp_path: Path) -> None:
+    folder = tmp_path / "weekly-erie"
+    folder.mkdir()
+    for state in ("done", "waiting"):
+        (folder / "desk.db").unlink(missing_ok=True)
+        _desk_with_change(folder, state=state, reason="")
+        assert _problems(collect_cities(tmp_path, now=NOW, cities=("erie",))) == []
+
+
+def test_a_killed_weekly_run_is_over_once_a_later_publish_worked(tmp_path: Path) -> None:
+    _install_log(tmp_path, "erie", "2026-12-19_0600.log", "2026-12-19T06:00:00 run started\n")
+    name = "publish-2026-12-20_0900.log"
+    _install_log(tmp_path, "erie", name, "2026-12-20T09:05:00 publish exit code 1\n")
+    messages = [p.message for p in _problems(collect_cities(tmp_path, now=NOW, cities=("erie",)))]
+    assert "Erie: the last weekly run did not finish - Dec 19" in messages
+    _install_log(tmp_path, "erie", name, "2026-12-20T09:05:30 publish exit code 0\n\n")
+    assert _problems(collect_cities(tmp_path, now=NOW, cities=("erie",))) == []

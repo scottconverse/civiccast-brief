@@ -19,7 +19,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   still runs on what there is. A document that came but has no text to read stays a note.
 - A site build that stops part way can no longer be deployed. The build removes the home page first
   and writes it last, and every deploy looks for the home page.
-- The status page reports a failed website update, a weekly run that never finished, and a desk
+- The status page reports a failed website update, a change made on the desk that did not reach the
+  website, a weekly run that never finished, and a desk
   database or run logs it could not read. Before, these were in the city's card at most, or nowhere.
 - After a restart the status page shows each panel as soon as it is read, and says which is still
   being read, instead of waiting minutes for the slowest.

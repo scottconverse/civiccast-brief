@@ -614,6 +614,21 @@ def build_problems(
                     log=str(deploy.get("log") or ""),
                 )
             )
+        if city.off_site:
+            count = len(city.off_site)
+            what = "a change" if count == 1 else f"{count} changes"
+            problems.append(
+                Problem(
+                    "red",
+                    82,
+                    f"{city.name}: {what} made on the desk {'is' if count == 1 else 'are'}"
+                    " not on the website",
+                    "deploy",
+                    city.slug,
+                    reason=_clip(city.off_site[0]["reason"]),
+                    evidence=_clip("; ".join(change["title"] for change in city.off_site)),
+                )
+            )
         if city.desk_error:
             problems.append(
                 Problem(
