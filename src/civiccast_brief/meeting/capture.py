@@ -206,6 +206,7 @@ def capture_captions(
     browser: panel.PanelBrowser | None = None,
     now: datetime | None = None,
     allow_local_transcription: bool = False,
+    transcribe_uncaptioned: bool = False,
 ) -> Capture:
     """Fetch the auto-caption track for one YouTube video id into ``work_dir``.
 
@@ -215,6 +216,11 @@ def capture_captions(
     (spec 8.4.2); ``browser`` stands in for Chrome in tests. A video posted less than
     :data:`CAPTIONS_NOT_YET_DAYS` ago whose captions are still missing raises
     :class:`CaptionsNotYet`, not a failure. ``now`` (UTC) fixes the clock for tests.
+
+    A public recording without captions raises :class:`RecordedVideoWithoutCaptions`, for the
+    caller to transcribe: at once with ``allow_local_transcription``; with
+    ``transcribe_uncaptioned`` only when it was posted that many days ago or more and its watch
+    page confirms it has none. A bot check, a rate limit or a page that did not open never does.
     """
     if not video_id.replace("-", "").replace("_", "").isalnum():
         raise CaptureError(f"not a YouTube video id: {video_id!r}")
@@ -240,12 +246,19 @@ def capture_captions(
                     if recording is not None:
                         raise RecordedVideoWithoutCaptions(recording) from panel_exc
                 posted = _posted_at(work_dir, video_id)
-                if posted is not None and (now or datetime.now(UTC)) - posted < timedelta(
-                    days=CAPTIONS_NOT_YET_DAYS
-                ):
+                age = None if posted is None else (now or datetime.now(UTC)) - posted
+                if posted and age is not None and age < timedelta(days=CAPTIONS_NOT_YET_DAYS):
                     raise CaptionsNotYet(
                         f"{CAPTIONS_NOT_YET_REASON} (posted {posted.date()})"
                     ) from exc
+                if (
+                    transcribe_uncaptioned
+                    and age is not None
+                    and isinstance(exc, NoCaptionTrack)
+                    and isinstance(panel_exc, panel.NoPanel)
+                    and (recording := _public_recording(work_dir, video_id)) is not None
+                ):
+                    raise RecordedVideoWithoutCaptions(recording) from panel_exc
                 raise CaptureError(f"{exc}; then the Show transcript panel: {panel_exc}") from exc
 
     if caption.name.endswith(panel.SUFFIX):

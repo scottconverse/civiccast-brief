@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 
 from desk_signin import signed_in
 
+from civiccast_brief.review import plain, web
 from civiccast_brief.review import store as review_store
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.review.web import make_desk_app
@@ -115,3 +117,83 @@ def test_weekly_job_keeps_its_summary_after_test_and_publish_runs(tmp_path):
         assert f'href="/runs/{weekly_id}">Run output' in page.text
         assert "script repair failed" in page.text
         assert "output unrelated" not in page.text
+
+
+def test_an_old_roundup_is_not_in_the_summary_while_roundups_are_off(
+    tmp_path, monkeypatch, article
+):
+    city, work = tmp_path / "city", tmp_path / "runs" / "weekly"
+    logs = tmp_path / "live" / "logs"
+    for folder in (city, work, logs):
+        folder.mkdir(parents=True)
+    at = datetime.fromisoformat("2026-12-03T06:47:32").astimezone().isoformat()
+    monkeypatch.setattr(review_store, "_now", lambda: at)
+    with ReviewStore(tmp_path / "desk.db") as store:
+        held = store.add_item(
+            meeting_id="roundup December 3, 2026",
+            title="The week",
+            meeting_date="December 3, 2026",
+            kind="article",
+            article=article,
+            checks_passed=False,
+            auto_publish=True,
+        )
+        (logs / "2026-12-03_0600.log").write_text(
+            "2026-12-03T06:00:01 weekly run started\n"
+            f"staged article item {held.id} (review)\n"
+            "roundup: failed: roundup article stage failed\n"
+            "2026-12-03T07:24:51 weekly run exit code 1\n"
+            "2026-12-03T07:25:22 deploy exit code 0\n",
+            encoding="utf-8",
+        )
+        client = signed_in(make_desk_app(store, city_dir=city, weekly_work=work))
+
+        def summary() -> str:
+            page = client.get("/").text.split('aria-labelledby="weekly-summary-title">', 1)[1]
+            return page.split("</section>", 1)[0]
+
+        assert "Needs attention (1)" not in summary()
+        assert "roundup article stage failed" not in summary()
+        assert "Weekly roundup (article)" not in summary()
+        (work / "weekly-state.json").write_text(
+            json.dumps({"meetings": {}, "roundups": {}, "roundups_on": True}), encoding="utf-8"
+        )
+        assert "roundup article stage failed" in summary()
+        assert "Weekly roundup (article)" in summary()
+
+
+def test_the_problems_list_leaves_out_an_old_roundup_while_roundups_are_off(tmp_path, article):
+    city, work = tmp_path / "city", tmp_path / "runs" / "weekly"
+    for folder in (city, work):
+        folder.mkdir(parents=True)
+    with ReviewStore(tmp_path / "desk.db") as store:
+
+        def roundup(day: str, *, passed: bool) -> int:
+            return store.add_item(
+                meeting_id=f"roundup December {day}, 2026",
+                title=f"Week {day}",
+                meeting_date=f"December {day}, 2026",
+                kind="article",
+                article={**article, "headline": f"Week {day}"},
+                checks_passed=passed,
+            ).id
+
+        roundup("2", passed=True)
+        roundup("3", passed=False)
+        store.hold(roundup("4", passed=False))
+        online = roundup("5", passed=True)
+        store.publish(online)
+        client = signed_in(make_desk_app(store, city_dir=city, weekly_work=work))
+
+        def problems() -> str:
+            return client.get("/").text.split("<h3>Problems (", 1)[1].split("</section>", 1)[0]
+
+        assert problems().startswith("0)")
+        (work / "weekly-state.json").write_text(
+            json.dumps({"meetings": {}, "roundups": {}, "roundups_on": True}), encoding="utf-8"
+        )
+        assert problems().startswith("3)")
+        # A published roundup that did not reach the site is a problem all the same.
+        lines = {online: plain.SiteLine("Not on the site: signed out.", "failed")}
+        [problem] = web._problems(store.list_items(), None, lines, roundups=False)
+        assert problem.why == "Not on the site: signed out."

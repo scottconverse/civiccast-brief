@@ -513,6 +513,17 @@ class DeskApp:
                 lines[item.id] = line
         return lines
 
+    def roundups_on(self) -> bool:
+        """Whether the weekly run makes roundups. A desk with no work folder cannot tell."""
+        from civiccast_brief.weekly.run import ROUNDUPS_KEY, STATE_NAME, State, StateError
+
+        if self.weekly_work is None:
+            return True
+        try:
+            return State(self.weekly_work / STATE_NAME).data.get(ROUNDUPS_KEY) is True
+        except (StateError, OSError):
+            return False
+
     def on_site(self) -> OnSite:
         """What the city's public site holds now, as far as this computer knows."""
         from civiccast_brief.weekly.run import STATE_NAME, State, StateError
@@ -1040,10 +1051,14 @@ class Problem:
 
 
 def _problems(
-    items: Sequence[DeskItem], job: Any, site_lines: Mapping[int, plain.SiteLine]
+    items: Sequence[DeskItem],
+    job: Any,
+    site_lines: Mapping[int, plain.SiteLine],
+    *,
+    roundups: bool = True,
 ) -> list[Problem]:
     """What needs the editor: a failed last run, a site that does not show what was decided,
-    failed checks, unpublished work."""
+    failed checks, unpublished work. With ``roundups`` off, an unpublished roundup is none."""
     found: list[Problem] = []
     if job is not None and job.last is not None and job.last.status in ("failed", "interrupted"):
         why = f"The last run {job.last.status}"
@@ -1057,6 +1072,8 @@ def _problems(
         line = site_lines.get(item.id)
         if line is not None and line.state == "failed":
             found.append(Problem(name, line.text, f"/items/{item.id}"))
+        if item.meeting_id.startswith("roundup ") and not roundups:
+            continue
         if item.status in ("review", "held") and item.checks_passed is False:
             note = f": {plain.check_issue(item.checks_note)}" if item.checks_note else ""
             found.append(
@@ -1166,7 +1183,9 @@ def _add_run_routes(
             status=code,
             title="Weekly job",
             job=job,
-            weekly_summary=weekly_summary.latest(state.store, station),
+            weekly_summary=weekly_summary.latest(
+                state.store, station, roundups=state.roundups_on()
+            ),
             notice=notice,
             notice_bad=bad,
             no_city=state.city_dir is None,
@@ -1546,8 +1565,10 @@ def make_desk_app(
             error="",
             setup=setup if setup.show else None,
             job=job,
-            weekly_summary=weekly_summary.latest(store, station) if not status else None,
-            problems=_problems(everything, job, state.site_lines()),
+            weekly_summary=weekly_summary.latest(store, station, roundups=state.roundups_on())
+            if not status
+            else None,
+            problems=_problems(everything, job, state.site_lines(), roundups=state.roundups_on()),
             went_out=[i for i in everything if i.status == "published"],
         )
 

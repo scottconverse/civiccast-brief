@@ -203,7 +203,7 @@ def _settings(tmp_path, **kw):
     (city / "rosters" / "planning-commission.json").write_text(
         json.dumps({"body": PZ, "members": []}), encoding="utf-8"
     )
-    return Settings(city=city, work=tmp_path / "work", db=tmp_path / "desk.db", **kw)
+    return Settings(city=city, work=tmp_path / "work", db=tmp_path / "desk.db", roundups=True, **kw)
 
 
 def _week(settings, run):

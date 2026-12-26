@@ -68,6 +68,20 @@ _PANEL_JS: Final = """() => {
 }"""
 
 
+#: What an open watch page's own player says: whether the video plays, which one it is, and how
+#: many caption tracks it has.
+_PLAYER_JS: Final = """() => {
+  const player = window.ytInitialPlayerResponse || {};
+  const list = ((player.captions || {}).playerCaptionsTracklistRenderer || {}).captionTracks;
+  return {status: (player.playabilityStatus || {}).status || null,
+    video: (player.videoDetails || {}).videoId || null, tracks: (list || []).length};
+}"""
+
+
+class NoTranscript(FetchError):
+    """The watch page opened and plays, and YouTube shows no captions and no transcript on it."""
+
+
 class Browser(Protocol):
     """What a reader asks of the browser. Tests give a fake one."""
 
@@ -291,7 +305,10 @@ class Chrome:
             try:
                 button.first.wait_for(state="visible", timeout=15_000)
             except Error as exc:
-                raise FetchError(f"{url}: the page has no Show transcript button") from exc
+                player = page.evaluate(_PLAYER_JS)
+                plays = player["status"] == "OK" and url.endswith(f"v={player['video']}")
+                kind = NoTranscript if plays and not player["tracks"] else FetchError
+                raise kind(f"{url}: the page has no Show transcript button") from exc
             button.first.click()
             page.wait_for_selector(_PANEL_LINE, timeout=TIMEOUT_MS)
             return dict(page.evaluate(_PANEL_JS))

@@ -14,6 +14,7 @@ does only the site steps, for what is published on the desk now; no meeting is l
 
 Exit 0 when every runnable meeting and the site steps finished; 1 when any failed. A meeting
 that cannot be run (no video, cancelled, no body) is listed with the reason and is not a failure.
+A source that stops the reader with a challenge page is a warning until its third week in a row.
 Rerun the same command to try the failed steps again.
 """
 
@@ -29,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from civiccast_brief.city import CityError, load_city
+from civiccast_brief.citybuild.browser import BLOCKED
 from civiccast_brief.claude_lock import TURNS_ENV
 from civiccast_brief.sources import MeetingCorrection, SourceError, load_sources
 from civiccast_brief.speech.windows_process import parent_alive, task_parent_pid
@@ -55,6 +57,8 @@ from civiccast_brief.weekly.run import (
 )
 
 HTML_AGENDA = 3
+#: A source blocked by a challenge page fails the run from this week in a row on.
+BLOCKED_WEEKS = 3
 
 
 def real_listers(client: Any) -> Listers:
@@ -222,6 +226,7 @@ def _run(args: argparse.Namespace, listers: Listers | None = None) -> int:
         transcribe_youtube=args.transcribe_youtube,
         redo=tuple(args.redo or ()),
         document_briefs=args.document_briefs,
+        roundups=args.roundups,
     )
     if listers is not None:
         return _week(
@@ -277,6 +282,55 @@ def _publish(args: argparse.Namespace) -> int:
     return 1 if report.failed else 0
 
 
+def _today() -> date:
+    return date.today()
+
+
+def _iso_week(day: date) -> str:
+    year, number, _ = day.isocalendar()
+    return f"{year}-W{number:02}"
+
+
+def _blocked_count(saved: object) -> dict[str, Any] | None:
+    """A source's saved count, or None for a damaged one."""
+    if not isinstance(saved, dict):
+        return None
+    weeks, week = saved.get("weeks"), saved.get("week")
+    return {"weeks": weeks, "week": week} if type(weeks) is int and isinstance(week, str) else None
+
+
+def _blocked_warnings(work: Path, sources: Any, problems: list[str]) -> dict[str, str]:
+    """The problems that are still a warning, each with its line: the source answered with a
+    challenge page, in fewer than :data:`BLOCKED_WEEKS` weeks in a row.
+
+    The count is kept in ``weekly-state.json``. More runs in one week count once. A source that
+    answers loses its count, and a week it was not blocked in starts the count again."""
+    state = State(work / STATE_NAME)
+    saved = state.data.get("blocked_sources", {})
+    before = saved if isinstance(saved, dict) else {}
+    week, last_week = _iso_week(_today()), _iso_week(_today() - timedelta(days=7))
+    counts: dict[str, Any] = {}
+    warnings: dict[str, str] = {}
+    for source in sources:
+        failed = [problem for problem in problems if problem.startswith(f"{source.id}: ")]
+        blocked = [problem for problem in failed if BLOCKED in problem]
+        count = _blocked_count(before.get(source.id))
+        if blocked and (count is None or count["week"] != week):
+            earlier = count["weeks"] if count and count["week"] == last_week else 0
+            count = {"weeks": earlier + 1, "week": week}
+        if failed and count:
+            counts[source.id] = count
+        if blocked and count["weeks"] < BLOCKED_WEEKS:
+            weeks = f"{count['weeks']} week" + ("" if count["weeks"] == 1 else "s")
+            note = f"(blocked {weeks} in a row; the run fails from week {BLOCKED_WEEKS})"
+            warnings |= {problem: f"{problem} {note}" for problem in blocked}
+    if counts != saved:
+        state.data["blocked_sources"] = counts
+        work.mkdir(parents=True, exist_ok=True)
+        state.save()
+    return warnings
+
+
 def _week(
     name: str,
     sources: Any,
@@ -304,9 +358,15 @@ def _week(
     print(f"{name}: {len(meetings)} meeting(s) from {first} to {last}")
     if unfinished := sum(meeting.key in owed for meeting in late):
         print(f"{name}: {unfinished} unfinished meeting(s) from before {first} to try again")
+    try:
+        warnings = _blocked_warnings(settings.work, sources, problems)
+    except StateError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    problems = [problem for problem in problems if problem not in warnings]
     for problem in problems:
         print(f"source problem: {problem}", file=sys.stderr)
-    for problem in dict.fromkeys(listers.partial):
+    for problem in dict.fromkeys([*warnings.values(), *listers.partial]):
         print(f"partial source problem: {problem}", file=sys.stderr)
     if settings.transcribe_youtube:
         video_key = f"youtube:{settings.transcribe_youtube}"
@@ -414,6 +474,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--document-briefs",
         action="store_true",
         help="write a short brief from the documents of a meeting that has no video",
+    )
+    run.add_argument(
+        "--roundups",
+        action="store_true",
+        help="also make the weekly roundup from two or more meetings (off by default)",
     )
     _site_options(run)
     publish = commands.add_parser("publish", help="build the site from what is published now")

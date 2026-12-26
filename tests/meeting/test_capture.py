@@ -1,13 +1,18 @@
 import json
 import subprocess
+import sys
+import types
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from civiccast_brief.article.writer import video_link
+from civiccast_brief.citybuild import browser as chrome
+from civiccast_brief.citybuild.fetch import FetchError
 from civiccast_brief.meeting import capture as C
 from civiccast_brief.meeting import direct, pipeline
+from civiccast_brief.meeting.cli import main as meeting_main
 from civiccast_brief.record import proc
 from civiccast_brief.script.recap import load_recap
 
@@ -519,3 +524,132 @@ def test_when_the_panel_fails_too_both_reasons_are_given(tmp_path):
         C.capture_captions("abc123XYZ_-", tmp_path, python="py", runner=runner)
     assert "wrote no caption file" in str(raised.value)
     assert "Show transcript panel: no Chrome in tests" in str(raised.value)
+
+
+# ----- The weekly run transcribes an old video with no captions by itself -----------------------
+
+
+class PlaywrightError(Exception):
+    """Stands in for Playwright's own error; CI does not install Playwright."""
+
+
+@pytest.fixture
+def playwright(monkeypatch):
+    sync_api = types.ModuleType("playwright.sync_api")
+    sync_api.Error = PlaywrightError
+    monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", sync_api)
+
+
+class WatchPage:
+    """A watch page with no Show transcript button; ``status``, ``video`` and ``tracks`` are what
+    the page's own player says of the video."""
+
+    def __init__(self, status, video, tracks):
+        self.player = {"status": status, "video": video, "tracks": tracks}
+
+    def new_page(self):
+        return self
+
+    def goto(self, *_args, **_kwargs):
+        return None
+
+    def locator(self, _selector):
+        return self
+
+    @property
+    def first(self):
+        return self
+
+    def wait_for(self, **_kwargs):
+        raise PlaywrightError("Timeout 15000ms exceeded")
+
+    def evaluate(self, _js):
+        return self.player
+
+
+def _chrome(status="OK", video="abc123XYZ_-", tracks=0):
+    reader = chrome.Chrome()
+    reader._page = WatchPage(status, video, tracks)
+    return reader
+
+
+def _auto(tmp_path, browser, *, day=30, info=PUBLIC_RECORDING, runner=None):
+    return C.capture_captions(
+        PUBLIC_RECORDING["id"],
+        tmp_path,
+        python="py",
+        runner=runner or NoCaptionsRunner(tmp_path, info),
+        browser=browser,
+        now=datetime(2026, 11, day, tzinfo=UTC),
+        transcribe_uncaptioned=True,
+    )
+
+
+def test_a_week_old_video_with_no_captions_anywhere_is_transcribed(tmp_path, playwright):
+    with pytest.raises(C.RecordedVideoWithoutCaptions):
+        _auto(tmp_path, _chrome())  # posted November 23, exactly 7 days before
+
+
+def test_a_newer_video_with_no_captions_still_waits(tmp_path, playwright):
+    with pytest.raises(C.CaptionsNotYet):
+        _auto(tmp_path, _chrome(), day=29)
+
+
+@pytest.mark.parametrize(
+    "player",
+    [
+        {"status": "LOGIN_REQUIRED"},  # YouTube's bot check
+        {"status": None, "video": None},  # a consent or error page
+        {"video": "other_video"},
+        {"tracks": 1},  # the page lists captions the button did not show
+    ],
+)
+def test_a_page_that_does_not_show_an_uncaptioned_video_is_a_failure(tmp_path, playwright, player):
+    with pytest.raises(C.CaptureError) as raised:
+        _auto(tmp_path, _chrome(**player))
+    assert type(raised.value) is C.CaptureError
+
+
+@pytest.mark.parametrize(
+    "stderr", ["ERROR: Sign in to confirm you're not a bot", "ERROR: HTTP Error 429"]
+)
+def test_a_bot_check_or_a_rate_limit_starts_no_transcription(tmp_path, playwright, stderr):
+    (tmp_path / "abc123XYZ_-.info.json").write_text(json.dumps(PUBLIC_RECORDING), encoding="utf-8")
+    runner = FakeRunner(tmp_path, returncode=1, stderr=stderr, write=False)
+    with pytest.raises(C.CaptureError) as raised:
+        _auto(tmp_path, _chrome(), runner=runner)
+    assert type(raised.value) is C.CaptureError
+
+
+def test_a_panel_that_could_not_be_opened_starts_no_transcription(tmp_path):
+    class Broken:
+        def transcript_panel(self, url):
+            raise FetchError(f"{url}: the transcript panel did not open in Chrome")
+
+    with pytest.raises(C.CaptureError) as raised:
+        _auto(tmp_path, Broken())
+    assert type(raised.value) is C.CaptureError
+
+
+def test_a_video_with_no_posting_date_starts_no_transcription(tmp_path, playwright):
+    undated = {k: v for k, v in PUBLIC_RECORDING.items() if k != "upload_date"}
+    with pytest.raises(C.CaptureError) as raised:
+        _auto(tmp_path, _chrome(), info=undated)
+    assert type(raised.value) is C.CaptureError
+
+
+def test_the_meeting_command_passes_the_weekly_runs_flag_on(tmp_path, monkeypatch):
+    seen = {}
+
+    def capture(video, raw, **kwargs):
+        seen.update(kwargs)
+        raise C.CaptureError("stop here")
+
+    monkeypatch.setattr(pipeline, "capture_captions", capture)
+    roster = tmp_path / "roster.json"
+    roster.write_text(json.dumps({"city": "T", "body": "Council", "members": []}), "utf-8")
+    argv = ["run", "--out", str(tmp_path / "o"), "--roster", str(roster)]
+    assert meeting_main([*argv, "--transcribe-uncaptioned", "--", "abc123XYZ_-"]) == 1
+    assert seen["transcribe_uncaptioned"] is True
+    assert seen["allow_local_transcription"] is False

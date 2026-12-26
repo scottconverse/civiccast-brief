@@ -13,8 +13,9 @@ For each meeting :mod:`find` turned up, in date order:
 6. ``article skill`` (Scott's report-local-news skill run as an agent in its own folder) and
    ``article stage``, with ``documents.json`` when there is one.
 
-With two or more meetings done in the window, a roundup follows: ``script roundup``, a script,
-a written title, and its story built from the new meeting stories (``article from-stories``).
+With ``Settings.roundups`` (``--roundups``, off by default) and two or more meetings done in the
+window, a roundup follows: ``script roundup``, a script, a written title, and its story built from
+the new meeting stories (``article from-stories``).
 
 Then, when the site settings are given: ``review export``; for each published episode not built
 yet, ``audio``, ``episode assemble`` (with the published story of the same meeting), the media
@@ -140,6 +141,8 @@ PUBLISH_KEYS = (
     "handed_items",
     "on_site",
 )
+#: In the state: whether the last whole run made roundups. Without it they are off.
+ROUNDUPS_KEY = "roundups_on"
 ROUNDUP_RETRY_DAYS = 21
 ROUNDUP_MAX_ATTEMPTS = 3
 #: An unfinished meeting is tried for this long after the run that first left it unfinished, and
@@ -243,6 +246,8 @@ class Settings:
     transcribe_youtube: str | None = None
     #: Write a short brief from the documents of a meeting that has no video (off by default).
     document_briefs: bool = False
+    #: Make the weekly roundup and retry failed ones (off by default).
+    roundups: bool = False
     #: Video ids to run again: each is run even when the state says it is done, and the desk
     #: items it already has have their content replaced with this run's.
     redo: tuple[str, ...] = ()
@@ -945,6 +950,8 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
                 argv += ["--title", meeting.title]
             if settings.transcribe_youtube == meeting.video:
                 argv.append("--transcribe-youtube")
+            elif settings.worker is None:  # a cloud run has no speech program
+                argv.append("--transcribe-uncaptioned")
         if meeting.agenda is not None:
             agenda = folder / "agenda.txt"
             agenda.write_text(meeting.agenda.text(date.today()), encoding="utf-8", newline="\n")
@@ -2458,8 +2465,8 @@ def run_week(
     parent_check: Callable[[], bool] | None = None,
     late: Sequence[Found] = (),
 ) -> Report:
-    """Run every meeting not done yet, the roundup, and the site. One meeting's failure is
-    recorded and the run goes on with the next.
+    """Run every meeting not done yet, the roundup when ``settings.roundups`` asks for it, and the
+    site. One meeting's failure is recorded and the run goes on with the next.
 
     With ``limit`` only that many of the newest meetings that would be run (no ``reason`` and
     not ``done``) are tried, newest day first. A meeting that ends ``waiting`` or ``not run``
@@ -2522,6 +2529,8 @@ def run_week(
                 state.data["meetings"].get(meeting.key, {}).get("status") != "done"
             ):
                 _mark_owed(state.meeting(meeting.key), meeting, last)
+        # The status page reads this: an old failed roundup is no problem while off.
+        state.data[ROUNDUPS_KEY] = settings.roundups
         state.save()
     counted = 0
     for meeting in selected:
@@ -2653,31 +2662,10 @@ def run_week(
         report.add("roundup: skipped (--limit)")
     else:
         _give_up_or_name(report, state, {meeting.key for meeting in meetings}, late_keys, last)
-        earliest = last - timedelta(days=ROUNDUP_RETRY_DAYS)
-        for key in sorted(state.data["roundups"]):
-            entry = state.data["roundups"][key]
-            if entry.get("status") != "failed":
-                continue
-            try:
-                day = date.fromisoformat(key)
-            except ValueError:
-                continue
-            if not earliest <= day < last:
-                continue
-            if int(entry.get("attempts", 1)) >= ROUNDUP_MAX_ATTEMPTS:
-                continue
-            retry_meetings = [
-                {**state.data["meetings"][meeting_key], "key": meeting_key}
-                for meeting_key in entry.get("meetings") or []
-                if meeting_key in state.data["meetings"]
-            ]
-            entry.setdefault("folder", str(settings.work / f"{key}-roundup"))
-            line, failed = _attempt_roundup(
-                steps, settings, state, key, entry, retry_meetings, retry=True
-            )
-            report.add(line, failed=failed)
-        line = run_roundup(steps, settings, state, last)
-        report.add(line, failed=line.startswith("roundup: failed"))
+        if settings.roundups:
+            _roundups(report, steps, settings, state, last)
+        else:
+            report.add("roundup: off")
         _hold_stopped_stories(report, settings)
     if settings.site is not None:
         if parent_check is not None and not parent_check():
@@ -2687,6 +2675,35 @@ def run_week(
         state.save()
         locked_publish(report, steps, settings, published)
     return report
+
+
+def _roundups(report: Report, steps: Steps, settings: Settings, state: State, last: date) -> None:
+    """Try the failed roundups again, then make this week's."""
+    earliest = last - timedelta(days=ROUNDUP_RETRY_DAYS)
+    for key in sorted(state.data["roundups"]):
+        entry = state.data["roundups"][key]
+        if entry.get("status") != "failed":
+            continue
+        try:
+            day = date.fromisoformat(key)
+        except ValueError:
+            continue
+        if not earliest <= day < last:
+            continue
+        if int(entry.get("attempts", 1)) >= ROUNDUP_MAX_ATTEMPTS:
+            continue
+        retry_meetings = [
+            {**state.data["meetings"][meeting_key], "key": meeting_key}
+            for meeting_key in entry.get("meetings") or []
+            if meeting_key in state.data["meetings"]
+        ]
+        entry.setdefault("folder", str(settings.work / f"{key}-roundup"))
+        line, failed = _attempt_roundup(
+            steps, settings, state, key, entry, retry_meetings, retry=True
+        )
+        report.add(line, failed=failed)
+    line = run_roundup(steps, settings, state, last)
+    report.add(line, failed=line.startswith("roundup: failed"))
 
 
 def _hold_stopped_stories(report: Report, settings: Settings) -> None:

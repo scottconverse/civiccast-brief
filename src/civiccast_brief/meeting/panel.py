@@ -28,6 +28,10 @@ class PanelError(RuntimeError):
     """The panel could not be read, with the reason."""
 
 
+class NoPanel(PanelError):
+    """The video's page opened, and YouTube shows no captions and no transcript on it."""
+
+
 class PanelBrowser(Protocol):
     def transcript_panel(self, url: str) -> dict[str, Any]:
         """``{"rows": [[timestamp, text], ...], "length": seconds or None}``."""
@@ -73,6 +77,8 @@ def read_panel(video_id: str, work: Path, browser: PanelBrowser | None = None) -
     reader: Any = browser or chrome.shared()
     try:
         found = reader.transcript_panel(url)
+    except chrome.NoTranscript as exc:
+        raise NoPanel(str(exc)) from exc
     except FetchError as exc:
         raise PanelError(str(exc)) from exc
     lines = segments(found.get("rows") or [], found.get("length"))

@@ -398,10 +398,15 @@ python -m civiccast_brief.weekly run --city cities/yourcity --work runs/weekly -
 
 Use that city's regular work folder and desk database to resume its existing meeting. `--review-only`
 stages the episode and story for the desk. Add the city's normal `--diarize` flag if its local voice
-model is set up. The command processes the named meeting alone and leaves the roundup alone. To
+model is set up. The command processes the named meeting alone. To
 run only the meeting pipeline, use `civiccast_brief.meeting run` with the same video ID and the flag
 `--transcribe-youtube`. It keeps the YouTube watch link and timed citations, and records that the
-transcript came from local speech recognition. Scheduled runs still wait for captions as usual.
+transcript came from local speech recognition.
+
+You need this command only when you do not want to wait. The normal weekly run waits 7 days from the
+day the video was posted. If YouTube then still has no captions and no transcript for it, the run transcribes
+the recording on your machine by itself. A bot check or another failed read is not "no captions" and
+starts no transcription. A run with `--worker` does not transcribe YouTube videos.
 
 ## 4. Write and check the script
 
@@ -663,9 +668,10 @@ For each meeting, in date order:
 6. `article skill` writes the story and `article stage` puts it on the desk, published at once when
    its checks passed. A script that fails does not stop the story; it goes out without audio.
 
-With two or more meetings done in the week, a roundup follows: a combined recap, its script, a
-written title (when one passes the check), a story built from the week's stories, and its episode
-on the desk.
+Weekly roundups are off, and the log says `roundup: off`. With `--roundups`, and two or more meetings
+done in the week, a roundup follows: a combined recap, its script, a written title (when one passes
+the check), a story built from the week's stories, and its episode on the desk. That run also tries
+earlier failed roundups again. Roundups that are already published stay on the site.
 
 Then the desk is exported, and every published episode that is not built yet gets its audio, its
 episode JSON (with the published story of the same meeting) and its media files, named after the
@@ -699,9 +705,15 @@ already done, deferred by the time budget, or skipped for a stated reason. After
 build, check the site's episode list and feed. On a hosted site, also verify the deployment and
 fetch the public feed and the new audio.
 
+**A site that blocks the reader.** When a source answers with a challenge page, the log has a
+`partial source problem:` line and the run does not fail for it. In the third week in a row that the
+same source is blocked, the line is `source problem:` and the run exits 1. Several runs in one week
+count once, and a week in which the source answers, or in which no run was blocked, starts the count again. Any other source problem
+fails the run at once.
+
 **Time budget.** `--time-budget-hours HOURS` sets how long a run may keep starting new meetings
 (default 6; `0` means no budget). Once the budget has passed, each meeting left is listed with a
-"not started" line and runs next time; the roundup and the site build still run. When the Windows
+"not started" line and runs next time; the site build still runs. When the Windows
 scheduled task that started the run has ended, the run starts nothing more, saves its state and
 skips the rest. It checks before each meeting and before the site build, so a
 meeting already in progress finishes first.

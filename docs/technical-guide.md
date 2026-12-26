@@ -6,7 +6,7 @@ The 1.0.0 release had annotated object `d1cdbcbd10ec72b7461b4f6becf057d6e5192f8e
 
 The development and product CI commands use Python 3.12 and uv. The product matrix runs on Ubuntu and Windows with `uv sync`, `uv run ruff check`, `uv run ruff format --check` and `uv run pytest`.
 
-Check the official source, meeting date, governing body and caption availability before intake. The ordinary run reads publisher captions when available. A configured source can use local speech-to-text. The exact YouTube override below opts one recording into local transcription if both caption paths fail.
+Check the official source, meeting date, governing body and caption availability before intake. The ordinary run reads publisher captions when available. A configured source can use local speech-to-text. A YouTube video posted 7 or more days ago that has no captions and no transcript is transcribed locally by the weekly run itself. The exact YouTube override below opts one recording into local transcription if both caption paths fail.
 
 Supported entry points include city setup and checks.
 

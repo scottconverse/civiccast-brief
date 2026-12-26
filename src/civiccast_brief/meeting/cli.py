@@ -111,6 +111,7 @@ def _run(args: argparse.Namespace) -> int:
             reuse_draft=args.reuse_draft,
             diarize=args.diarize,
             transcribe_youtube=args.transcribe_youtube,
+            transcribe_uncaptioned=args.transcribe_uncaptioned,
             granicus_host=args.granicus,
             granicus_view_id=args.view_id,
             cablecast_host=args.cablecast,
@@ -230,6 +231,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--transcribe-youtube",
         action="store_true",
         help="locally transcribe a confirmed public YouTube recording if both caption paths fail",
+    )
+    run_cmd.add_argument(
+        "--transcribe-uncaptioned",
+        action="store_true",
+        help="the weekly run's own: transcribe a YouTube recording that was posted a week or more "
+        "ago and has no captions",
     )
     run_cmd.set_defaults(run=_run)
     return parser

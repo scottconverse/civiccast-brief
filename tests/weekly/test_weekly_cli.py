@@ -8,7 +8,8 @@ from types import SimpleNamespace as NS
 import httpx
 import pytest
 
-from civiccast_brief.citybuild import platforms
+from civiccast_brief.citybuild import browser, platforms
+from civiccast_brief.citybuild.fetch import FetchError
 from civiccast_brief.sources import MeetingCorrection
 from civiccast_brief.speech.windows_process import task_parent_pid
 from civiccast_brief.weekly import __main__ as cli
@@ -247,3 +248,129 @@ def test_a_partial_source_problem_is_a_line_and_the_run_still_succeeds(
     assert cli._week("Erie", [], day, day, listers, settings) == 0
     err = capsys.readouterr().err
     assert "partial source problem: civicplus:x: /Archive.aspx answered HTTP 403" in err
+
+
+def test_roundups_are_made_only_when_the_run_asks_for_them(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_run(settings, *_args, **_kwargs):
+        seen.append(settings.roundups)
+        return NS(lines=[], failed=0)
+
+    monkeypatch.setattr(cli, "run_week", fake_run)
+    listers = Listers(primegov=lambda *_: [])
+    args = _args(tmp_path)
+    assert cli._run(args, listers) == 0
+    with_flag = ["run", "--city", str(args.city), "--work", str(args.work), "--db", str(args.db)]
+    assert cli._run(cli.build_parser().parse_args([*with_flag, "--roundups"]), listers) == 0
+    assert seen == [False, True]
+
+
+# ---- A site that blocks the reader is a warning first (Louisville's Laserfiche, Dec 2026).
+
+BLOCKED = f"https://longmont.primegov.com: {browser.BLOCKED}"
+SOURCE = "primegov:longmont.primegov.com"
+
+
+def _weeks(tmp_path, monkeypatch, capsys):
+    """Runs the week of a given day with a source that answers, or fails as told."""
+    args = _args(tmp_path)
+
+    def run(day, error=""):
+        def primegov(*_args):
+            if error:
+                raise FetchError(error)
+            return []
+
+        monkeypatch.setattr(cli, "_today", lambda: date.fromisoformat(day))
+        code = cli._run(args, Listers(primegov=primegov))
+        return code, capsys.readouterr().err
+
+    return run, args.work / "weekly-state.json"
+
+
+def test_a_blocked_source_fails_the_run_only_in_its_third_week_in_a_row(
+    tmp_path, monkeypatch, capsys
+):
+    run, state = _weeks(tmp_path, monkeypatch, capsys)
+
+    code, err = run("2026-12-18", BLOCKED)
+    assert code == 0
+    assert f"partial source problem: {SOURCE}: {BLOCKED} (blocked 1 week in a row" in err
+    # Another run in the same week is the same week.
+    assert run("2026-12-20", BLOCKED)[0] == 0
+    code, err = run("2026-12-21", BLOCKED)
+    assert code == 0
+    assert "(blocked 2 weeks in a row; the run fails from week 3)" in err
+    # A new year's days belong to the week they are in.
+    for day in ("2026-12-28", "2027-01-02"):
+        code, err = run(day, BLOCKED)
+        assert code == 1
+        assert f"source problem: {SOURCE}: {BLOCKED}" in err.splitlines()
+    saved = json.loads(state.read_text(encoding="utf-8"))
+    assert saved["blocked_sources"] == {SOURCE: {"weeks": 3, "week": "2026-W53"}}
+
+
+def test_a_source_that_answers_starts_its_count_again(tmp_path, monkeypatch, capsys):
+    run, state = _weeks(tmp_path, monkeypatch, capsys)
+    run("2026-12-07", BLOCKED)
+    run("2026-12-14", BLOCKED)
+    assert run("2026-12-21")[0] == 0
+    assert json.loads(state.read_text(encoding="utf-8"))["blocked_sources"] == {}
+    code, err = run("2026-12-28", BLOCKED)
+    assert code == 0
+    assert "blocked 1 week in a row" in err
+
+
+def test_another_source_problem_fails_at_once_and_a_state_without_the_count_loads(
+    tmp_path, monkeypatch, capsys
+):
+    run, state = _weeks(tmp_path, monkeypatch, capsys)
+    state.parent.mkdir(parents=True)
+    state.write_text(json.dumps({"format": 1, "meetings": {}, "roundups": {}}), encoding="utf-8")
+    code, err = run("2026-12-21", "https://longmont.primegov.com answered HTTP 500")
+    assert code == 1
+    assert f"source problem: {SOURCE}: https://longmont.primegov.com answered HTTP 500" in err
+    assert run("2026-12-21", BLOCKED)[0] == 0
+
+
+def test_a_skipped_week_starts_the_count_again(tmp_path, monkeypatch, capsys):
+    run, _ = _weeks(tmp_path, monkeypatch, capsys)
+    assert run("2026-12-07", BLOCKED)[0] == 0
+    assert run("2026-12-14", BLOCKED)[0] == 0
+    code, err = run("2026-12-28", BLOCKED)
+    assert code == 0
+    assert "blocked 1 week in a row" in err
+
+
+def test_weeks_in_a_row_go_on_over_the_turn_of_the_year(tmp_path, monkeypatch, capsys):
+    run, state = _weeks(tmp_path, monkeypatch, capsys)
+    assert [run(day, BLOCKED)[0] for day in ("2026-12-21", "2026-12-28", "2027-01-04")] == [0, 0, 1]
+    saved = json.loads(state.read_text(encoding="utf-8"))["blocked_sources"]
+    assert saved == {SOURCE: {"weeks": 3, "week": "2027-W01"}}
+
+
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        ["x"],
+        "x",
+        3,
+        {SOURCE: ["x"]},
+        {SOURCE: "x"},
+        {SOURCE: 3},
+        {SOURCE: {}},
+        {SOURCE: {"weeks": 2}},
+        {SOURCE: {"week": "2026-W51"}},
+        {SOURCE: {"weeks": "2", "week": "2026-W51"}},
+        {SOURCE: {"weeks": 2, "week": 51}},
+    ],
+)
+def test_a_damaged_count_is_no_count(tmp_path, monkeypatch, capsys, damaged):
+    run, state = _weeks(tmp_path, monkeypatch, capsys)
+    state.parent.mkdir(parents=True)
+    data = {"format": 1, "meetings": {}, "roundups": {}, "blocked_sources": damaged}
+    state.write_text(json.dumps(data), encoding="utf-8")
+    code, err = run("2026-12-21", BLOCKED)
+    assert code == 0
+    assert "blocked 1 week in a row" in err
