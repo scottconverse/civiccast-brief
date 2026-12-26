@@ -330,3 +330,24 @@ def test_an_unreadable_address_in_the_second_answer_keeps_the_listed_links(tmp_p
     argv = _run_found(tmp_path, _vimeo_found(broken), SCHOOL)
 
     assert _links(argv) == ("https://cdn.test/listed.mp4", "https://cdn.test/listed.vtt")
+
+
+def test_a_meeting_whose_video_could_not_be_found_is_the_sources_problem():
+    def listing(title: str, **more: str) -> VideoListing:
+        day = "2026/11/05 09:00:00"
+        return VideoListing(title, title, day, "bouldercounty", "escribe", **more)
+
+    why = "its video could not be found: the eScribe player answered HTTP 500"
+    videos = [
+        listing(f"{BOCC} - Regular Meeting", problem=why),
+        listing(PLANNING, media_url="https://cdn.test/9.mp4"),
+        # Another body's meeting is not this source's, and neither is its problem.
+        listing("Fair Board", problem=why),
+    ]
+    source = _source("escribe", "bouldercounty", BOCC, PLANNING)
+    listers = Listers(escribe=lambda *_: videos)
+
+    for _ in range(2):  # a problem is said once for each time the sources are read
+        found, problems = find_meetings([source], FIRST, LAST, listers)
+        assert [(m.body, m.reason) for m in found] == [(PLANNING, "")]
+        assert problems == [f"{source.id}: {BOCC} - Regular Meeting on 2026-11-05: {why}"]

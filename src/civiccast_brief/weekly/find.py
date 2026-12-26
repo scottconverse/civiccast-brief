@@ -159,6 +159,9 @@ class Listers:
     classifier: MeetingClassifier = field(default_factory=MeetingClassifier)
     #: The city's name (city.json): a title may leave it off a body's name.
     city: str = ""
+    #: What a reader could not read while it read the rest of its source. :func:`find_meetings`
+    #: reports each one as that source's problem, as it does a source that could not be read.
+    problems: list[str] = field(default_factory=list)
 
 
 def _fold(text: str) -> str:
@@ -728,6 +731,10 @@ def _video_source(source: Source, first: date, last: date, listers: Listers) -> 
             continue
         if body in source.documents_only_bodies:
             continue
+        problem = getattr(video, "problem", "")
+        if problem and "cancel" not in title.lower():
+            listers.problems.append(f"{title} on {day}: {problem}")
+            continue
         if "cancel" in title.lower():
             reason = "the meeting was cancelled"
         elif not video.media_url:
@@ -955,8 +962,8 @@ def _month_title_needs_lookback(
 def find_meetings(
     sources: Sequence[Source], first: date, last: date, listers: Listers
 ) -> tuple[list[Found], list[str]]:
-    """Every meeting from ``first`` to ``last``, oldest first, and one line per source that
-    could not be read."""
+    """Every meeting from ``first`` to ``last``, oldest first, and one line per source, or part
+    of one, that could not be read."""
     by_key: dict[str, Found] = {}
     problems: list[str] = []
     listed: list[Found] = []
@@ -1022,6 +1029,9 @@ def find_meetings(
             except Exception as exc:  # noqa: BLE001 - one broken source must not stop the others
                 problems.append(f"{source.id}: {exc}")
                 continue
+            finally:
+                problems += [f"{source.id}: {problem}" for problem in listers.problems]
+                listers.problems.clear()
             if reader is _listed:
                 listed += meetings
                 continue

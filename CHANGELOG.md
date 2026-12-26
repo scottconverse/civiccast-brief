@@ -4,6 +4,11 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+### Problems are reported
+
+- eScribe: one meeting whose video page cannot be read no longer hides the county's other meetings.
+  That meeting is named as a source problem and the rest are listed.
+
 ### Story checking
 
 - A meeting story no longer proves itself. Before, the source list the writer made was taken as the

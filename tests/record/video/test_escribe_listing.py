@@ -79,3 +79,28 @@ def test_a_calendar_with_no_video_link_returns_an_empty_list() -> None:
     filtered = lister.parse_calendar(json.dumps(rows).encode(), FIRST, LAST)
 
     assert filtered == []
+
+
+def test_a_meeting_whose_player_cannot_be_read_is_named_and_the_others_are_listed() -> None:
+    calendar = json.loads(fixture("escribe-calendar.json"))
+    good = next(row for row in calendar["d"] if row["ID"] == "meeting-101")
+    link = {**good["MeetingDocumentLink"][0], "Type": "Video", "Url": "Players/bad.aspx"}
+    bad = {**good, "ID": "meeting-9", "MeetingName": "Planning Commission"}
+    calendar["d"] = [{**bad, "MeetingDocumentLink": [link]}, good]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("GetCalendarMeetings"):
+            return httpx.Response(200, json=calendar)
+        if request.url.path.endswith("bad.aspx"):
+            return httpx.Response(500)
+        return httpx.Response(200, content=fixture("escribe-player-101.html"))
+
+    lister = EScribeLister(offline_client(transport=httpx.MockTransport(handle)))
+
+    broken, whole = lister.list_videos(FIRST, LAST)
+
+    assert (whole.video_id, whole.problem) == ("meeting-101", "")
+    assert whole.media_url
+    assert (broken.title, broken.media_url) == ("Planning Commission", None)
+    assert broken.problem.startswith("its video could not be found: ")
+    assert "HTTP 500" in broken.problem
