@@ -19,7 +19,7 @@ The desk, runs and live folders are data, not code, and are not in this reposito
 ## Scripts
 
 - `weekly-city.ps1 -City <city> -Here <working folder>` — the weekly run: find the last 14 days'
-  meetings, make the episodes, build the site, upload new media to R2 (bucket
+  meetings, write the stories, build the site, upload new media to R2 (bucket
   `civiccast-brief-media`), and deploy the site to Cloudflare Pages (`civiccast-brief-<city>`).
   It runs the week with `--diarize --audio-engine gemini --audio-fallback-engine lfm3`.
   Add `-Redo <video id>[,<video id>]` to re-run named meetings with the software's

@@ -449,7 +449,17 @@ if ($Tier -eq 'Dev') {
         if ($episodeStatus -eq 200) { Say "[ OK ] $episodeUrl answers 200" }
         else { $failures += "$episodeUrl answered $episodeStatus" }
     } else {
-        $failures += 'no episode page was built'
+        # The weekly run makes stories only, unless it is given --audio.
+        $storyDir = Get-ChildItem -LiteralPath (Join-Path $SiteDir 'stories') -Directory -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($storyDir) {
+            $storyUrl = "$BaseUrl/stories/$($storyDir.Name)/"
+            $storyStatus = Get-HttpStatus $storyUrl
+            if ($storyStatus -eq 200) { Say "[ OK ] $storyUrl answers 200" }
+            else { $failures += "$storyUrl answered $storyStatus" }
+        } else {
+            $failures += 'no episode or story page was built'
+        }
     }
 
     $mediaFile = Get-ChildItem -LiteralPath $siteMedia -File -Filter '*.mp3' -ErrorAction SilentlyContinue |
@@ -459,7 +469,7 @@ if ($Tier -eq 'Dev') {
         $mediaStatus = Get-HttpStatus $mediaUrl
         if ($mediaStatus -eq 200) { Say "[ OK ] $mediaUrl answers 200" }
         else { $failures += "$mediaUrl answered $mediaStatus" }
-    } else {
+    } elseif ($episodeDir) {
         $failures += 'no media file was built'
     }
 

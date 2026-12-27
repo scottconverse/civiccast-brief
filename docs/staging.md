@@ -52,7 +52,7 @@ Longmont's is `weekly-real`.
    before serving if any still names the live city site or its live media prefix.
 5. Copies `live\media` under the built site and starts `python -m http.server` bound to
    `127.0.0.1` only.
-6. Checks `/`, one episode page and one media file answer 200, and checks the live
+6. Checks `/`, one episode page and one media file (one story page, on a site with no episode) answer 200, and checks the live
    folder is unchanged.
 7. Prints the address and the PID:
 
