@@ -101,11 +101,12 @@ def _day(key: str) -> date | None:
 
 def _same_meeting(story: str, episode: str) -> bool:
     """Whether a story-only page and an episode page are one meeting: the agenda and the video of
-    a meeting can each get a page, with one id the start of the other. A special meeting or a
-    hearing of the same day is a meeting of its own."""
+    a meeting can each get a page, with one id the start of the other. A special meeting, a
+    hearing or a work session of the same day is a meeting of its own."""
     short, long = sorted((story, episode), key=len)
     rest = long.removeprefix(short)
-    return rest.startswith("-") and "special" not in rest and "hearing" not in rest
+    own = ("special", "hearing", "work-session")
+    return rest.startswith("-") and not any(word in rest for word in own)
 
 
 def meetings(paths: tuple[str, ...]) -> tuple[Meeting, ...] | None:
