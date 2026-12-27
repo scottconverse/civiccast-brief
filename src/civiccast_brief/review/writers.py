@@ -33,7 +33,7 @@ from civiccast_brief.article.writer import (
     write_article,
 )
 from civiccast_brief.meeting import transcript as transcript_mod
-from civiccast_brief.review.store import DeskItem, ReviewError
+from civiccast_brief.review.store import DeskItem, ReviewError, ReviewStore
 from civiccast_brief.script.checker import states_a_fact
 from civiccast_brief.script.recap import Recap, load_recap, recap_to_dict
 from civiccast_brief.script.spoken import (
@@ -46,7 +46,8 @@ from civiccast_brief.script.spoken import (
     source_in,
     unchecked,
 )
-from civiccast_brief.script.writer import ROUNDUP_ID, render_txt, write_script
+from civiccast_brief.script.story import StoryError, from_a_story, load_story
+from civiccast_brief.script.writer import ROUNDUP_ID, load_script, render_txt, write_script
 
 #: (task, body) -> a function from prompt to answer text.
 CompleteFor = Callable[[str, str], Callable[[str], str]]
@@ -112,13 +113,19 @@ def _picked(city: Path | None) -> CompleteFor:
 
 
 def desk_writer(
-    work: Path, city: Path | None = None, *, complete_for: CompleteFor | None = None
+    work: Path,
+    city: Path | None = None,
+    *,
+    complete_for: CompleteFor | None = None,
+    db: Path | None = None,
 ) -> Callable[[DeskItem, str], Mapping[str, Any]]:
-    """A Redraft writer for a desk fed by the weekly run in ``work``."""
+    """A Redraft writer for a desk (``db``) fed by the weekly run in ``work``."""
     pick = complete_for or _picked(city)
 
     def writer(item: DeskItem, note: str) -> Mapping[str, Any]:
         folder, recap = find_folder(work, item)
+        if item.kind == "episode":
+            recap = _script_source(work, folder, recap, item, db)
         records = Records(folder / "recap.json", recap, city, None)
         if item.kind == "article":
             return _story(folder, records, item, note, pick)
@@ -126,6 +133,32 @@ def desk_writer(
         return _script(check, item, note, pick)
 
     return writer
+
+
+def _script_source(
+    work: Path, folder: Path, recap: Recap, item: DeskItem, db: Path | None
+) -> Recap:
+    """The facts a new script may use: the desk's story when the draft was written from one, else
+    the recap. The desk knows it also when a failed rewrite left no script in the folder."""
+    if not _made_from_a_story(folder, item, db):
+        return recap
+    # A redo may have made the story in a later folder than the episode.
+    story_folder, _ = find_folder(work, replace(item, kind="article"))
+    try:
+        return load_story(recap, story_folder / "article.json", db)
+    except StoryError as exc:
+        raise ReviewError(str(exc)) from exc
+
+
+def _made_from_a_story(folder: Path, item: DeskItem, db: Path | None) -> bool:
+    if db is not None and Path(db).is_file():
+        with ReviewStore(db) as store:
+            if store.script_story(item.id):
+                return True
+    try:
+        return from_a_story(load_script(folder / "script.json"))
+    except (OSError, ValueError):
+        return False
 
 
 def _story_parts(records: Records, draft: _Draft) -> list[tuple[ground.Block, tuple[int, ...]]]:
@@ -221,6 +254,7 @@ def _script(check: SpokenCheck, item: DeskItem, note: str, pick: CompleteFor):
         raise ReviewError("the new script states no fact from the meeting; nothing was changed")
     return {
         "script": render_txt(lines),
+        "story_hash": recap.story_hash,
         "checks_passed": report.passed,
         "checks_note": report.render(),
     }

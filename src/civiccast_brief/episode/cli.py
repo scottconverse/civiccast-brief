@@ -27,6 +27,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--meeting", type=Path, required=True, help="meeting run folder")
     s.add_argument("--script", type=Path, required=True, help="checked script.json")
     s.add_argument("--roster", type=Path, help="the body roster used to check the written script")
+    s.add_argument(
+        "--story", type=Path, help="the finished story (article.json) the script was written from"
+    )
     s.add_argument("--recheck", action="store_true", help="retry an unchanged failed draft")
     s.add_argument(
         "--redo",
@@ -82,6 +85,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 recheck=args.recheck,
                 require_published=args.require_published,
                 redo=args.redo,
+                story=args.story,
             )
             print(f"{'rechecked' if args.recheck else 'staged'} item {item}")
             return 0

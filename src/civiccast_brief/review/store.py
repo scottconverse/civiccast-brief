@@ -99,6 +99,10 @@ CREATE TABLE IF NOT EXISTS story_evidence (
     content_hash TEXT PRIMARY KEY,
     evidence TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS script_story (
+    item_id INTEGER PRIMARY KEY REFERENCES items(id),
+    story_hash TEXT NOT NULL
+);
 """
 
 
@@ -125,11 +129,13 @@ REVIEW_ONLY_STAGE_NOTE = "Editor requested review.\n"
 DID_NOT_RUN = "system did not run: "
 
 
-def is_untouched_automatic_stage(history: list[tuple[str, str]]) -> bool:
+def is_untouched_automatic_stage(history: list[tuple[str, str]], kind: str = "article") -> bool:
     """A staged run may retry only while the desk has no editorial intervention. The
-    system's own "did not run" hold is not one."""
+    system's own "did not run" hold is not one, nor is an episode's new script: the run itself
+    replaces a failed one."""
+    ours = ("staged", "rechecked", "redone") if kind == "episode" else ("staged", "rechecked")
     return any(action == "staged" for action, _ in history) and all(
-        (action in ("staged", "rechecked") and not note.startswith(REVIEW_ONLY_STAGE_NOTE))
+        (action in ours and not note.startswith(REVIEW_ONLY_STAGE_NOTE))
         or (action == "held" and note.startswith(DID_NOT_RUN))
         for action, note in history
     )
@@ -532,10 +538,12 @@ class ReviewStore:
         checks_passed: bool | None = None,
         checks_note: str = "",
         auto_publish: bool = False,
+        story_hash: str = "",
     ) -> DeskItem:
         """Add a new item for review. One item per kind and meeting_id.
 
         With ``auto_publish``, an item whose checks passed is published at once, with no press.
+        ``story_hash`` is the story an episode's script was made from (``script_story``).
         """
         meeting_id = " ".join(str(meeting_id).split())
         if not meeting_id:
@@ -573,6 +581,7 @@ class ReviewStore:
                     ),
                 )
                 new_id = int(cursor.lastrowid or 0)
+                self._made_from(conn, new_id, story_hash)
                 history_note = str(checks_note)
                 if not auto_publish:
                     history_note = REVIEW_ONLY_STAGE_NOTE + history_note
@@ -623,6 +632,7 @@ class ReviewStore:
         script: str | None = None,
         article: Mapping[str, Any] | None = None,
         evidence: Mapping[str, Any] | None = None,
+        story_hash: str | None = None,
         action: str = "edited",
         note: str = "",
         checks_passed: bool | None = None,
@@ -641,7 +651,8 @@ class ReviewStore:
         old text's check. Fields left as None keep their value. ``expected_hash`` refuses the save
         if the item changed since the caller read it (a redraft takes a while), and
         ``expected_status`` if it was published, held or killed since. ``evidence`` is what a
-        redrafted article rests on; an edit of one keeps it (``evidence_for``).
+        redrafted article rests on; an edit of one keeps it (``evidence_for``). ``story_hash`` is
+        the story a redrafted script was made from; an edit keeps that too.
         """
         with self._connect(write=True) as conn:
             old = self._load(conn, item_id)
@@ -702,6 +713,8 @@ class ReviewStore:
                     item_id,
                 ),
             )
+            if story_hash is not None:
+                self._made_from(conn, item_id, story_hash)
             self._log(conn, item_id, action, "review", str(note))
             status = "review"
             if republish and old.status == "published":
@@ -719,6 +732,21 @@ class ReviewStore:
             ).fetchone()
         return None if row is None else json.loads(row["evidence"])
 
+    @staticmethod
+    def _made_from(conn: sqlite3.Connection, item_id: int, story_hash: str) -> None:
+        conn.execute("DELETE FROM script_story WHERE item_id = ?", (item_id,))
+        if story_hash:
+            conn.execute("INSERT INTO script_story VALUES (?, ?)", (item_id, story_hash))
+
+    def script_story(self, item_id: int) -> str:
+        """The content hash of the story an episode's script was made from, or "" for a script
+        made from a recap (a roundup's, or one from before scripts were made from the story)."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT story_hash FROM script_story WHERE item_id = ?", (item_id,)
+            ).fetchone()
+        return "" if row is None else str(row["story_hash"])
+
     # ----- state changes --------------------------------------------------------------------
 
     def recheck_staged(
@@ -733,6 +761,7 @@ class ReviewStore:
         article: Mapping[str, Any] | None = None,
         title: str | None = None,
         replace: bool = False,
+        story_hash: str = "",
     ) -> DeskItem:
         """Revalidate a failed draft and publish it atomically if it passes.
 
@@ -762,7 +791,9 @@ class ReviewStore:
             history = conn.execute(
                 "SELECT action, note FROM history WHERE item_id = ?", (item.id,)
             ).fetchall()
-            if not is_untouched_automatic_stage([(row["action"], row["note"]) for row in history]):
+            if not is_untouched_automatic_stage(
+                [(row["action"], row["note"]) for row in history], kind
+            ):
                 raise ReviewError(
                     f"{kind} {item.id} has editor desk changes, requested review, "
                     "or no staging history"
@@ -780,6 +811,7 @@ class ReviewStore:
                 "UPDATE items SET checks_passed = ?, checks_note = ?, updated_at = ? WHERE id = ?",
                 (int(passed), report, _now(), item.id),
             )
+            self._made_from(conn, item.id, story_hash)
             item = self._load(conn, item.id)
             self._log(conn, item.id, "rechecked", "review", report)
             if passed:
@@ -811,6 +843,7 @@ class ReviewStore:
         script: str = "",
         article: Mapping[str, Any] | None = None,
         auto_publish: bool = True,
+        story_hash: str = "",
     ) -> DeskItem:
         """A redo: replace an existing item's content with a new run's, then settle its status.
 
@@ -868,7 +901,9 @@ class ReviewStore:
                     old.id,
                 ),
             )
-            self._log(conn, old.id, "redone", "review", str(report))
+            self._made_from(conn, old.id, story_hash)
+            asked = "" if auto_publish else REVIEW_ONLY_STAGE_NOTE
+            self._log(conn, old.id, "redone", "review", asked + str(report))
             item = self._load(conn, old.id)
             editor_held = old.status == "held" and not system_held
             if passed and auto_publish and (not editor_held or published_before):

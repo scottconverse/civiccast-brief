@@ -15,24 +15,30 @@ intro and the outro alone. One of these two that stays unproven gives way to a p
 builds from the header, so it never costs a meeting its script. The findings are saved beside the
 script, so a later step of the same run asks only about lines in a new place. A new run keeps only
 what was proven.
+
+A script written from a finished story is read against that story alone (``StoryRecord``), and its
+findings are kept apart for each text of the story.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 
 from civiccast_brief.article import ground
 from civiccast_brief.article.meeting_files import meeting_record
-from civiccast_brief.article.writer import reading_context
+from civiccast_brief.article.writer import DocPage, reading_context
 from civiccast_brief.meeting.roster import Roster
 from civiccast_brief.script.checker import (
     _DROPPABLE,
+    LEAD_TITLE,
     CheckReport,
     Issue,
     _number_words,
@@ -98,6 +104,44 @@ GUIDE = """These lines are not printed. Two hosts, Pat and Alex, speak them on t
 - A line about making the show or the script, such as how long or short a line should be, what a claim gives or whether something is complete, is never something to say on air: its verdict is "missing", also when it is a question or the answer to one.
 """
 
+#: Goes after ``GUIDE`` for a script written from a finished story.
+STORY_GUIDE = """The record for these lines is one finished news story, shown whole in each row. It is the only source, so wherever these rules say "the record", read that story, and copy the proof from it. The lines are the script made from it: where a rule says "the story", it means the script.
+- Whatever that story does not say is "missing", however likely or harmless: an added reason, cause, link, result, feeling or piece of background. "Because", "so" and "that is why" need the story to give that reason.
+- An outcome or a stage that differs from the story's is "wrong": approved, rejected, postponed, proposed, discussed and "may" are all different things. So is a word or an act given to another person than the story gives it to.
+- A line that says something was not available, not decided or not said is supported only when the story says that.
+- A chapter title must name what the story says in the lines under it.
+"""
+STORY_PAGE = "story"
+
+
+class StoryRecord(ground.MeetingRecord):
+    """A finished story as the only record of the script written from it."""
+
+    @cached_property
+    def shared(self) -> str:
+        return (
+            f"MEETING: {self.header}{ground.weekday(self.date)}\n"
+            "THE RECORD: the finished news story in each row, and nothing else\n"
+        )
+
+    def holds_what_it_lacks(self, text: str) -> str | None:
+        """Never answered by code: which files the desk held is not in the story."""
+        return None
+
+
+def story_record(recap: Recap) -> StoryRecord:
+    """The story a script's ``recap`` holds, sentence by sentence, as one page with its headings."""
+    text, part, topic = "", "", ""
+    for claim in recap.claims:
+        paragraph = claim.id.rpartition("-")[0] or claim.id
+        if claim.topic != topic:
+            text += f"\n\n{claim.topic}"
+            topic = claim.topic
+        text += (" " if paragraph == part else "\n\n") + claim.text
+        part = paragraph
+    page = DocPage(STORY_PAGE, "finished story", "", 1, text.strip())
+    return StoryRecord(header=header_text(recap), date=recap.meeting_date, pages={STORY_PAGE: page})
+
 
 def _log(message: str) -> None:
     print(message, file=sys.stderr)
@@ -152,6 +196,8 @@ class Records:
         return found
 
     def _meeting(self, number: int) -> ground.MeetingRecord:
+        if self.recap.story_words:
+            return story_record(self.recap)
         if number not in self._loaded:
             path = self._paths()[number - 1] if self.roundup else self.path
             # The roster a roundup is given would be one body's, so each meeting finds its own.
@@ -291,6 +337,7 @@ def _parts(recap: Recap, lines: list[ScriptLine]) -> list[tuple[ground.Block, tu
             (line.text,),
             tuple(source_in(claim, meetings) for claim in cited),
             context=context,
+            page_ids=(STORY_PAGE,) if recap.story_words else (),
             claim_ids=line.claim_ids,
             search=" ".join(claim.text for claim in cited),
             talk=talk,
@@ -303,6 +350,11 @@ class SpokenCheck:
     """The findings for one script's lines, kept beside it."""
 
     def __init__(self, recap: Recap, records: Records, path: Path):
+        if recap.story_words:
+            # A finding holds for the text it was made from; an editor may change the story.
+            words = "\n".join(claim.text for claim in recap.claims)
+            key = hashlib.sha256(words.encode()).hexdigest()[:12]
+            path = path.with_stem(f"{path.stem}-{key}")
         self.recap, self.records, self.path = recap, records, path
         self.found = ground.load_check(path)
 
@@ -316,10 +368,11 @@ class SpokenCheck:
         unread = [
             (block, meetings)
             for block, meetings in _parts(self.recap, lines)
-            if not self.found.settled(block.lines[0], block.context)
+            if not self._settled(block)
         ]
         if unread:
-            found = self.records.check(unread, guide=GUIDE)
+            guide = GUIDE + STORY_GUIDE if self.recap.story_words else GUIDE
+            found = self.records.check(unread, guide=guide)
             self.found = ground.with_findings(self.found, found)
             self.found.save(self.path)
 
@@ -337,9 +390,20 @@ class SpokenCheck:
             self.found = replace(self.found, lines=(*others, found))
         return out
 
+    def _finding(self, block: ground.Block) -> ground.Line | None:
+        text = block.lines[0]
+        if self.recap.story_words and block.where == "title" and text == LEAD_TITLE:
+            # The repair's own plain title for the lead news, which code found under it.
+            return ground.Line("title", text, ground.SUPPORTED, context=block.context)
+        return self.found.find(text, block.context)
+
+    def _settled(self, block: ground.Block) -> bool:
+        line = self._finding(block)
+        return line is not None and line.verdict != ground.UNCHECKED
+
     def _findings(self, lines: list[ScriptLine]) -> list[ground.Line | None]:
         """What was found for each line where it stands; None for one that was not read."""
-        found = [self.found.find(b.lines[0], b.context) for b, _ in _parts(self.recap, lines)]
+        found = [self._finding(block) for block, _ in _parts(self.recap, lines)]
         return [None if f is None or f.verdict == ground.UNCHECKED else f for f in found]
 
     def unread(self, lines: list[ScriptLine]) -> bool:
@@ -356,12 +420,14 @@ class SpokenCheck:
     def issues(self, lines: list[ScriptLine]) -> list[Issue]:
         """One error for each line the record does not back, and one for all that stay unread."""
         findings = self._findings(lines)
+        source = "story" if self.recap.story_words else "record"
+        against = "story" if self.recap.story_words else "meeting record"
         out: list[Issue] = []
         for place in sorted(self.unbacked(lines)):
             line = findings[place]
             if line is not None:
-                said = f' The record says: "{line.proof}".' if line.proof else ""
-                message = f"{line.verdict} against the meeting record: {line.problem}.{said}"
+                said = f' The {source} says: "{line.proof}".' if line.proof else ""
+                message = f"{line.verdict} against the {against}: {line.problem}.{said}"
                 full = f"{message} The line says: {line.text}"
                 out.append(Issue(place + 1, "error", "ungrounded", full))
         if None in findings:

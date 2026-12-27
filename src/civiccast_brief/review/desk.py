@@ -41,6 +41,7 @@ def stage_item(
     script: str = "",
     article: Mapping[str, Any] | None = None,
     auto_publish: bool = True,
+    story_hash: str = "",
 ) -> DeskItem:
     """Add one item to the desk and publish it at once when its checks passed.
 
@@ -59,6 +60,7 @@ def stage_item(
             checks_passed=checks_passed,
             checks_note=checks_note,
             auto_publish=auto_publish,
+            story_hash=story_hash,
         )
 
 
@@ -85,6 +87,7 @@ def redraft(
             "recap",
             "script",
             "speakers",
+            "story_hash",
             "checks_passed",
             "checks_note",
         }

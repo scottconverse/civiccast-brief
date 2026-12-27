@@ -36,8 +36,8 @@ captions through its existing paths.
    votes and must copy the words that prove it. The audio script gets the same
    check. Claude normally writes the story; when DeepSeek wrote the text, the same model checks it in
    a separate call.
-4. Only with `--audio` (off by default): writes a two-host podcast script for Pat and Alex and
-   renders it with Gemini TTS, with LFM3 on the PC as the fallback; Dia2 and Chatterbox
+4. Only with `--audio` (off by default): writes a two-host podcast script for Pat and Alex from
+   the published story and renders it with Gemini TTS, with LFM3 on the PC as the fallback; Dia2 and Chatterbox
    are also available.
 5. Builds a static city site: stories with a picture on each card, an audio player with volume and
    mute, transcript pages, board, topic and monthly archive pages, search, a sitemap and a

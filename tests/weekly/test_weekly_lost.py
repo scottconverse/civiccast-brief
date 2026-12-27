@@ -120,7 +120,7 @@ def test_a_late_meeting_keeps_the_steps_it_had_done(tmp_path, monkeypatch):
     _write_state(tmp_path / "work", {PARKS_KEY: _old_failure()})
     code, ran, fake = _run_cli(tmp_path, monkeypatch, [PARKS_VIDEO], "2027-01-01", "--audio")
     assert (code, ran) == (0, [])
-    assert fake.names()[0] == ("script", "write")
+    assert fake.names()[0] == ("article", "skill")
     assert _entry(tmp_path)["status"] == "done"
 
 

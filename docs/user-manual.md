@@ -484,13 +484,13 @@ The flag groups, all read from `--help`:
   (the weekly run's own: only a video posted 7 or more days ago).
 - **script**: `write --recap --out [--feedback --model --city --roster]`; `check --recap
   --script [--model-check --model --report --roster --city --ask-again]`; `repair --recap --script --out
-  [--roster --city]`; `roundup --recap` (repeatable) `--out [--city]`.
+  [--roster --city]`; all three also take `--story` and `--db`; `roundup --recap` (repeatable) `--out [--city]`.
 - **article**: `--recap`, `--out`, `--city`, `--model`, `--transcript`, `--documents`, `--roster`;
   `skill` takes `--work`, `--today`, `--model` (a claude CLI model or alias, default `opus`),
   `--fixture`, `--story`, `--brief` (`agenda` or `minutes`); `from-stories` takes `--story`
   (repeatable), `--out` and `--city`; `stage` takes `--db` as well, and `--recheck`, `--repair`,
   `--redo`, `--review-only`, `--require-published`.
-- **episode**: `stage --db --meeting --script [--roster --recheck --redo --review-only
+- **episode**: `stage --db --meeting --script [--story --roster --recheck --redo --review-only
   --require-published]`; `assemble --item --meeting --script --audio
   --media-base-url --city --published --out [--article --slug]`; `story --article --meeting --city
   --published --out [--slug]`; `names --file --meeting`.
@@ -616,14 +616,17 @@ Claude normally writes the story. When DeepSeek wrote the text, as it does for m
 default and for a story when Claude is not available, the same model checks it, in a separate call.
 
 The audio script gets the same check after its own: every spoken line and chapter title is read
-against the same record, and the findings are in `script-check.json`. `script write`, `script check`
+against the finished story it was made from (a roundup's against the meetings' records), and the
+findings are in `script-check.json`, or `script-check-<key>.json` for a story. `script write`, `script check`
 and `script repair` exit 4 when a line could not be checked; run `script check` again later. Proven
 lines are kept; `--ask-again` also reads the refused ones again. A short reaction or link made of a
 few plain words, and an intro or sign-off with only the meeting's name, date, hosts and where to
 watch, may state no fact. Every other line must be proven or it is cut; an intro or sign-off that
 fails is replaced by a plain one. **Redraft** on the desk runs these same checks on its new story or
-script. The story does not wait for
-the script: when the script fails, the story goes out without audio and the next run with
+script. The weekly run makes the story first and the script from the published story. A story that is
+held, killed or waiting in review gets no podcast. Kill a story and its episode leaves the site too.
+After you change a published story, its episode stays as it was until `weekly run --redo VIDEO_ID --audio`
+or **Redraft** on the episode makes a new script. When the script fails, the story is out without audio and the next run with
 `--audio` tries the script again.
 
 ### Voices
@@ -674,8 +677,8 @@ python -m civiccast_brief.weekly run --city cities/yourcity --work runs/weekly -
 It finds the meetings in the last `--days` days (7 by default; the live scripts use 14) and, for
 each new one: reads the packet and minutes into `documents.json`, fills the body's roster from
 the records, makes the transcript, speakers and recap, then writes and stages the story with the
-report-local-news skill. Podcasts are off; with `--audio` it also writes and checks the script and stages
-the episode, before the story. A meeting that is done stays done: turning `--audio` on later makes no
+report-local-news skill. Podcasts are off; with `--audio` it then writes and checks the script, made from the
+published story, and stages the episode. A meeting that is done stays done: turning `--audio` on later makes no
 episode for it. Weekly roundups are off; with `--audio --roundups` and two or more meetings, one follows (a combined recap, script, checked
 title, and a story built from the week's stories). Then it exports what is published, makes audio for new
 episodes, writes each published story as a stand-alone story file, assembles episodes, and builds
@@ -849,10 +852,10 @@ flowchart LR
     M --> SP
     SP --> RC
     D --> RC
-    RC --> SW
     RC --> ST
-    SW --> DK
     ST --> DK
+    DK -->|published story| SW
+    SW --> DK
     DK -->|published| AU
     DK -->|published| EP
     AU --> EP
@@ -935,11 +938,11 @@ sequenceDiagram
     W->>W: fill the roster from the records
     W->>M: run the meeting (captions or local speech)
     M-->>W: transcript, speakers, recap
-    W->>S: with --audio: write, check, then repair if needed
-    S-->>W: script.json
-    W->>D: with --audio: stage the episode
     W->>A: write and stage the story,<br/>one Claude run at a time on this PC
     A-->>D: article item
+    W->>S: with --audio: write from the published story, check, then repair if needed
+    S-->>W: script.json
+    W->>D: with --audio: stage the episode
     W->>W: with --audio --roundups: roundup when two or more meetings ran
     W->>D: export published items
     W->>U: render each new episode's audio
