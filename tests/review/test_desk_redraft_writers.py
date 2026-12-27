@@ -197,6 +197,32 @@ def test_an_episode_redraft_writes_the_script_again_with_the_note(work, tmp_path
     assert after.checks_passed is False  # no intro or outro: the script check says so
 
 
+def test_a_redraft_of_a_story_script_uses_the_desks_story_and_not_the_recap(work, tmp_path):
+    db = tmp_path / "desk.db"
+    folder = work / "2026-10-20-city-council-uhfucfd5mvq"
+    line = {"speaker": "S1", "text": "Old.", "claim_ids": ["p01-1"]}
+    (folder / "script.json").write_text(json.dumps([line]), encoding="utf-8")
+    story_item = stage_story(db, tmp_path)
+    item = desk.stage_item(
+        *(db,), kind="episode", meeting_id=RECAP.video_id, title="t", meeting_date="2026-10-20",
+        body="City Council", checks_passed=True, recap="R", script="[S1] Old.\n",
+    )  # fmt: skip
+    new = {"text": "A speaker asked the council to keep the pool open.", "claim_ids": ["p01-1"]}
+    answer = json.dumps({"speaker": "S1", **new})
+    prompts, complete_for = stand_in([answer, answer])
+    writer = desk_writer(work, complete_for=complete_for, db=db)
+
+    desk.redraft(ReviewStore(db), item.id, "Shorter.", writer)
+
+    assert "Sunset pool" in prompts[0][2]
+    assert "8513" not in prompts[0][2]  # in the recap only
+    after = ReviewStore(db).get_item(item.id)
+    assert after.script.endswith("keep the pool open.\n") and "p01-1" not in after.checks_note
+    ReviewStore(db).kill(story_item.id)
+    with pytest.raises(ReviewError, match="killed"):
+        desk.redraft(ReviewStore(db), item.id, "Shorter.", writer)
+
+
 def test_an_item_with_no_run_folder_is_named_in_the_error(tmp_path) -> None:
     db, city = tmp_path / "desk.db", tmp_path / "city"
     city.mkdir()

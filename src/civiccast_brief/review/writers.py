@@ -46,7 +46,8 @@ from civiccast_brief.script.spoken import (
     source_in,
     unchecked,
 )
-from civiccast_brief.script.writer import ROUNDUP_ID, render_txt, write_script
+from civiccast_brief.script.story import StoryError, from_a_story, load_story
+from civiccast_brief.script.writer import ROUNDUP_ID, load_script, render_txt, write_script
 
 #: (task, body) -> a function from prompt to answer text.
 CompleteFor = Callable[[str, str], Callable[[str], str]]
@@ -112,13 +113,19 @@ def _picked(city: Path | None) -> CompleteFor:
 
 
 def desk_writer(
-    work: Path, city: Path | None = None, *, complete_for: CompleteFor | None = None
+    work: Path,
+    city: Path | None = None,
+    *,
+    complete_for: CompleteFor | None = None,
+    db: Path | None = None,
 ) -> Callable[[DeskItem, str], Mapping[str, Any]]:
-    """A Redraft writer for a desk fed by the weekly run in ``work``."""
+    """A Redraft writer for a desk (``db``) fed by the weekly run in ``work``."""
     pick = complete_for or _picked(city)
 
     def writer(item: DeskItem, note: str) -> Mapping[str, Any]:
         folder, recap = find_folder(work, item)
+        if item.kind == "episode":
+            recap = _script_source(work, folder, recap, item, db)
         records = Records(folder / "recap.json", recap, city, None)
         if item.kind == "article":
             return _story(folder, records, item, note, pick)
@@ -126,6 +133,24 @@ def desk_writer(
         return _script(check, item, note, pick)
 
     return writer
+
+
+def _script_source(
+    work: Path, folder: Path, recap: Recap, item: DeskItem, db: Path | None
+) -> Recap:
+    """The facts a new script may use: the desk's story when the run's script was written from it,
+    else the recap."""
+    try:
+        if not from_a_story(load_script(folder / "script.json")):
+            return recap
+    except (OSError, ValueError):
+        return recap
+    # A redo may have made the story in a later folder than the episode.
+    story_folder, _ = find_folder(work, replace(item, kind="article"))
+    try:
+        return load_story(recap, story_folder / "article.json", db)
+    except StoryError as exc:
+        raise ReviewError(str(exc)) from exc
 
 
 def _story_parts(records: Records, draft: _Draft) -> list[tuple[ground.Block, tuple[int, ...]]]:
