@@ -19,6 +19,13 @@ _STAGED = re.compile(r"^(?:staged|rechecked) (?:article )?item (\d+)(?: \(\w+\))
 _EPISODE_HELD = re.compile(r"^error: episode (\d+) \(.+\) needs script repair:$")
 _LEGACY_FILE = re.compile(r"^\d{4}-\d\d-\d\d_\d{4}\.log$")
 _LEGACY_LINE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d) (.*)$")
+#: What a meeting's line says when only its podcast failed (weekly/run.py).
+_PODCAST_FAILURE = (
+    r"(?:script write failed \(no script was written\)|script repair failed|episode stage failed"
+    r"|the script could not be checked against the meeting record; it is tried again next run"
+    r"|the recap has no facts from the meeting; no podcast yet, recap retried next run)"
+)
+_ONLY_PODCAST_FAILED = re.compile(rf"failed: {_PODCAST_FAILURE}(?:; {_PODCAST_FAILURE})*")
 _AWAITING = ("no video", "lists its video", "has not started yet", "captions")
 
 
@@ -91,7 +98,7 @@ def _legacy_run(db: Path, newer_than: datetime | None) -> Run | None:
 
 
 def _item_results(
-    store: ReviewStore, run: Run, ids: set[int], roundups: bool
+    store: ReviewStore, run: Run, ids: set[int], roundups: bool, audio: bool
 ) -> tuple[list[Entry], list[Entry]]:
     published: list[Entry] = []
     held: list[Entry] = []
@@ -116,7 +123,12 @@ def _item_results(
         ):
             current = "" if item.status == "published" else f"Now {item.status} on the desk."
             published.append(Entry(label, current, link))
-        elif item.meeting_id.startswith("roundup ") and not roundups:
+        elif (
+            item.meeting_id.startswith("roundup ")
+            and not roundups
+            or item.kind == "episode"
+            and not audio
+        ):
             continue
         elif item.status in ("review", "held") and any(
             event.action in ("staged", "rechecked")
@@ -132,9 +144,12 @@ def _item_results(
     return published, held
 
 
-def latest(store: ReviewStore, station: Station | None, *, roundups: bool = True) -> Summary | None:
+def latest(
+    store: ReviewStore, station: Station | None, *, roundups: bool = True, audio: bool = True
+) -> Summary | None:
     """Summarize one actual week. Test and publish-only jobs do not replace it. With ``roundups``
-    off, a roundup left from before that failed or is held is not reported."""
+    off, a roundup left from before that failed or is held is not reported; with ``audio`` off,
+    nor is a podcast."""
     station_run = station.last_weekly_run() if station is not None else None
     run = _legacy_run(store.path, station_run.started_at if station_run else None) or station_run
     if run is None:
@@ -146,7 +161,7 @@ def latest(store: ReviewStore, station: Station | None, *, roundups: bool = True
     ids: set[int] = set()
     delivery = ""
     built = False
-    old_roundup = False
+    left_over = False
     run_href = f"/runs/{run.id}" if run.id else ""
     for line in run.log.splitlines():
         if match := _STAGED.fullmatch(line) or _EPISODE_HELD.fullmatch(line):
@@ -155,6 +170,8 @@ def latest(store: ReviewStore, station: Station | None, *, roundups: bool = True
             title, result = meeting.groups()
             if result == "done in an earlier run":
                 earlier.append(title)
+            elif not audio and _ONLY_PODCAST_FAILED.fullmatch(result):
+                left_over = True
             elif result.startswith("failed: "):
                 failed.append(Entry(title, result.removeprefix("failed: "), run_href))
             elif result.startswith(("not run: ", "waiting for ", "YouTube has not posted")):
@@ -166,7 +183,7 @@ def latest(store: ReviewStore, station: Station | None, *, roundups: bool = True
             elif result.startswith("not started: "):
                 failed.append(Entry(title, result.removeprefix("not started: "), run_href))
         elif line.startswith("roundup: failed: ") and not roundups:
-            old_roundup = True
+            left_over = True
         elif line.startswith(("roundup: failed: ", "source problem: ")):
             name, _, reason = line.partition(": ")
             failed.append(Entry(name.capitalize(), reason.removeprefix("failed: "), run_href))
@@ -188,10 +205,8 @@ def latest(store: ReviewStore, station: Station | None, *, roundups: bool = True
             # If this command is followed by a failure, the deployment did not finish.
             delivery = "Website delivery did not report success."
 
-    published, held = _item_results(store, run, ids, roundups)
-    if not failed and run.status in (
-        ("interrupted",) if old_roundup else ("failed", "interrupted")
-    ):
+    published, held = _item_results(store, run, ids, roundups, audio)
+    if not failed and run.status in (("interrupted",) if left_over else ("failed", "interrupted")):
         failed.append(Entry("Weekly job", f"The run {run.status}. Check its output.", run_href))
     if built and not delivery:
         delivery = "Website built. Delivery is unconfirmed."

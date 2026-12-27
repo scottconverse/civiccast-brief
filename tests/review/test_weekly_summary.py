@@ -197,3 +197,56 @@ def test_the_problems_list_leaves_out_an_old_roundup_while_roundups_are_off(tmp_
         lines = {online: plain.SiteLine("Not on the site: signed out.", "failed")}
         [problem] = web._problems(store.list_items(), None, lines, roundups=False)
         assert problem.why == "Not on the site: signed out."
+
+
+def test_an_old_podcast_raises_nothing_while_podcasts_are_off(tmp_path, monkeypatch):
+    city, work = tmp_path / "city", tmp_path / "runs" / "weekly"
+    logs = tmp_path / "live" / "logs"
+    for folder in (city, work, logs):
+        folder.mkdir(parents=True)
+    at = datetime.fromisoformat("2026-12-03T06:47:32").astimezone().isoformat()
+    monkeypatch.setattr(review_store, "_now", lambda: at)
+    unchecked = (
+        "the script could not be checked against the meeting record; it is tried again next run"
+    )
+    with ReviewStore(tmp_path / "desk.db") as store:
+        held = store.add_item(
+            meeting_id="abc",
+            title="Council podcast",
+            meeting_date="December 2, 2026",
+            body="City Council",
+            checks_passed=False,
+            auto_publish=True,
+        )
+
+        def log(*extra: str) -> None:
+            lines = [
+                "2026-12-03T06:00:01 weekly run started",
+                f"error: episode {held.id} (abc) needs script repair:",
+                "2026-12-02 City Council: failed: episode stage failed",
+                f"2026-12-02 Parks Board: failed: {unchecked}",
+                *extra,
+                "2026-12-03T07:24:51 weekly run exit code 1",
+                "2026-12-03T07:25:22 deploy exit code 0",
+            ]
+            (logs / "2026-12-03_0600.log").write_text("\n".join(lines), encoding="utf-8")
+
+        client = signed_in(make_desk_app(store, city_dir=city, weekly_work=work))
+
+        def page() -> str:
+            return client.get("/").text
+
+        log()
+        text = page()
+        assert "Needs attention (0)" in text and "Held for review (0)" in text
+        assert text.split("<h3>Problems (", 1)[1].startswith("0)")
+        # A story that failed beside its podcast is told.
+        log("2026-12-02 Library Board: failed: script repair failed; article stage failed")
+        assert "Needs attention (1)" in page()
+        log()
+        (work / "weekly-state.json").write_text(
+            json.dumps({"meetings": {}, "roundups": {}, "audio_on": True}), encoding="utf-8"
+        )
+        text = page()
+        assert "Needs attention (2)" in text and "Held for review (1)" in text
+        assert text.split("<h3>Problems (", 1)[1].startswith("1)")
