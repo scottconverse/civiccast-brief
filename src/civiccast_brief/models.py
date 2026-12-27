@@ -114,6 +114,8 @@ NO_MCP_ARGS: Final = (
     "--mcp-config",
     json.dumps({"mcpServers": {}}),
 )
+#: A failed call's text can carry a Claude API-shaped key from a CLI's output.
+_ANTHROPIC_KEY_RE: Final = re.compile(r"sk-ant-[A-Za-z0-9._-]+")
 #: A usage limit on the subscription that should send the rest of the run to DeepSeek.
 #: Only anchored phrases: council text says "Ordinance 429", "water quota" and "rate limit"
 #: all the time, and a JSON envelope carries a run time such as ``"duration_ms":429``.
@@ -575,10 +577,12 @@ def error_text(out: str, err: str) -> str:
         data = json.loads(out)
     except (TypeError, ValueError):
         # Plain-text output: the message itself is the only error text there is.
-        return f"{out}\n{err}"
+        return _redact(f"{out}\n{err}", commandcode_key())
     if isinstance(data, dict) and data.get("is_error"):
-        return f"{data.get('result') or data.get('subtype') or ''}\n{err}"
-    return err
+        return _redact(
+            f"{data.get('result') or data.get('subtype') or ''}\n{err}", commandcode_key()
+        )
+    return _redact(err, commandcode_key())
 
 
 def _reset_deadline(text: str, now: float | None = None) -> float:
@@ -694,9 +698,18 @@ def _out_why(rung: Rung, reason: str) -> str:
     return f"{rung.provider} is out ({reason})"
 
 
-def _redact(text: str, secret: str) -> str:
-    """Remove a secret from error text before it is logged or raised."""
-    return text.replace(secret, "***") if secret and text else text
+def _redact(text: str, secret: str = "") -> str:
+    """Remove secrets from CLI output before it is logged or raised.
+
+    Covers the given secret (the Command Code key), the Claude sign-in token's value, and any
+    API-key-shaped ``sk-ant-...`` value a CLI printed.
+    """
+    if not text:
+        return text
+    for value in (secret, os.environ.get(SIGN_IN_TOKEN, "")):
+        if value:
+            text = text.replace(value, "***")
+    return _ANTHROPIC_KEY_RE.sub("***", text)
 
 
 def claude_model(task: str, body: str = "") -> str:
@@ -828,7 +841,7 @@ def claude_complete(
             data = json.loads(out)
         except ValueError as exc:
             failure = error_text(out, err)
-            tail = (failure or out or err).strip()[-300:]
+            tail = _redact(failure or out or err, commandcode_key()).strip()[-300:]
             message = f"claude -p exited {code} without JSON: {tail}"
             if code == 0 and out_reason_text(failure) == "error":
                 raise BadAnswer(message) from exc
@@ -836,8 +849,12 @@ def claude_complete(
         if not isinstance(data, dict):
             raise ModelCallError(f"claude -p exited {code} without a result envelope")
         if code != 0 or data.get("is_error") or data.get("subtype") not in (None, "success"):
-            message = str(data.get("result") or data.get("subtype") or "").strip()
-            detail = "\n".join(part for part in (message, err.strip()) if part)
+            message = _redact(
+                str(data.get("result") or data.get("subtype") or ""), commandcode_key()
+            )
+            detail = "\n".join(
+                _redact(part, commandcode_key()) for part in (message.strip(), err.strip()) if part
+            )
             if not detail:
                 detail = error_text(out, err).strip()[-300:]
             raise ModelCallError(f"claude -p failed (exit {code}): {detail[-500:]}")
@@ -937,8 +954,10 @@ def commandcode_chat(
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
-        raise BadAnswer(f"commandcode returned an unreadable answer: {exc}") from exc
-    if isinstance(data, dict) and data.get("error"):
+        raise llm.ModelError(f"commandcode returned an unreadable answer: {exc}") from exc
+    if not isinstance(data, dict):
+        raise llm.ModelError("commandcode returned an unreadable answer: not a JSON object")
+    if data.get("error"):
         error = data["error"]
         message = _redact(str(error), token)
         status: int | None = None
@@ -954,13 +973,15 @@ def commandcode_chat(
         if status is not None:
             raise llm.ModelHttpError(f"commandcode call failed: {message}", status)
         raise llm.ModelError(f"commandcode call failed: {message}")
-    choices = data.get("choices") if isinstance(data, dict) else None
+    choices = data.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        raise BadAnswer("model answer was empty")
+        raise llm.ModelError("commandcode call failed: the answer had no choices")
     choice = choices[0]
     finish = str(choice.get("finish_reason") or "none")
     message = choice.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(message, dict):
+        raise llm.ModelError("commandcode call failed: the choice had no message")
+    content = message.get("content")
     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
     receipt = llm.Receipt(
         prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
@@ -970,7 +991,9 @@ def commandcode_chat(
     )
     if finish == "length":
         raise llm.ModelCutOff("model answer hit the output cap")
-    if not isinstance(content, str) or not content.strip():
+    if not isinstance(content, str):
+        raise llm.ModelError("commandcode call failed: the message had no content")
+    if not content.strip():
         raise BadAnswer("model answer was empty")
     return content, receipt
 
@@ -1054,18 +1077,26 @@ def ladder_complete(
     rungs = ladder(task, body, pick)
 
     def complete(prompt: str) -> tuple[str, ModelReceipt]:
-        (text, receipt), _answered, failures = run_rungs(
-            rungs,
-            lambda rung: _call_rung(
-                rung,
-                prompt,
-                runner=runner,
-                chat=chat,
-                commandcode=commandcode,
-                task=task,
-                body=body,
-            ),
-        )
+        def call_rung(rung: Rung) -> tuple[str, ModelReceipt]:
+            try:
+                return _call_rung(
+                    rung,
+                    prompt,
+                    runner=runner,
+                    chat=chat,
+                    commandcode=commandcode,
+                    task=task,
+                    body=body,
+                )
+            except Exception as exc:
+                # An empty answer is still a failed call for the judge: a batch of them must not
+                # end as "0 claims kept" and a finished meeting. Other tasks keep their retry.
+                if task == "judge" and _is_bad_answer(exc):
+                    detail = _redact(str(exc), commandcode_key())
+                    raise RungOut("error", detail) from exc
+                raise
+
+        (text, receipt), _answered, failures = run_rungs(rungs, call_rung)
         if failures and hasattr(receipt, "detail"):
             last = failures[-1]
             detail = f"fallback_from={last.rung.provider}:{last.rung.model} reason={last.reason}"

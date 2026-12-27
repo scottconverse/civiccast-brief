@@ -363,6 +363,36 @@ def test_an_explicit_model_is_tried_first_then_the_rest_of_the_ladder(tmp_path):
     assert (result.provider, result.model) == ("claude", "claude-opus-5-6")
 
 
+def test_the_claude_sign_in_token_never_appears_in_a_failed_writer_error(
+    tmp_path, monkeypatch, capsys
+):
+    sign_in = "oauth-sign-in-fake-0123456789"
+    shaped = "sk-ant-api03-fake-key-9876543210"
+    monkeypatch.setenv(models.SIGN_IN_TOKEN, sign_in)
+    ollama_calls, claude_calls = [], []
+
+    def failing_claude(prompt, folder, model, timeout_s):
+        claude_calls.append(model)
+        return (
+            1,
+            failure_envelope(f"failed with {sign_in} and {shaped}"),
+            f"stderr carried {sign_in} and {shaped}",
+        )
+
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, failure_envelope()),
+        runner=failing_claude,
+    )
+
+    assert not result.ok
+    assert claude_calls == ["claude-opus-5-6"]
+    assert sign_in not in result.error and shaped not in result.error
+    assert "***" in result.error
+    log = capsys.readouterr().err
+    assert sign_in not in log and shaped not in log
+
+
 def test_an_explicit_model_that_fails_goes_to_the_rest_of_the_ladder(tmp_path, monkeypatch):
     with_key(tmp_path, monkeypatch, "test-key")
     ollama_calls, command_calls, claude_calls = [], [], []

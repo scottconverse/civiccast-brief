@@ -210,7 +210,7 @@ def test_claude_runs_on_stdin_without_api_keys(tmp_path, monkeypatch):
     ],
 )
 def test_claude_failures_raise(tmp_path, out, code, match, steps):
-    write_models(tmp_path, "judge", "claude:claude-opus-5-6")
+    write_models(tmp_path, "recap", "claude:claude-opus-5-6")
     seen = []
 
     def chat(prompt, *, model):
@@ -218,7 +218,7 @@ def test_claude_failures_raise(tmp_path, out, code, match, steps):
         raise llm.ModelUnreachable("down")
 
     complete = M.complete_for(
-        tmp_path, "judge", "City Council", runner=FakeRunner(out, code), chat=chat
+        tmp_path, "recap", "City Council", runner=FakeRunner(out, code), chat=chat
     )
     with pytest.raises(M.ModelCallError, match=match):
         complete("p")
@@ -1102,6 +1102,141 @@ def test_an_empty_commandcode_answer_is_the_same_bad_answer_as_ollama(tmp_path, 
         M.commandcode_chat("PROMPT")
     assert str(caught.value) == "model answer was empty"
     assert M.out_reason(caught.value) == ""
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<html><body>temporarily unavailable</body></html>",
+        b"{}",
+        b'{"choices": []}',
+        b'{"choices": [{}]}',
+        b'{"choices": [{"message": {}}]}',
+    ],
+)
+def test_commandcode_unreadable_or_choiceless_body_is_a_failed_call(monkeypatch, body):
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return body
+
+    monkeypatch.setattr(M.urllib.request, "urlopen", lambda request, timeout=None: Response())
+    with pytest.raises(llm.ModelError) as caught:
+        M.commandcode_chat("PROMPT", key="test-key")
+    assert not isinstance(caught.value, (M.BadAnswer, llm.BadAnswer))
+    assert M.out_reason(caught.value) == "error"
+
+
+def test_ollama_429_and_commandcode_html_reach_claude(tmp_path, monkeypatch, capsys):
+    with_key(tmp_path, monkeypatch, "test-key")
+
+    class HtmlPage:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b"<html><body>Bad gateway</body></html>"
+
+    monkeypatch.setattr(M.urllib.request, "urlopen", lambda request, timeout=None: HtmlPage())
+
+    def ollama(prompt, *, model):
+        raise llm.ModelHttpError("model call failed: HTTP 429 Too Many Requests", 429)
+
+    runner = FakeRunner(ok_json("the claude answer", "claude-opus-5-6"))
+    complete = M.complete_for(tmp_path, "recap", "City Council", chat=ollama, runner=runner)
+    text, receipt = complete("p")
+    assert text == "the claude answer"
+    assert (receipt.provider, receipt.model) == ("claude", "claude-opus-5-6")
+    assert f"fallback_from=commandcode:{M.COMMANDCODE_MODEL} reason=error" in receipt.detail
+    log = capsys.readouterr().err
+    assert "reason=usage_limit" in log and "reason=error" in log
+    assert len(runner.calls) == 1
+
+
+def test_an_empty_answer_steps_down_for_the_judge_only(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
+
+    def empty_ollama(prompt, *, model):
+        raise llm.BadAnswer("model answer was empty")
+
+    seen = []
+    judge = M.complete_for(
+        tmp_path,
+        "judge",
+        "City Council",
+        chat=empty_ollama,
+        commandcode=commandcode_chat(seen),
+    )
+    text, receipt = judge("p")
+    assert text == "commandcode text"
+    assert receipt.provider == "commandcode"
+    assert f"fallback_from=ollama:{llm.DEFAULT_MODEL} reason=error" in receipt.detail
+    assert seen == [("p", M.COMMANDCODE_MODEL, "test-key")]
+
+    recap_seen = []
+    recap = M.complete_for(
+        tmp_path,
+        "recap",
+        "City Council",
+        chat=empty_ollama,
+        commandcode=commandcode_chat(recap_seen),
+    )
+    with pytest.raises(llm.BadAnswer, match="empty"):
+        recap("p")
+    assert recap_seen == []
+
+
+@pytest.mark.parametrize("envelope", [False, True])
+def test_the_claude_sign_in_token_never_appears_in_output_or_error(
+    tmp_path, monkeypatch, capsys, envelope
+):
+    sign_in = "oauth-sign-in-fake-0123456789"
+    shaped = "sk-ant-api03-fake-key-9876543210"
+    monkeypatch.setenv(M.SIGN_IN_TOKEN, sign_in)
+    write_models(tmp_path, "recap", "claude:claude-opus-5-6")
+    if envelope:
+        out = json.dumps(
+            {
+                "type": "result",
+                "subtype": "error",
+                "is_error": True,
+                "result": f"failed with {sign_in} and {shaped}",
+            }
+        )
+    else:
+        out = f"not json, failed with {sign_in} and {shaped}"
+    runner = FakeRunner(out, 1, f"stderr carried {sign_in} and {shaped}")
+
+    def down(prompt, *, model):
+        raise llm.ModelUnreachable("down")
+
+    def down_commandcode(prompt, *, model, key):
+        raise llm.ModelUnreachable("down")
+
+    with_key(tmp_path, monkeypatch, "secret-commandcode-key")
+    complete = M.complete_for(
+        tmp_path,
+        "recap",
+        "City Council",
+        runner=runner,
+        chat=down,
+        commandcode=down_commandcode,
+    )
+    with pytest.raises(M.AllModelsOut) as caught:
+        complete("p")
+    message = str(caught.value)
+    assert sign_in not in message and shaped not in message
+    assert "***" in message
+    log = capsys.readouterr().err
+    assert sign_in not in log and shaped not in log
 
 
 def test_a_commandcode_key_file_with_a_bom_works(tmp_path, monkeypatch):

@@ -921,9 +921,10 @@ def _failure_reason(out: str, err: str) -> str:
     """Why an agent run wrote no story: its JSON ``result``, else the tail of its stderr."""
     try:
         envelope = json.loads(out)
-        return str(envelope.get("result") or envelope.get("subtype") or "")
+        text = str(envelope.get("result") or envelope.get("subtype") or "")
     except ValueError:
-        return (err or out).strip()[-300:]
+        text = (err or out).strip()[-300:]
+    return models._redact(text, models.commandcode_key())
 
 
 def _call_failed(code: int, out: str) -> bool:
@@ -1081,7 +1082,7 @@ def run_skill(
         return SkillRun(
             False,
             folder,
-            error=f"the writer failed: {exc}",
+            error=models._redact(f"the writer failed: {exc}", models.commandcode_key()),
             seconds=time.monotonic() - started,
             version=skill_version(directory),
         )
@@ -1100,6 +1101,7 @@ def run_skill(
                 f"; fallback from {last.rung.provider}:{last.rung.model} "
                 f"(reason={last.reason}): {last.detail[-300:]}"
             )
+        error = models._redact(error, models.commandcode_key())
         return SkillRun(
             False,
             folder,
