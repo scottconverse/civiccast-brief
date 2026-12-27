@@ -24,7 +24,7 @@ def _as_object_list(value: object) -> list[object]:
 def _category(call: ModelCall) -> str:
     if call.provider.lower() == "claude":
         return "claude"
-    if "deepseek" in call.model.lower():
+    if call.provider.lower() == "commandcode" or "deepseek" in call.model.lower():
         return "deepseek"
     return "other"
 

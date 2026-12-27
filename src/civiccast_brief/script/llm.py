@@ -37,6 +37,14 @@ class ModelTimeout(ModelError):
     """The server took the call and did not answer in time."""
 
 
+class ModelHttpError(ModelError):
+    """The server answered with an HTTP error status (its body, when there is one, is kept)."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
 class ModelUnreachable(ModelError):
     """No model server answered: Ollama is not running or the address is wrong.
 
@@ -104,6 +112,17 @@ def read_stream(
     return text, receipt
 
 
+def _http_error_body(exc: urllib.error.HTTPError) -> str:
+    """The HTTP error's response body as text (Ollama's limit message lives here)."""
+    try:
+        raw = exc.read()
+    except Exception:  # noqa: BLE001 - a body that cannot be read must not hide the status
+        return ""
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", "replace").strip()
+    return str(raw).strip()
+
+
 def chat(
     prompt: str,
     *,
@@ -127,6 +146,12 @@ def chat(
     try:
         with urllib.request.urlopen(request, timeout=READ_TIMEOUT_S) as response:
             return read_stream(response, started=started)
+    except urllib.error.HTTPError as exc:
+        body = _http_error_body(exc)
+        message = f"model call failed: HTTP {exc.code} {exc.reason}"
+        if body:
+            message += f": {body}"
+        raise ModelHttpError(message, exc.code) from exc
     except urllib.error.URLError as exc:
         if _is_unreachable(exc):
             raise ModelUnreachable(

@@ -6,7 +6,7 @@ The file sits in the city folder::
       "format": 1,
       "tasks": {
         "recap":   {"default": "ollama:deepseek-v4.1-flash:1214-cloud",
-                    "bodies": {"City Council": "claude:claude-opus-5-5"}},
+                    "bodies": {"City Council": "claude:claude-opus-5-6"}},
         "judge":   {...}, "article": {...}, "script": {...}, "roundup": {...}
       }
     }
@@ -14,13 +14,17 @@ The file sits in the city folder::
 A pick is ``provider:model``. Providers:
 
 - ``ollama``: the local Ollama chat in ``script/llm.py`` (DeepSeek by default).
+- ``commandcode``: Command Code's OpenAI-compatible DeepSeek (key file at
+  ``%USERPROFILE%\\.local\\share\\opencode\\commandcode.key``, or ``CIVICCAST_COMMANDCODE_KEY_FILE``).
 - ``claude``: ``claude -p`` on the owner's Claude subscription (OAuth). The child process gets no
   ``ANTHROPIC_API_KEY`` or ``ANTHROPIC_AUTH_TOKEN``, so it can never bill an API key. The prompt
   goes on stdin and ``--output-format json`` returns the text.
 
-With no file, or for a task the file leaves out, the built-in picks apply: Claude for
-"City Council", DeepSeek for every other body. For a task the file lists, the file is the whole
-answer: a body in its "bodies" gets that pick, every other body gets its "default".
+Every model step tries the ladder in order: Ollama DeepSeek, Command Code DeepSeek, then Claude
+(``claude-opus-5-6`` for the story tasks and City Council, ``claude-sonnet-5-6`` for the rest).
+With no file, or for a task the file leaves out, the ladder is the pick. A pick in the file is
+tried first, then the rest of the ladder. The story agent in ``article/skill.py`` uses the same
+ladder.
 
 ``complete_for(city_dir, task, body)`` returns a ``Complete``: prompt in, (text, receipt) out,
 the shape ``meeting/pipeline.py`` takes. The receipt says provider, model and seconds.
@@ -36,6 +40,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -47,22 +53,38 @@ from civiccast_brief.script import llm
 from civiccast_brief.speech.windows_process import run_to_deadline
 
 TASKS: Final = ("recap", "judge", "article", "script", "roundup")
-PROVIDERS: Final = ("claude", "ollama")
+PROVIDERS: Final = ("claude", "ollama", "commandcode")
 SETTINGS_NAME: Final = "models.json"
 FORMAT: Final = 1
 
 DEEPSEEK: Final = f"ollama:{llm.DEFAULT_MODEL}"
-CLAUDE: Final = "claude:claude-opus-5-5"
-#: The built-in pick for a body when models.json says nothing about it.
-BODY_DEFAULTS: Final = {"City Council": CLAUDE}
+COMMANDCODE_MODEL: Final = "deepseek/deepseek-v4.1-flash"
+COMMANDCODE: Final = f"commandcode:{COMMANDCODE_MODEL}"
+CLAUDE: Final = "claude:claude-opus-5-6"
+CLAUDE_SONNET: Final = "claude:claude-sonnet-5-6"
+#: The story tasks always use Claude Opus when the Claude rung is reached.
+STORY_TASKS: Final = ("article", "roundup")
+#: The body that uses Claude Opus for every task.
+COUNCIL_BODY: Final = "City Council"
 #: Picks the Models screen offers; a pick already in the file is offered too.
 CHOICES: Final = (
-    "claude:claude-opus-5-5",
-    "claude:claude-sonnet-5-5",
+    "claude:claude-opus-5-6",
+    "claude:claude-sonnet-5-6",
     "claude:claude-haiku-5-5",
     DEEPSEEK,
+    COMMANDCODE,
 )
 CLAUDE_TIMEOUT_S: Final = 1800
+#: Command Code's OpenAI-compatible endpoint.
+COMMANDCODE_URL: Final = "https://api.commandcode.ai/provider/v1/chat/completions"
+#: The Anthropic-style base the ``claude`` CLI uses for Command Code.
+COMMANDCODE_ANTHROPIC_BASE_URL: Final = "https://api.commandcode.ai/provider"
+COMMANDCODE_USER_AGENT: Final = "civiccast-brief"
+COMMANDCODE_TIMEOUT_S: Final = llm.TOTAL_TIMEOUT_S
+#: The env variable that names another key file.
+COMMANDCODE_KEY_FILE_ENV: Final = "CIVICCAST_COMMANDCODE_KEY_FILE"
+#: The default key file, under the user's profile.
+COMMANDCODE_KEY_RELATIVE: Final = Path(".local") / "share" / "opencode" / "commandcode.key"
 #: Credentials that would make ``claude`` bill an API key instead of the subscription.
 API_KEY_VARS: Final = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 #: DeepSeek v4.1 Flash's real context window; the CLI would otherwise assume 200,000.
@@ -96,10 +118,18 @@ NO_MCP_ARGS: Final = (
 #: all the time, and a JSON envelope carries a run time such as ``"duration_ms":429``.
 USAGE_LIMIT_RE: Final = re.compile(
     r"hit your .{0,40}?limit"
+    r"|reached your .{0,40}?limit"
     r"|usage limit"
     r"|out of usage credits"
+    r"|add usage credits"
+    r"|credits spent"
+    r"|payment required"
     r"|rate limit\s+(?:reached|exceeded)"
     r"|429 Too Many Requests"
+    r"|\bHTTP(?:\s+Error)?\s+429\b"
+    r"|\bstatus\s*[:=]?\s*429\b"
+    r"|\bHTTP(?:\s+Error)?\s+402\b"
+    r"|\bstatus\s*[:=]?\s*402\b"
     r"|quota exceeded",
     re.IGNORECASE,
 )
@@ -110,22 +140,44 @@ SIGNED_OUT_RE: Final = re.compile(
     r"|oauth token (?:has )?(?:been )?(?:expired|revoked)"
     r"|not logged in"
     r"|(?<!\S)run /login\b"
-    r"|invalid authentication credentials",
+    r"|invalid authentication credentials"
+    r"|\b(?:401|403)\b",
     re.IGNORECASE,
 )
+#: An HTTP 5xx error in the failure text.
+SERVER_ERROR_RE: Final = re.compile(
+    r"\b(?:http(?:\s+error)?|status(?:\s+code)?|server error|api error|error code)\s*[:=]?\s*5\d\d\b"
+    r"|\b5\d\d\s+(?:internal server error|bad gateway|service unavailable|gateway time-?out)\b"
+    r"|\b(?:internal server error|bad gateway|service unavailable|gateway time-?out)\b",
+    re.IGNORECASE,
+)
+#: A failure that says the server itself could not be reached.
+UNREACHABLE_RE: Final = re.compile(
+    r"unreachable|connection refused|connection reset|failed to connect|no connection could be made"
+    r"|fetch failed|econnrefused|not running",
+    re.IGNORECASE,
+)
+#: A failure that says the server timed out (the process timeouts are exceptions of their own).
+TIMEOUT_RE: Final = re.compile(r"\btimed out\b|\btimeout\b|time-?out", re.IGNORECASE)
 #: ``resets 11:10am`` (or a whole hour, ``resets 3pm``); the local clock, as the CLI prints it.
 RESET_RE: Final = re.compile(r"resets\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)", re.IGNORECASE)
 #: The longest a usage limit may keep Claude skipped without a closer reset time.
 MAX_SKIP_S: Final = 6 * 3600
+#: How long a DeepSeek provider is skipped after a usage limit (Claude uses the reset time).
+DEEPSEEK_SKIP_S: Final = 15 * 60
 
-#: When Claude may be tried again, as a ``time.time()`` stamp. 0 means "now".
-_claude_skip_until: float = 0.0
+#: When each provider may be tried again, as a ``time.time()`` stamp. No entry means "now".
+_skip_until: dict[str, float] = {}
+#: Providers that timed out once: they are skipped for the rest of this process.
+_timed_out: set[str] = set()
 
 Complete = Callable[[str], tuple[str, Any]]
 #: Runs one command with stdin text; returns (exit code, stdout, stderr). Tests pass a stand-in.
 Runner = Callable[[list[str], str, Mapping[str, str]], tuple[int, str, str]]
 #: The Ollama chat; tests pass a stand-in.
 Chat = Callable[..., tuple[str, Any]]
+#: Command Code's chat; tests pass a stand-in with the same (prompt, *, model, key) shape.
+CommandCodeChat = Callable[..., tuple[str, Any]]
 
 
 class ModelSettingsError(ValueError):
@@ -137,13 +189,47 @@ class ModelCallError(RuntimeError):
 
 
 class ModelCallTimeout(ModelCallError):
-    """Claude ran past its time and was stopped. Each such call costs up to 45 minutes, so a
-    caller with many calls to make ends its meeting instead of trying the next one."""
+    """Claude ran past its time and was stopped. A caller with many calls to make ends its
+    meeting instead of trying the next one."""
 
 
 class BackupCutOff(ModelCallError, llm.ModelCutOff):
-    """The backup for Claude hit its output cap. It is a cut-off too, so a caller that asks again
+    """A model hit its output cap on a rung. It is a cut-off too, so a caller that asks again
     for less does so whichever model answered."""
+
+
+class AllModelsOut(ModelCallError, llm.ModelUnreachable):
+    """Every rung is out. It is still a ``ModelUnreachable`` so a caller never calls an empty
+    meeting "incomplete" or holds a story as "unsupported" because no model answered."""
+
+
+class RungOut(ModelCallError):
+    """One rung is out for this step: go to the next rung."""
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(detail or reason)
+        self.reason = reason
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class Rung:
+    """One provider and model the ladder can try."""
+
+    provider: str
+    model: str
+
+    def pick(self) -> str:
+        return f"{self.provider}:{self.model}"
+
+
+@dataclass(frozen=True)
+class RungFailure:
+    """Why one rung did not answer."""
+
+    rung: Rung
+    reason: str
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -170,8 +256,8 @@ class TaskPicks:
 
 
 def default_picks() -> TaskPicks:
-    """DeepSeek for every body, Claude for the bodies in BODY_DEFAULTS."""
-    return TaskPicks(default=DEEPSEEK, bodies=dict(BODY_DEFAULTS))
+    """The ladder is the pick: its first rung is Ollama DeepSeek for every body."""
+    return TaskPicks(default=DEEPSEEK)
 
 
 @dataclass
@@ -183,6 +269,15 @@ class ModelSettings:
         if task not in TASKS:
             raise ModelSettingsError(f"unknown task {task!r}; tasks are {', '.join(TASKS)}")
         picks = self.tasks.get(task) or default_picks()
+        return picks.bodies.get(" ".join(body.split()), picks.default or DEEPSEEK)
+
+    def configured_pick(self, task: str, body: str) -> str | None:
+        """The pick models.json gives this task and body, or None when it leaves them out."""
+        if task not in TASKS:
+            raise ModelSettingsError(f"unknown task {task!r}; tasks are {', '.join(TASKS)}")
+        if task not in self.tasks:
+            return None
+        picks = self.tasks[task]
         return picks.bodies.get(" ".join(body.split()), picks.default or DEEPSEEK)
 
     def to_json(self) -> dict[str, Any]:
@@ -197,7 +292,7 @@ class ModelSettings:
 
 
 def split_pick(pick: str) -> tuple[str, str]:
-    """``"claude:claude-opus-5-5"`` -> ("claude", "claude-opus-5-5"). Refuses anything else."""
+    """``"claude:claude-opus-5-6"`` -> ("claude", "claude-opus-5-6"). Refuses anything else."""
     provider, sep, model = str(pick).strip().partition(":")
     if not sep or provider not in PROVIDERS or not model.strip() or any(c.isspace() for c in model):
         raise ModelSettingsError(
@@ -273,21 +368,76 @@ def agent_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-def deepseek_child_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+def deepseek_child_env(
+    base: Mapping[str, str] | None = None, *, model: str = llm.DEFAULT_MODEL
+) -> dict[str, str]:
     """The environment that points the same ``claude`` CLI at local Ollama's DeepSeek.
 
     TownReporter's ``applyDeepSeekRelayEnv``: every Anthropic-shaped variable the CLI reads is
     set to the DeepSeek model, so the CLI never asks for a Claude model name. No API key is
-    kept; the local server ignores the token.
+    kept; the local server ignores the token. The Claude sign-in token is removed too.
     """
     env = child_env(base)
+    env.pop(SIGN_IN_TOKEN, None)
     # A DeepSeek model name is not one the CLI recognizes, so it would assume a 200,000-token
     # window; DeepSeek's real window is larger. TownReporter measured this thrash (Oct 20 2026).
-    model = llm.DEFAULT_MODEL
     env.update(
         {
             "ANTHROPIC_BASE_URL": llm.DEFAULT_BASE_URL,
             "ANTHROPIC_AUTH_TOKEN": "ollama",
+            "ANTHROPIC_API_KEY": "",
+            "ANTHROPIC_MODEL": model,
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+            "ANTHROPIC_SMALL_FAST_MODEL": model,
+            "CLAUDE_CODE_SUBAGENT_MODEL": model,
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(DEEPSEEK_CONTEXT_WINDOW),
+        }
+    )
+    return env
+
+
+def commandcode_key_file(environ: Mapping[str, str] | None = None) -> Path:
+    """The Command Code key file: the env override, else the user's default file."""
+    env = os.environ if environ is None else environ
+    named = env.get(COMMANDCODE_KEY_FILE_ENV, "").strip()
+    if named:
+        return Path(named)
+    profile = env.get("USERPROFILE")
+    home = Path(profile) if profile else Path.home()
+    return home / COMMANDCODE_KEY_RELATIVE
+
+
+def commandcode_key(environ: Mapping[str, str] | None = None) -> str:
+    """The key read from its file at call time; "" when the file is missing or empty."""
+    try:
+        text = commandcode_key_file(environ).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    lines = text.splitlines()
+    return lines[0].strip() if lines else ""
+
+
+def commandcode_child_env(
+    base: Mapping[str, str] | None = None,
+    *,
+    model: str = COMMANDCODE_MODEL,
+    key: str | None = None,
+) -> dict[str, str]:
+    """The environment that points the ``claude`` CLI at Command Code's DeepSeek.
+
+    Every Anthropic-shaped model variable is set to the DeepSeek model, as for Ollama. The key
+    goes only this child's ``ANTHROPIC_AUTH_TOKEN``; the Claude sign-in token is removed.
+    """
+    env = child_env(base)
+    env.pop(SIGN_IN_TOKEN, None)
+    token = commandcode_key() if key is None else key
+    env.update(
+        {
+            "ANTHROPIC_BASE_URL": COMMANDCODE_ANTHROPIC_BASE_URL,
+            "ANTHROPIC_AUTH_TOKEN": token,
             "ANTHROPIC_API_KEY": "",
             "ANTHROPIC_MODEL": model,
             "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
@@ -318,6 +468,46 @@ def backup_reason(text: str | None) -> str:
         return "usage_limit"
     if is_signed_out(text):
         return "signed_out"
+    return ""
+
+
+def out_reason_text(text: str | None) -> str:
+    """Why failure text says its rung is out, or "". Never reads a successful answer."""
+    if is_usage_limit(text):
+        return "usage_limit"
+    if is_signed_out(text):
+        return "signed_out"
+    if text and SERVER_ERROR_RE.search(str(text)):
+        return "server_error"
+    if text and TIMEOUT_RE.search(str(text)):
+        return "timeout"
+    if text and UNREACHABLE_RE.search(str(text)):
+        return "unreachable"
+    return ""
+
+
+def out_reason(exc: BaseException) -> str:
+    """Why an exception says its rung is out, or "" when it is a bad or cut-off answer."""
+    if isinstance(exc, RungOut):
+        return exc.reason
+    if isinstance(exc, (ModelCallTimeout, llm.ModelTimeout, TimeoutError)):
+        return "timeout"
+    if isinstance(exc, llm.ModelCutOff):
+        return ""
+    status = getattr(exc, "status", None)
+    text = str(exc)
+    if status in (429, 402) or is_usage_limit(text):
+        return "usage_limit"
+    if status in (401, 403) or is_signed_out(text):
+        return "signed_out"
+    if (isinstance(status, int) and 500 <= status <= 599) or SERVER_ERROR_RE.search(text):
+        return "server_error"
+    if TIMEOUT_RE.search(text):
+        return "timeout"
+    if isinstance(exc, (llm.ModelUnreachable, ConnectionError)):
+        return "unreachable"
+    if UNREACHABLE_RE.search(text):
+        return "unreachable"
     return ""
 
 
@@ -368,34 +558,164 @@ def _reset_deadline(text: str, now: float | None = None) -> float:
     return min(target.timestamp(), now + MAX_SKIP_S)
 
 
-def note_usage_limit(text: str) -> None:
-    """Remember that Claude is out of allowance, so later calls skip straight to DeepSeek."""
-    global _claude_skip_until
-    _claude_skip_until = max(_claude_skip_until, _reset_deadline(text))
+def note_usage_limit(text: str, provider: str = "claude") -> None:
+    """Remember that a provider is out of allowance, so later steps skip it for a while."""
+    now = time.time()
+    if provider == "claude":
+        until = _reset_deadline(text, now=now)
+    else:
+        until = now + DEEPSEEK_SKIP_S
+    _skip_until[provider] = max(_skip_until.get(provider, 0.0), until)
+
+
+def note_timeout(provider: str) -> None:
+    """A provider that timed out once is skipped for the rest of this process."""
+    _timed_out.add(provider)
+
+
+def skipped_reason(provider: str) -> str:
+    """Why this provider is skipped right now, or "" when it may be tried."""
+    if provider in _timed_out:
+        return "timeout"
+    if time.time() < _skip_until.get(provider, 0.0):
+        return "usage_limit"
+    return ""
 
 
 def claude_skipped() -> bool:
-    """True while a usage limit seen earlier in this process is still in force."""
-    return time.time() < _claude_skip_until
+    """True while a usage limit or timeout seen earlier in this process skips Claude."""
+    return bool(skipped_reason("claude"))
 
 
 def reset_usage_limit() -> None:
-    """Forget the skip window (tests and a new process)."""
-    global _claude_skip_until
-    _claude_skip_until = 0.0
+    """Forget every skip window and timeout (tests and a new process)."""
+    _skip_until.clear()
+    _timed_out.clear()
 
 
-def log_fallback(reason: str) -> None:
-    """The one line every fallback prints, the same for a one-shot call and an agent run."""
-    why = (
-        "claude is signed out (run `claude auth login` to fix it)"
-        if reason == "signed_out"
-        else "claude usage limit"
-    )
+def log_fallback(
+    reason: str,
+    *,
+    from_rung: Rung | None = None,
+    to_rung: Rung | None = None,
+) -> None:
+    """The one line every step down prints, the same for a one-shot call and an agent run."""
+    if from_rung is None or to_rung is None:
+        why = (
+            "claude is signed out (run `claude auth login` to fix it)"
+            if reason == "signed_out"
+            else "claude usage limit"
+        )
+        print(
+            f"model: {why}; this step falls back to DeepSeek ({llm.DEFAULT_MODEL}) reason={reason}",
+            file=sys.stderr,
+        )
+        return
     print(
-        f"model: {why}; this step falls back to DeepSeek ({llm.DEFAULT_MODEL}) reason={reason}",
+        f"model: {_out_why(from_rung, reason)}; this step falls back to "
+        f"{to_rung.provider} ({to_rung.model}) "
+        f"fallback_from={from_rung.provider}:{from_rung.model} reason={reason}",
         file=sys.stderr,
     )
+
+
+def _out_why(rung: Rung, reason: str) -> str:
+    if reason == "signed_out":
+        if rung.provider == "claude":
+            return "claude is signed out (run `claude auth login` to fix it)"
+        return f"{rung.provider} is signed out"
+    if reason == "usage_limit":
+        return f"{rung.provider} usage limit"
+    if reason == "no_key":
+        return "commandcode has no key file"
+    if reason == "timeout":
+        return f"{rung.provider} timed out"
+    if reason == "unreachable":
+        return f"{rung.provider} server unreachable"
+    if reason == "server_error":
+        return f"{rung.provider} server error"
+    return f"{rung.provider} is out ({reason})"
+
+
+def _redact(text: str, secret: str) -> str:
+    """Remove a secret from error text before it is logged or raised."""
+    return text.replace(secret, "***") if secret and text else text
+
+
+def claude_model(task: str, body: str = "") -> str:
+    """The Claude model for one task and body."""
+    if task in STORY_TASKS or " ".join(body.split()) == COUNCIL_BODY:
+        return "claude-opus-5-6"
+    return "claude-sonnet-5-6"
+
+
+def ladder(task: str, body: str = "", pick: str | None = None) -> tuple[Rung, ...]:
+    """The rungs every model step tries in order. A pick from models.json goes first."""
+    base = (
+        Rung("ollama", llm.DEFAULT_MODEL),
+        Rung("commandcode", COMMANDCODE_MODEL),
+        Rung("claude", claude_model(task, body)),
+    )
+    if not pick:
+        return base
+    provider, model = split_pick(pick)
+    first = Rung(provider, model)
+    return (first, *(rung for rung in base if rung.provider != provider))
+
+
+def _outage_message(failures: list[RungFailure]) -> str:
+    key = commandcode_key()
+    parts = []
+    for failure in failures:
+        text = f"{failure.rung.provider}:{failure.rung.model} reason={failure.reason}"
+        detail = _redact(" ".join((failure.detail or "").split()), key)
+        if detail and not detail.startswith("already skipped"):
+            parts.append(f"{text}: {detail[-300:]}")
+        else:
+            parts.append(text)
+    return "no model answered: " + "; ".join(parts)
+
+
+def run_rungs(
+    rungs: tuple[Rung, ...], call: Callable[[Rung], Any]
+) -> tuple[Any, Rung, list[RungFailure]]:
+    """Try each rung in order; return the answer, the rung that gave it, and the failures."""
+    failures: list[RungFailure] = []
+    for index, rung in enumerate(rungs):
+        reason = skipped_reason(rung.provider)
+        detail = f"already skipped ({reason})" if reason else ""
+        if not reason and rung.provider == "commandcode" and not commandcode_key():
+            reason, detail = "no_key", "no Command Code key file"
+        if reason:
+            failures.append(RungFailure(rung, reason, detail))
+        else:
+            try:
+                value = call(rung)
+            except RungOut as exc:
+                reason = exc.reason
+                detail = exc.detail
+                if reason == "usage_limit":
+                    note_usage_limit(detail, provider=rung.provider)
+                elif reason == "timeout":
+                    note_timeout(rung.provider)
+                failures.append(RungFailure(rung, reason, detail))
+            except Exception as exc:
+                reason = out_reason(exc)
+                if not reason:
+                    if isinstance(exc, llm.ModelCutOff) and not isinstance(exc, ModelCallError):
+                        raise BackupCutOff(str(exc)) from exc
+                    raise
+                detail = _redact(str(exc), commandcode_key())
+                if reason == "usage_limit":
+                    note_usage_limit(detail, provider=rung.provider)
+                elif reason == "timeout":
+                    note_timeout(rung.provider)
+                failures.append(RungFailure(rung, reason, detail))
+            else:
+                return value, rung, failures
+        if index + 1 < len(rungs):
+            log_fallback(reason, from_rung=rung, to_rung=rungs[index + 1])
+    raise AllModelsOut(_outage_message(failures))
 
 
 def claude_command(model: str) -> list[str]:
@@ -440,60 +760,10 @@ def run_process(cmd: list[str], stdin: str, env: Mapping[str, str]) -> tuple[int
         return run_claude(cmd[1:], stdin, env, Path(cwd), CLAUDE_TIMEOUT_S)
 
 
-def _deepseek_fallback(
-    prompt: str,
-    model: str,
-    chat: Chat | None,
-    task: str,
-    body: str,
-    original: str,
-    reason: str,
-) -> tuple[str, ModelReceipt]:
-    """Run the same prompt on DeepSeek and mark the receipt as a fallback from Claude.
-
-    If DeepSeek fails too, the error still carries why Claude was skipped.
-    """
-    try:
-        text, receipt = ollama_complete(llm.DEFAULT_MODEL, chat=chat, task=task, body=body)(prompt)
-    except Exception as exc:
-        cause = f" (Claude said: {original.strip()[-300:]})" if original.strip() else ""
-        error = BackupCutOff if isinstance(exc, llm.ModelCutOff) else ModelCallError
-        raise error(
-            f"the DeepSeek fallback from Claude (reason={reason}) also failed{cause}: {exc}"
-        ) from exc
-    detail = f"fallback_from=claude:{model} reason={reason}"
-    if receipt.detail:
-        detail = f"{detail} {receipt.detail}"
-    return text, replace(receipt, detail=detail)
-
-
 def claude_complete(
-    model: str,
-    *,
-    runner: Runner = run_process,
-    chat: Chat | None = None,
-    task: str = "",
-    body: str = "",
+    model: str, *, runner: Runner = run_process, task: str = "", body: str = ""
 ) -> Complete:
-    def back_up(prompt: str, failure: str, why: str) -> tuple[str, ModelReceipt]:
-        # Only a usage limit keeps Claude skipped: a sign-in can happen during the run.
-        if why == "usage_limit":
-            note_usage_limit(failure)
-        log_fallback(why)
-        return _deepseek_fallback(prompt, model, chat, task, body, failure, why)
-
     def complete(prompt: str) -> tuple[str, ModelReceipt]:
-        if claude_skipped():
-            log_fallback("usage_limit")
-            return _deepseek_fallback(
-                prompt,
-                model,
-                chat,
-                task,
-                body,
-                "Claude usage limit still in force",
-                "usage_limit",
-            )
         started = time.monotonic()
         code, out, err = runner(claude_command(model), prompt, child_env())
         seconds = time.monotonic() - started
@@ -501,15 +771,12 @@ def claude_complete(
             data = json.loads(out)
         except ValueError as exc:
             failure = error_text(out, err)
-            if why := backup_reason(failure):
-                return back_up(prompt, failure, why)
-            tail = (err or out).strip()[-300:]
+            tail = (failure or out or err).strip()[-300:]
             raise ModelCallError(f"claude -p exited {code} without JSON: {tail}") from exc
         if code != 0 or data.get("is_error") or data.get("subtype") not in (None, "success"):
             message = data.get("result") or data.get("subtype") or err.strip()[-300:]
-            failure = error_text(out, err)
-            if why := backup_reason(failure):
-                return back_up(prompt, failure, why)
+            if not message:
+                message = error_text(out, err).strip()[-300:]
             raise ModelCallError(f"claude -p failed (exit {code}): {message}")
         text = data.get("result")
         if not isinstance(text, str) or not text.strip():
@@ -535,6 +802,202 @@ def ollama_complete(
     return complete
 
 
+def _http_error_body(exc: urllib.error.HTTPError) -> str:
+    """The HTTP error's response body as text (Ollama's limit message lives here)."""
+    try:
+        raw = exc.read()
+    except Exception:  # noqa: BLE001 - a body that cannot be read must not hide the status
+        return ""
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", "replace").strip()
+    return str(raw).strip()
+
+
+def commandcode_chat(
+    prompt: str,
+    *,
+    model: str = COMMANDCODE_MODEL,
+    key: str | None = None,
+    url: str | None = None,
+) -> tuple[str, llm.Receipt]:
+    """One Command Code chat call, OpenAI-compatible; returns (answer, receipt)."""
+    token = commandcode_key() if key is None else key
+    if not token:
+        raise RungOut("no_key", "no Command Code key file")
+    target = url or COMMANDCODE_URL
+    body = json.dumps(
+        {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": llm.DEFAULT_OUTPUT_CAP,
+            "reasoning_effort": llm.DEFAULT_EFFORT,
+        }
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        target,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": COMMANDCODE_USER_AGENT,
+        },
+    )
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(request, timeout=COMMANDCODE_TIMEOUT_S) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        detail = _redact(_http_error_body(exc), token)
+        message = f"commandcode call failed: HTTP {exc.code} {exc.reason}"
+        if detail:
+            message += f": {detail}"
+        raise llm.ModelHttpError(message, exc.code) from exc
+    except urllib.error.URLError as exc:
+        reason = _redact(str(getattr(exc, "reason", exc)), token)
+        if isinstance(getattr(exc, "reason", exc), TimeoutError) or "timed out" in reason.lower():
+            raise llm.ModelTimeout(f"commandcode call timed out: {reason}") from exc
+        if llm._is_unreachable(exc):
+            raise llm.ModelUnreachable(
+                f"commandcode server unreachable at {target} (model {model}): {reason}"
+            ) from exc
+        raise llm.ModelError(f"commandcode call failed: {reason}") from exc
+    except TimeoutError as exc:
+        raise llm.ModelTimeout(f"commandcode call timed out: {_redact(str(exc), token)}") from exc
+    except (OSError, ValueError) as exc:
+        message = _redact(str(exc), token)
+        if llm._is_unreachable(exc):
+            raise llm.ModelUnreachable(
+                f"commandcode server unreachable at {target} (model {model}): {message}"
+            ) from exc
+        raise llm.ModelError(f"commandcode call failed: {message}") from exc
+    seconds = time.monotonic() - started
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ModelCallError(f"commandcode returned an unreadable answer: {exc}") from exc
+    if isinstance(data, dict) and data.get("error"):
+        raise llm.ModelError("commandcode call failed: " + _redact(str(data["error"]), token))
+    choices = data.get("choices") if isinstance(data, dict) else None
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise ModelCallError("commandcode returned no answer")
+    choice = choices[0]
+    finish = str(choice.get("finish_reason") or "none")
+    message = choice.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    receipt = llm.Receipt(
+        prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
+        output_tokens=int(usage.get("completion_tokens", 0) or 0),
+        seconds=seconds,
+        done_reason=finish,
+    )
+    if finish == "length":
+        raise llm.ModelCutOff("model answer hit the output cap")
+    if not isinstance(content, str) or not content.strip():
+        raise ModelCallError("commandcode returned an empty answer")
+    return content, receipt
+
+
+def commandcode_complete(
+    model: str,
+    *,
+    chat: CommandCodeChat | None = None,
+    key: str | None = None,
+    task: str = "",
+    body: str = "",
+) -> Complete:
+    def complete(prompt: str) -> tuple[str, ModelReceipt]:
+        started = time.monotonic()
+        token = commandcode_key() if key is None else key
+        if not token:
+            raise RungOut("no_key", "no Command Code key file")
+        try:
+            text, inner = (chat or commandcode_chat)(prompt, model=model, key=token)
+        except Exception as exc:
+            message = _redact(str(exc), token)
+            if message == str(exc):
+                raise
+            if isinstance(exc, RungOut):
+                raise RungOut(exc.reason, message) from exc
+            if isinstance(exc, llm.ModelHttpError):
+                raise llm.ModelHttpError(message, exc.status) from exc
+            if isinstance(exc, llm.ModelCutOff):
+                raise llm.ModelCutOff(message) from exc
+            if isinstance(exc, llm.ModelUnreachable):
+                raise llm.ModelUnreachable(message) from exc
+            if isinstance(exc, llm.ModelTimeout):
+                raise llm.ModelTimeout(message) from exc
+            if isinstance(exc, llm.ModelError):
+                raise llm.ModelError(message) from exc
+            raise ModelCallError(message) from exc
+        detail = inner.line().removeprefix("[receipt] ") if hasattr(inner, "line") else ""
+        detail = _redact(detail, token)
+        return text, ModelReceipt(
+            "commandcode", model, time.monotonic() - started, task, body, detail
+        )
+
+    return complete
+
+
+def _call_rung(
+    rung: Rung,
+    prompt: str,
+    *,
+    runner: Runner,
+    chat: Chat | None,
+    commandcode: CommandCodeChat | None,
+    task: str,
+    body: str,
+) -> tuple[str, ModelReceipt]:
+    if rung.provider == "ollama":
+        if chat is None:
+            return ollama_complete(rung.model, task=task, body=body)(prompt)
+        return ollama_complete(rung.model, chat=chat, task=task, body=body)(prompt)
+    if rung.provider == "commandcode":
+        if commandcode is None:
+            return commandcode_complete(rung.model, task=task, body=body)(prompt)
+        return commandcode_complete(rung.model, chat=commandcode, task=task, body=body)(prompt)
+    if runner is run_process:
+        return claude_complete(rung.model, task=task, body=body)(prompt)
+    return claude_complete(rung.model, runner=runner, task=task, body=body)(prompt)
+
+
+def ladder_complete(
+    task: str,
+    body: str = "",
+    *,
+    pick: str | None = None,
+    runner: Runner = run_process,
+    chat: Chat | None = None,
+    commandcode: CommandCodeChat | None = None,
+) -> Complete:
+    """The writer for one task and body through the ladder (a given pick goes first)."""
+    rungs = ladder(task, body, pick)
+
+    def complete(prompt: str) -> tuple[str, ModelReceipt]:
+        (text, receipt), _answered, failures = run_rungs(
+            rungs,
+            lambda rung: _call_rung(
+                rung,
+                prompt,
+                runner=runner,
+                chat=chat,
+                commandcode=commandcode,
+                task=task,
+                body=body,
+            ),
+        )
+        if failures and hasattr(receipt, "detail"):
+            last = failures[-1]
+            detail = f"fallback_from={last.rung.provider}:{last.rung.model} reason={last.reason}"
+            if receipt.detail:
+                detail = f"{detail} {receipt.detail}"
+            receipt = replace(receipt, detail=detail)
+        return text, receipt
+
+    return complete
+
+
 def complete_for(
     city_dir: str | Path,
     task: str,
@@ -542,9 +1005,15 @@ def complete_for(
     *,
     runner: Runner = run_process,
     chat: Chat | None = None,
+    commandcode: CommandCodeChat | None = None,
 ) -> Complete:
-    """The writer for one task and body, as models.json picks it."""
-    provider, model = split_pick(load_settings(city_dir).pick(task, body))
-    if provider == "claude":
-        return claude_complete(model, runner=runner, chat=chat, task=task, body=body)
-    return ollama_complete(model, chat=chat, task=task, body=body)
+    """The writer for one task and body, as models.json picks it then the rest of the ladder."""
+    pick = load_settings(city_dir).configured_pick(task, body)
+    return ladder_complete(
+        task,
+        body,
+        pick=pick,
+        runner=runner,
+        chat=chat,
+        commandcode=commandcode,
+    )

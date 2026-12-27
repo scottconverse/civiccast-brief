@@ -154,6 +154,6 @@ def test_claude_agent_runs_inside_a_turn(tmp_path, monkeypatch):
     monkeypatch.setattr(M.shutil, "which", lambda name: f"/fake/{name}")
     monkeypatch.setattr(M, "run_to_deadline", fake_run)
 
-    code, out, err = skill.claude_agent("PROMPT", tmp_path, "claude-opus-5-5", 60)
+    code, out, err = skill.claude_agent("PROMPT", tmp_path, "claude-opus-5-6", 60)
     assert (code, out, err) == (0, "out", "err")
     assert events == ["enter", "run", "leave"]

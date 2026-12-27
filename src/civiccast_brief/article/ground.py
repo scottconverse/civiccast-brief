@@ -234,8 +234,8 @@ def _tokens(text: str) -> set[str]:
 
 
 def second_reader(body: str = "") -> models.Complete:
-    """The model that checks. Never the Claude writer: it would be marking its own work."""
-    return models.ollama_complete(llm.DEFAULT_MODEL, task="judge", body=body)
+    """The model that checks, through the same ladder (task "judge", never the writer's task)."""
+    return models.ladder_complete("judge", body)
 
 
 # --------------------------------------------------------------------------------------

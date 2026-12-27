@@ -1,3 +1,4 @@
+import io
 import json
 import time
 import urllib.error
@@ -81,6 +82,27 @@ def test_chat_keeps_a_read_timeout_as_a_model_error(monkeypatch):
     with pytest.raises(llm.ModelError) as caught:
         llm.chat("hello")
     assert not isinstance(caught.value, llm.ModelUnreachable)
+
+
+def test_chat_reads_the_http_429_body_from_the_error(monkeypatch):
+    body = json.dumps(
+        {
+            "error": "you (name) have reached your monthly usage limit, add usage credits: "
+            "https://ollama.com/settings (ref: x)"
+        }
+    ).encode("utf-8")
+
+    def refuse(request, timeout=None):
+        raise urllib.error.HTTPError(
+            request.full_url, 429, "Too Many Requests", {}, io.BytesIO(body)
+        )
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", refuse)
+    with pytest.raises(llm.ModelHttpError) as caught:
+        llm.chat("hello")
+    assert caught.value.status == 429
+    assert "monthly usage limit" in str(caught.value)
+    assert "add usage credits" in str(caught.value)
 
 
 def _fixture_recap(tmp_path):
@@ -302,6 +324,17 @@ def test_the_smaller_second_ask_runs_when_the_backup_for_claude_is_cut_off(tmp_p
     from civiccast_brief import models
     from civiccast_brief.script import cli
 
+    city = tmp_path / "city"
+    city.mkdir()
+    (city / "models.json").write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "tasks": {"script": {"default": "claude:claude-opus-5-6", "bodies": {}}},
+            }
+        ),
+        encoding="utf-8",
+    )
     recap, _said = _long_recap(278)
     path = tmp_path / "recap.json"
     save_recap(recap, path)
@@ -316,7 +349,7 @@ def test_the_smaller_second_ask_runs_when_the_backup_for_claude_is_cut_off(tmp_p
     def signed_out(command, prompt, env):
         return 1, json.dumps({"is_error": True, "result": "Not logged in"}), ""
 
-    complete = models.claude_complete("claude-opus-5-5", runner=signed_out, chat=chat)
+    complete = models.complete_for(city, "script", "City Council", runner=signed_out, chat=chat)
     monkeypatch.setattr(cli, "_writer", lambda args, recap: lambda prompt: complete(prompt)[0])
     main(["write", "--recap", str(path), "--out", str(tmp_path / "script.txt")])
     assert asked == [278, 60]

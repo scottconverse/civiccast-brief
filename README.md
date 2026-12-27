@@ -32,10 +32,8 @@ captions through its existing paths.
    record prints the name.
 3. Fills each body's roster from the meeting's own records, then writes a recap and a news story.
    Automated checks flag unsupported claims, numbers and names against the meeting record. A separate
-   model check, always DeepSeek, reads every line beside the captions, document pages and
-   votes and must copy the words that prove it. The audio script gets the same
-   check. Claude normally writes the story; when DeepSeek wrote the text, the same model checks it in
-   a separate call.
+   model check, through the same model ladder, reads every line beside the captions, document pages
+   and votes and must copy the words that prove it. The audio script gets the same check.
 4. Only with `--audio` (off by default): writes a two-host podcast script for Pat and Alex and
    renders it with Gemini TTS, with LFM3 on the PC as the fallback; Dia2 and Chatterbox
    are also available.
@@ -55,7 +53,9 @@ seconds after a press and says when the story is on or off the site. On Cloudfla
 of a page that was taken off leads to the home page. A desk set up earlier for one city keeps its
 single-city desk and opens on that city's **Items** page.
 
-If Claude is at its usage limit or signed out, the step runs on DeepSeek through Ollama instead.
+Every model step tries a ladder: Ollama DeepSeek, then Command Code DeepSeek, then Claude (Opus 5.6
+for stories and City Council, Sonnet 5.6 for the rest). A rung that is out goes to the next; a
+usage limit skips a rung for a while and a timeout skips it for the rest of the process.
 
 The weekly run keeps to a time budget: `--time-budget-hours` (6 by default, `0` for none) stops it
 starting new meetings once that time has passed, and the meetings it does not reach wait for the
@@ -76,8 +76,9 @@ powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/sco
 It installs the program and the tools it runs, then says what is still missing (Chrome, Ollama).
 Then press Windows+R, enter `%LOCALAPPDATA%\CivicCastBrief\app\desk.cmd` (from your own copy of the
 code, double-click its `desk.cmd`), and follow [Set up a city](docs/set-up-a-city.md). You need Google Chrome; Ollama, signed in to an
-Ollama account, for the default writing model; and Claude Code, signed in to a Claude subscription,
-for the weekly story writer. The audio runs on Gemini TTS (a Google API key) or LFM3 through llama.cpp on
+Ollama account, for the first writing model; optionally a Command Code key file for the second
+DeepSeek rung; and Claude Code, signed in to a Claude subscription, for the last rung and the weekly
+story writer. The audio runs on Gemini TTS (a Google API key) or LFM3 through llama.cpp on
 the PC; an NVIDIA GPU is needed only for the optional Dia2 and Chatterbox engines.
 
 ## Documentation

@@ -825,7 +825,7 @@
     var x = 0;
     [
       ["Claude", claude, "#7d9dff"],
-      ["DeepSeek / fallback", deepseek, "#4fd3f4"],
+      ["DeepSeek (Ollama, Command Code)", deepseek, "#4fd3f4"],
       ["Other", other, "#6b7f8d"]
     ].forEach(function (part) {
       if (part[1] <= 0) return;
@@ -946,7 +946,7 @@
     var shareLegend = el("div", "share-legend");
     var claudeShare = el("span", null, "Claude ");
     claudeShare.appendChild(el("strong", null, formatPercent(share.claude_percent)));
-    var dsShare = el("span", null, "DeepSeek / fallback ");
+    var dsShare = el("span", null, "DeepSeek / Command Code ");
     dsShare.appendChild(el("strong", null, formatPercent(share.deepseek_percent)));
     var fallbackShare = el("span", null, "Fallback calls ");
     fallbackShare.appendChild(el("strong", null, formatNumber(share.fallback)));

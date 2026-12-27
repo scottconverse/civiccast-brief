@@ -74,8 +74,9 @@ Brief, so nothing is installed for them. Add `-Diarize` for speaker diarization 
 | Python 3.12 and `uv` | everything | `uv sync` installs the project. |
 | `ffmpeg` on PATH | audio, Granicus audio | |
 | The `browser` extra (Playwright) | cities read in Chrome: Laserfiche WebLink and some city sites | `install.ps1` installs it. With a manual setup run `uv sync --extra browser`. Chrome itself must be installed. |
-| Ollama at `127.0.0.1:11434` with the writer model | recap, script | The default model is `deepseek-v4.1-flash:1214-cloud`. It runs in Ollama's cloud: sign in once with `ollama signin`, or its calls are refused. Pass `--model` to use another. City Council's built-in pick is `claude:claude-opus-5-5`, so a Claude sign-in is also needed for it. |
-| Claude Code, signed in to a Claude subscription | the weekly story (`article skill`) | The report-local-news skill runs the `claude` CLI, version 2.1.259 or later. `article skill --model` picks the CLI model or alias (default `opus`). |
+| Ollama at `127.0.0.1:11434` with the writer model | recap, script | The default model is `deepseek-v4.1-flash:1214-cloud`. It runs in Ollama's cloud: sign in once with `ollama signin`, or its calls are refused. It is the first rung of the model ladder. Pass `--model` to use another. |
+| Command Code key file (optional) | the second DeepSeek rung | The key file is `%USERPROFILE%\.local\share\opencode\commandcode.key`, one line; `CIVICCAST_COMMANDCODE_KEY_FILE` can name another file. Without a key file that rung is skipped. |
+| Claude Code, signed in to a Claude subscription | the third rung and the weekly story (`article skill`) | The report-local-news skill runs the `claude` CLI, version 2.1.259 or later. `article skill --model` picks the CLI model or alias (default `claude-opus-5-6`). |
 | yt-dlp, installed by CivicCast Brief | YouTube capture | The installer sets it up. By hand, run `python -m civiccast_brief tools --test-video <URL>` once, with any public YouTube meeting video that has captions. It installs yt-dlp into `~/.civiccast-brief/record/runtimes/yt-dlp` and makes it active only after it fetches that video's captions. Not needed for a Granicus city. |
 | The `diarize` extra and cached pyannote model | `--diarize` only | Prepare the model cache from the Windows account that runs the weekly job. Without diarization the run can still name speakers from the roll call and records. See [Speaker model cache](../ops/README.md#speaker-model-cache). |
 | A voice engine | audio | Gemini TTS (a Google API key in `GEMINI_API_KEY` or Credential Manager `CivicCastBrief/gemini-api`), LFM3 through `llama-tts` on the PC, or Dia2 or Chatterbox on a separate Windows PC with an NVIDIA GPU, reached over ssh. The live weekly runs use Gemini first and LFM3 as the fallback; the plain `audio` command defaults to Dia2. Dia2 setup: [voice-bakeoff.md](voice-bakeoff.md#dia2-setup). |
@@ -276,47 +277,58 @@ The screen checks each field, names the one that is wrong, and keeps what you ty
 ### Pick the models
 
 Go to **Models** in the desk. Each task (recap, judge, article, script, roundup)
-has a default model, and any body can use a different one. Out of the box, City Council uses Claude
-and every other body uses DeepSeek (`deepseek-v4.1-flash:1214-cloud` through Ollama). The desk
-saves the picks to `cities/yourcity/models.json`:
+has a default pick, and any body can use a different one. Every model step tries a ladder in
+this order:
+
+1. Ollama, `deepseek-v4.1-flash:1214-cloud`
+2. Command Code, `deepseek/deepseek-v4.1-flash` (its key file is
+   `%USERPROFILE%\.local\share\opencode\commandcode.key`, or the file named by
+   `CIVICCAST_COMMANDCODE_KEY_FILE`)
+3. Claude: `claude-opus-5-6` for the story (tasks article and roundup) and every task of City
+   Council; `claude-sonnet-5-6` for recap, judge and script of every other body.
+
+A rung is out when it has a usage limit or its credits are spent (429, 402 or the known
+phrases), is signed out (401 or 403), has no key, cannot be reached, answers with a 5xx, or times
+out; the step goes to the next rung. A cut-off answer or an empty or bad answer is not a missing
+rung and still fails as before. A rung out on a usage limit is skipped for a while (Claude until
+its reset time, at most 6 hours, or an hour when it names none; the DeepSeek providers for 15
+minutes), then tried again. A rung that timed out once is skipped for the rest of the process.
+Each step down logs one line with `fallback_from` and `reason`, and the receipt names the provider
+and model that really answered. After a sign-out, the next step tries Claude again; run
+`claude auth login` to sign back in. When every rung is out, the one error names each rung and its
+reason, and a meeting is not called incomplete nor a story unsupported for it.
+
+With no `models.json`, the ladder is the pick and every step starts at Ollama. The desk saves
+picks to `cities/yourcity/models.json`; a pick in the file is tried first, then the rest of the
+ladder:
 
 ```json
 {
   "format": 1,
   "tasks": {
-    "recap":   {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}},
-    "judge":   {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}},
-    "article": {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}},
-    "script":  {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}},
-    "roundup": {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {"City Council": "claude:claude-opus-5-5"}}
+    "recap":   {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {}},
+    "judge":   {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {}},
+    "article": {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {}},
+    "script":  {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {}},
+    "roundup": {"default": "ollama:deepseek-v4.1-flash:1214-cloud", "bodies": {}}
   }
 }
 ```
 
-A pick is `provider:model`. `claude:<model>` runs `claude -p` on your Claude subscription (signed in
-with `claude` or `claude setup-token`; no API key: CivicCast Brief removes any `ANTHROPIC_API_KEY`
-from the `claude` process). `ollama:<model>` runs through Ollama. With no `models.json`, the defaults above
-apply. Code gets a writer for a task with
-`civiccast_brief.models.complete_for(city_dir, task, body)`, which returns a function that takes a
-prompt and returns the text and a receipt (provider, model, seconds).
+A pick is `provider:model`; providers are `ollama`, `commandcode` and `claude`.
+`claude:<model>` runs `claude -p` on your Claude subscription (signed in with `claude` or
+`claude setup-token`; no API key: CivicCast Brief removes any `ANTHROPIC_API_KEY` from the
+`claude` process). `ollama:<model>` runs through Ollama. `commandcode:<model>` runs Command
+Code's OpenAI-compatible DeepSeek endpoint with the key from its file. Code gets a writer for a
+task with `civiccast_brief.models.complete_for(city_dir, task, body)`, which returns a function
+that takes a prompt and returns the text and a receipt (provider, model, seconds).
 
-The model check (the second reader), which reads each finished story and audio script against the record, is not a
-pick: it is always `deepseek-v4.1-flash:1214-cloud` through Ollama, so a Claude writer never checks
-its own work. When DeepSeek wrote the text (most audio scripts by default, and a story when Claude is
-not available), the same model checks it, in a separate call. Every city therefore needs Ollama, also one whose picks are all Claude.
-
-When a `claude` pick fails because the subscription is out of allowance ("hit your ... limit",
-"usage limit", "out of usage credits", "rate limit reached" or "exceeded", "429 Too Many Requests",
-"quota exceeded") or because Claude is signed out
-("Failed to authenticate", "OAuth session expired", "OAuth token has expired" or "been revoked",
-"Not logged in", "Please run /login", "Invalid authentication credentials"), the same step runs once
-more on DeepSeek through Ollama (`deepseek-v4.1-flash:1214-cloud`), for both one-shot calls and the
-article skill. The receipt then says `provider=ollama` with `fallback_from=claude:<model>` and
-`reason=usage_limit` or `reason=signed_out` (the article skill's log line says
-`model deepseek-v4.1-flash:1214-cloud fallback_from=...`). After a usage limit, later Claude calls in
-the same process go straight to DeepSeek until the message's reset time (at most 6 hours), or for an hour when it names none. After a
-sign-out, the next step tries Claude again; run `claude auth login` to sign back in. Any other Claude
-failure still fails as before.
+The model check (the second reader), which reads each finished story and audio script against
+the record, uses the same ladder for task `judge`, not a models.json pick: Ollama first, then
+Command Code, then Claude (Opus 5.6 for City Council, Sonnet 5.6 for other bodies). The story
+agent (`article skill`) uses the same ladder too: the `claude` CLI pointed at Ollama, then at
+Command Code, then Claude. The Claude sign-in token goes only to the Claude run and the Command
+Code key only to the Command Code run.
 
 ## 2. The roster fills itself from the records
 

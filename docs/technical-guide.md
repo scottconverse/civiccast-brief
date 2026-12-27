@@ -20,7 +20,7 @@ Supported entry points include city setup and checks.
 
 Use [Set up a city](set-up-a-city.md) for the desk Find page and model picks.
 
-A bounded weekly run uses `--time-budget-hours` with default 6 and `0` for none. The run stops starting new meetings after the budget and leaves unreached meetings for the next run. On one PC weekly runs take turns for Claude. When Claude is at its usage limit or signed out, the step runs on DeepSeek through Ollama.
+A bounded weekly run uses `--time-budget-hours` with default 6 and `0` for none. The run stops starting new meetings after the budget and leaves unreached meetings for the next run. On one PC weekly runs take turns for Claude. Every model step tries a ladder: Ollama DeepSeek, then Command Code DeepSeek, then Claude (Opus 5.6 for stories and City Council, Sonnet 5.6 for the rest). If a rung is out it goes to the next; a usage limit skips a rung for a while and a timeout for the rest of the process. With `models.json`, a pick in the file is tried first, then the rest of the ladder.
 
 `python -m civiccast_brief.weekly run --city cities/yourcity --work runs/weekly --db desk.db --first 2026-12-01 --last 2026-12-01 --transcribe-youtube ABCDEFGHIJK --review-only`
 
@@ -28,7 +28,7 @@ A bounded weekly run uses `--time-budget-hours` with default 6 and `0` for none.
 
 ## The check against the record
 
-After the code checks, a separate model check reads every printed line of a story, and every spoken line and chapter title of a script, beside the meeting's captions, document pages and recorded votes. It is always `deepseek-v4.1-flash:1214-cloud` through Ollama. Claude normally writes the story. When DeepSeek wrote the text (most audio scripts by default, and a story when Claude is not available), the same model checks it, in a separate call. It must copy the words that prove the line, and code looks for those words in the record it was shown. Whether they prove the line is the model's judgment; code does not check that. Findings are saved in `story-check.json` and `script-check.json`.
+After the code checks, a separate model check reads every printed line of a story, and every spoken line and chapter title of a script, beside the meeting's captions, document pages and recorded votes. It uses the same model ladder for task `judge`: Ollama DeepSeek first, then Command Code DeepSeek, then Claude (Opus 5.6 for City Council, Sonnet 5.6 for other bodies). It must copy the words that prove the line, and code looks for those words in the record it was shown. Whether they prove the line is the model's judgment; code does not check that. Findings are saved in `story-check.json` and `script-check.json`.
 
 A story with a fault is written once more with the exact faults named. What still fails is cut, and what is left is read again. A fault in the headline, the line under it or the first paragraph holds the story. When the model does not answer, the item is "could not be checked", and a later run tries again. `script write`, `script check` and `script repair` exit 4 in that case. The code is in `article/ground.py` and the `script` package.
 

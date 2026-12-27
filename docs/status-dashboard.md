@@ -105,7 +105,7 @@ than claiming a problem, a missing folder, or an unavailable run.
   machine use and does not attribute GPU use to CivicCast.
 - **Model usage**: calls, input/output tokens, and model seconds per provider and model for today,
   seven days, and thirty days, parsed from the city logs. It also shows the thirty-day Claude
-  versus DeepSeek/fallback call mix and a daily call chart.
+  versus DeepSeek/Command Code call mix and a daily call chart.
 - **Output**: published episodes per week for the last eight weeks as a bar chart, meetings
   processed, minutes of approved episode audio, and per-city totals. Episode audio comes from
   approved episode JSON files under `live\episodes` (with a `live\site\episodes` fallback).

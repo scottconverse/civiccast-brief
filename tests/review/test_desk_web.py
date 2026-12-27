@@ -296,11 +296,11 @@ def test_settings_save_model_picks(store, city):
         form[f"{task}::"] = models.DEEPSEEK
         form[f"{task}::0"] = models.CLAUDE
         form[f"{task}::1"] = ""
-    form["article::1"] = "claude:claude-sonnet-5-5"
+    form["article::1"] = "claude:claude-sonnet-5-6"
     saved = client.post("/settings/models", data=form)
     assert saved.status_code == 200 and "Saved the model picks" in saved.text
     settings = models.load_settings(city)
-    assert settings.pick("article", bodies[1]) == "claude:claude-sonnet-5-5"
+    assert settings.pick("article", bodies[1]) == "claude:claude-sonnet-5-6"
     assert settings.pick("recap", bodies[1]) == models.DEEPSEEK
     assert settings.pick("recap", bodies[0]) == models.CLAUDE
 

@@ -22,8 +22,9 @@ def _city(tmp_path, body):
 
 
 @pytest.fixture
-def providers(monkeypatch):
+def providers(monkeypatch, tmp_path):
     """Record which provider and model each writer was made for, and answer for it."""
+    monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(tmp_path / "missing.key"))
     made = []
 
     def fake(provider):
@@ -38,6 +39,7 @@ def providers(monkeypatch):
 
     monkeypatch.setattr(models, "claude_complete", fake("claude"))
     monkeypatch.setattr(models, "ollama_complete", fake("ollama"))
+    monkeypatch.setattr(models, "commandcode_complete", fake("commandcode"))
     return made
 
 
@@ -53,21 +55,24 @@ def pipeline_run(monkeypatch):
     return seen
 
 
-def test_council_recap_and_judge_use_claude_by_default(tmp_path, providers, pipeline_run):
+def test_council_recap_and_judge_start_at_the_top_of_the_ladder(tmp_path, providers, pipeline_run):
     city = _city(tmp_path, "City Council")
     code = meeting_cli.main(
         ["run", "oWZpzjzjwnE", "--out", str(tmp_path / "o"), "--city", str(city)]
     )
 
     assert code == 0
-    assert providers == [
-        ("claude", "claude-opus-5-5", "recap", "City Council"),
-        ("claude", "claude-opus-5-5", "judge", "City Council"),
-    ]
-    assert pipeline_run["model"] == "recap=claude:claude-opus-5-5 judge=claude:claude-opus-5-5"
     text, _ = pipeline_run["complete"]("prompt")
-    assert text == "claude answer"
-    assert pipeline_run["judge_complete"]("prompt")[0] == "claude answer"
+    assert text == "ollama answer"
+    assert pipeline_run["judge_complete"]("prompt")[0] == "ollama answer"
+    assert providers == [
+        ("ollama", llm.DEFAULT_MODEL, "recap", "City Council"),
+        ("ollama", llm.DEFAULT_MODEL, "judge", "City Council"),
+    ]
+    assert (
+        pipeline_run["model"]
+        == f"recap=ollama:{llm.DEFAULT_MODEL} judge=ollama:{llm.DEFAULT_MODEL}"
+    )
 
 
 def test_a_board_uses_deepseek_and_models_json_can_change_a_task(tmp_path, providers, pipeline_run):
@@ -76,7 +81,7 @@ def test_a_board_uses_deepseek_and_models_json_can_change_a_task(tmp_path, provi
         json.dumps(
             {
                 "format": 1,
-                "tasks": {"judge": {"default": "claude:claude-sonnet-5-5", "bodies": {}}},
+                "tasks": {"judge": {"default": "claude:claude-sonnet-5-6", "bodies": {}}},
             }
         )
     )
@@ -84,9 +89,11 @@ def test_a_board_uses_deepseek_and_models_json_can_change_a_task(tmp_path, provi
         meeting_cli.main(["run", "PZPZPZPZPZ1", "--out", str(tmp_path / "o"), "--city", str(city)])
         == 0
     )
+    assert pipeline_run["complete"]("prompt")[0] == "ollama answer"
+    assert pipeline_run["judge_complete"]("prompt")[0] == "claude answer"
     assert providers == [
         ("ollama", llm.DEFAULT_MODEL, "recap", "Planning and Zoning Commission"),
-        ("claude", "claude-sonnet-5-5", "judge", "Planning and Zoning Commission"),
+        ("claude", "claude-sonnet-5-6", "judge", "Planning and Zoning Commission"),
     ]
 
 
@@ -126,12 +133,29 @@ def _args(city=None, model=None):
 
 def test_script_writer_takes_the_pick_for_script_or_roundup(tmp_path, providers):
     city = _city(tmp_path, "City Council")
+    (city / "models.json").write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "tasks": {
+                    "script": {
+                        "default": models.DEEPSEEK,
+                        "bodies": {"City Council": "claude:claude-opus-5-6"},
+                    },
+                    "roundup": {
+                        "default": models.DEEPSEEK,
+                        "bodies": {"City Council": "claude:claude-opus-5-6"},
+                    },
+                },
+            }
+        )
+    )
     script_cli._writer(_args(city), _recap(tmp_path, "City Council"))("p")
     script_cli._writer(_args(city), _recap(tmp_path, "City Council", script_cli.ROUNDUP_ID))("p")
     script_cli._writer(_args(city), _recap(tmp_path, "Historic Preservation Commission"))("p")
     assert providers == [
-        ("claude", "claude-opus-5-5", "script", "City Council"),
-        ("claude", "claude-opus-5-5", "roundup", "City Council"),
+        ("claude", "claude-opus-5-6", "script", "City Council"),
+        ("claude", "claude-opus-5-6", "roundup", "City Council"),
         ("ollama", llm.DEFAULT_MODEL, "script", "Historic Preservation Commission"),
     ]
 

@@ -61,16 +61,21 @@ def test_a_plain_call_that_hangs_is_stopped_and_frees_the_lock(stand_in, monkeyp
 
 
 def test_a_writer_that_hangs_is_stopped_and_fails_that_story_only(stand_in, monkeypatch):
+    M.reset_usage_limit()
+    monkeypatch.setenv(M.COMMANDCODE_KEY_FILE_ENV, str(stand_in / "missing.key"))
     monkeypatch.setattr(skill, "_agent_command", lambda model: ["-c", _hangs(stand_in / "pid")])
     began = time.monotonic()
     run = skill.run_skill(
         folder=stand_in / "run", title="Council", date="November 12, 2026", media="",
         segments=(), documents="", minutes_votes="", roster="", today="today",
-        model="claude-opus-5-5", timeout_s=LIMIT_S,
+        model="claude-opus-5-6", timeout_s=LIMIT_S,
     )  # fmt: skip
     assert not run.ok
-    assert run.error == ("the writer failed: claude did not finish in 0.05 minutes and was stopped")
+    assert "claude did not finish in 0.05 minutes and was stopped" in run.error
+    assert "reason=timeout" in run.error
+    assert "no model answered" in run.error
     _stopped_and_free(stand_in, began)
+    M.reset_usage_limit()
 
 
 def test_a_program_that_never_reads_a_long_prompt_is_stopped_too(tmp_path):

@@ -44,7 +44,8 @@ _DEPLOYMENT_COMPLETE = re.compile(
 _SOURCE_PROBLEM = re.compile(r"^source problem:\s*(.+)$", re.IGNORECASE)
 _RECEIPT_MARKER = re.compile(r"\[receipt\]|ModelReceipt\(")
 _FALLBACK_MODEL = re.compile(
-    r"\bmodel\s+([^\s,)]+)\s+fallback_from=claude:([^\s,)]+)", re.IGNORECASE
+    r"\bmodel\s+([^\s,)]+)\s+fallback_from=(?:claude|ollama|commandcode):([^\s,)]+)",
+    re.IGNORECASE,
 )
 _FALLBACK_SECONDS = re.compile(r"\((\d+(?:\.\d+)?)s,")
 
@@ -235,7 +236,7 @@ def _parse_model_call(message: str, at: datetime, source: str) -> ModelCall | No
     tokens_in = _int(message, "in")
     tokens_out = _int(message, "out")
     detail = _field(message, "detail")
-    fallback = "fallback_from=claude:" in message.lower() or "fallback" in detail.lower()
+    fallback = "fallback_from=" in message.lower() or "fallback" in detail.lower()
     return ModelCall(
         at=at,
         provider=provider.lower(),
@@ -249,6 +250,19 @@ def _parse_model_call(message: str, at: datetime, source: str) -> ModelCall | No
     )
 
 
+def _fallback_provider(message: str, model: str) -> str:
+    """The provider that answered, from the line's own provider field or the model name."""
+    named = _field(message, "provider").lower()
+    if named:
+        return named
+    low = model.lower()
+    if "deepseek/" in low:
+        return "commandcode"
+    if "deepseek" in low:
+        return "ollama"
+    return "claude"
+
+
 def _parse_fallback_call(message: str, at: datetime, source: str) -> ModelCall | None:
     match = _FALLBACK_MODEL.search(message)
     if match is None:
@@ -256,7 +270,7 @@ def _parse_fallback_call(message: str, at: datetime, source: str) -> ModelCall |
     model = match[1]
     seconds_match = _FALLBACK_SECONDS.search(message)
     seconds = float(seconds_match[1]) if seconds_match else 0.0
-    provider = "ollama" if "deepseek" in model.lower() else "claude"
+    provider = _fallback_provider(message, model)
     return ModelCall(
         at=at,
         provider=provider,
