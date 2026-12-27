@@ -25,7 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from civiccast_brief.models import ModelCallTimeout
+from civiccast_brief.models import AllModelsOut, ModelCallTimeout
 from civiccast_brief.script.recap import Claim
 
 BATCH = 10
@@ -223,8 +223,8 @@ def judge(
                     }
                 )
                 break
-            except ModelCallTimeout:
-                raise  # the next batch would most likely hang as long
+            except (ModelCallTimeout, AllModelsOut):
+                raise  # the next batch would most likely fail as well
             except Exception as exc:  # noqa: BLE001 - any failure is recorded, never raised
                 error = f"{type(exc).__name__}: {exc}"
                 calls.append(

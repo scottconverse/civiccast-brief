@@ -46,9 +46,10 @@ reason the desk gives for a stopped story, before you publish it.
 - A Windows 11 PC. The program is built and tested on Windows.
 - Google Chrome (some city sites can only be read through it). The `browser` extra
   (installed by `install.ps1`) lets the program drive it.
-- Ollama, signed in to an Ollama account, for the default writing model (it runs in Ollama's cloud,
-  so meeting text is sent there), and Claude Code signed in to a Claude subscription for the
-  weekly story writer (the report-local-news skill runs the `claude` CLI).
+- Ollama, signed in to an Ollama account, for the first writing model (it runs in Ollama's cloud,
+  so meeting text is sent there). An optional Command Code key file gives the second DeepSeek rung.
+  Claude Code signed in to a Claude subscription is the last rung and the weekly story writer (the
+  report-local-news skill runs the `claude` CLI).
 - For audio, one of:
   - a Gemini TTS API key (a Google API key kept in `GEMINI_API_KEY` or Windows Credential
     Manager), which is what the live weekly runs use first;
@@ -87,10 +88,12 @@ commands are in [part 4](#4-technical-users).
 
 - A Windows 11 PC. The program is built and tested on Windows.
 - Google Chrome. Some city sites can only be read through it.
-- Ollama with the default writer model. This is the model that writes the recap and the script. It
+- Ollama with the default writer model. This is the first rung of the model ladder. It
   runs in Ollama's cloud, so sign in once with `ollama signin`, then run
   `ollama pull deepseek-v4.1-flash:1214-cloud`.
-- Claude Code, signed in to a Claude subscription. The weekly story writer runs the `claude` CLI.
+- Command Code key file (optional), for the second DeepSeek rung: `%USERPROFILE%\.local\share\opencode\commandcode.key`.
+- Claude Code, signed in to a Claude subscription, for the last rung and the weekly story writer,
+  which runs the `claude` CLI.
 - A voice engine for audio: a Gemini API key, or LFM3 through `llama-tts` on the PC. Dia2 and
   Chatterbox run on a separate Windows PC with an NVIDIA GPU and are optional.
 
@@ -486,8 +489,8 @@ The flag groups, all read from `--help`:
   --script [--model-check --model --report --roster --city --ask-again]`; `repair --recap --script --out
   [--roster --city]`; all three also take `--story` and `--db`; `roundup --recap` (repeatable) `--out [--city]`.
 - **article**: `--recap`, `--out`, `--city`, `--model`, `--transcript`, `--documents`, `--roster`;
-  `skill` takes `--work`, `--today`, `--model` (a claude CLI model or alias, default `opus`),
-  `--fixture`, `--story`, `--brief` (`agenda` or `minutes`); `from-stories` takes `--story`
+  `skill` takes `--work`, `--today`, `--model` (a claude CLI model or alias, default
+  `claude-opus-5-6`), `--fixture`, `--story`, `--brief` (`agenda` or `minutes`); `from-stories` takes `--story`
   (repeatable), `--out` and `--city`; `stage` takes `--db` as well, and `--recheck`, `--repair`,
   `--redo`, `--review-only`, `--require-published`.
 - **episode**: `stage --db --meeting --script [--story --roster --recheck --redo --review-only
@@ -580,40 +583,54 @@ does the same for a YouTube video that was posted 7 or more days ago and has no 
 
 ### Models
 
-A model pick is `provider:model`. `claude:<model>` runs `claude -p` on a Claude subscription
-(signed in with `claude` or `claude setup-token`); the program removes any `ANTHROPIC_API_KEY`
-from that process, so no API key is used. `ollama:<model>` runs through Ollama at
-`127.0.0.1:11434`. A name that ends in `-cloud` runs in Ollama's cloud and needs `ollama signin`; the
-meeting text goes there. A model you pulled without that ending runs on the PC. The five tasks are `recap`, `judge`, `article`, `script` and `roundup`. Out of
-the box City Council uses `claude:claude-opus-5-5` and every other body uses
-`ollama:deepseek-v4.1-flash:1214-cloud`.
+Every model step tries a ladder: first Ollama DeepSeek (`deepseek-v4.1-flash:1214-cloud` through
+`127.0.0.1:11434`, which needs `ollama signin` for its cloud model), then Command Code DeepSeek
+(`deepseek/deepseek-v4.1-flash`, with the key in
+`%USERPROFILE%\.local\share\opencode\commandcode.key` or the file named by
+`CIVICCAST_COMMANDCODE_KEY_FILE`), then Claude (`claude -p` on a Claude subscription): Opus 5.6
+for the story (article, roundup) and every task of City Council, Sonnet 5.6 for recap, judge and
+script of every other body. If a rung is out (a failed call for any reason: usage limit or credits
+spent, 429 or 402, signed out or 401/403, no key, unreachable or another transport error, any HTTP
+error status including 404, or timeout), the step goes to the next; a cut-off answer or a call
+that succeeded with an empty or bad answer does not step down. A rung out on a usage limit is
+skipped for a while (Claude until its reset time, at most 6 hours, or an hour; the DeepSeek
+providers for 15 minutes). A rung that timed out is skipped for 30 minutes. When every rung is
+out, one error names each rung and its reason.
+
+A pick is `provider:model` (`ollama`, `commandcode` or `claude`). `claude:<model>` runs `claude -p`
+on a Claude subscription (signed in with `claude` or `claude setup-token`); the program removes any
+`ANTHROPIC_API_KEY` from that process, so no API key is used. A name that ends in `-cloud` runs in
+Ollama's cloud; the meeting text goes there. The five tasks are `recap`, `judge`, `article`,
+`script` and `roundup`. With no `models.json` the ladder is the pick; a pick in `models.json` is
+tried first, then the rest of the ladder.
 
 A meeting's story is written by the report-local-news skill, which runs the `claude` CLI in its
-own folder; `article skill --model` picks the CLI model or alias (default `opus`). The writer can
-read and write only in that folder, runs the skill's check script and the commands the CLI
-counts as read-only (some describe the PC, such as `whoami` or `tasklist`; `git` is refused), and has
-no web or MCP tools. This needs Claude Code 2.1.259 or later.
+own folder; `article skill --model` picks the CLI model or alias, tried first, then the rest of the
+ladder (without it the ladder starts at Ollama). The skill uses the same ladder: the CLI at
+Ollama, the CLI at Command Code, then Claude. The Claude
+sign-in token goes only to the Claude run and the Command Code key only to the Command Code run.
+The writer can read and write only in that folder, runs the skill's check script and the commands
+the CLI counts as read-only (some describe the PC, such as `whoami` or `tasklist`; `git` is
+refused), and has no web or MCP tools. This needs Claude Code 2.1.259 or later.
 If a skill file differs from the hashes in `report-local-news/PIN.json`, no story is written.
 
-When Claude is at its usage limit or signed out, the step runs on DeepSeek through Ollama instead, and
-the log says `fallback_from=claude:...` with the reason. After a usage limit the run skips Claude until
-the limit resets; after a sign-out, `claude auth login` fixes it. Details:
-[set-up-a-city.md, Pick the models](set-up-a-city.md#pick-the-models).
+Each step down logs `fallback_from=...` with the reason, and the receipt names the provider and
+model that answered. After a sign-out, `claude auth login` fixes it and the next step tries Claude
+again. Details: [set-up-a-city.md, Pick the models](set-up-a-city.md#pick-the-models).
 
-A separate model check (always DeepSeek, through Ollama) then reads every printed line against the captions,
-document pages and recorded votes, together with the text its section prints before it, and copies
-the words that prove it. Code checks that those words are in the record the model was shown; that
-they prove the line is the model's judgment. The findings are in `story-check.json` beside the story.
-A story that fails is written once more with the exact faults named. If that fails too, the sentences
-the record does not back are cut, and what is left is read again until nothing more fails. A fault in
-the headline, the line under it or the first paragraph holds the story. If the model cannot be
-reached, or cannot answer about a line, the story is held as "could not be checked" and no second
-draft is asked for. The weekly run tries it again in every run while the meeting's date is in its
-window. After that it is tried only until 21 days from the first run that left it unfinished, and
-only if it has had fewer than 3 attempts, the ones in the window included.
-
-Claude normally writes the story. When DeepSeek wrote the text, as it does for most audio scripts by
-default and for a story when Claude is not available, the same model checks it, in a separate call.
+A separate model check uses the same ladder for task `judge` (Ollama first, then Command Code,
+then Claude Sonnet 5.6, or Opus 5.6 for City Council) and then reads every printed line against the
+captions, document pages and recorded votes, together with the text its section prints before it,
+and copies the words that prove it. Code checks that those words are in the record the model was
+shown; that they prove the line is the model's judgment. The findings are in `story-check.json`
+beside the story. A story that fails is written once more with the exact faults named. If that
+fails too, the sentences the record does not back are cut, and what is left is read again until
+nothing more fails. A fault in the headline, the line under it or the first paragraph holds the
+story. If no model can be reached, or cannot answer about a line, the story is held as "could not
+be checked" and no second draft is asked for. The weekly run tries it again in every run while the
+meeting's date is in its window. After that it is tried only until 21 days from the first run
+that left it unfinished, and only if it has had fewer than 3 attempts, the ones in the window
+included.
 
 The audio script gets the same check after its own: every spoken line and chapter title is read
 against the finished story it was made from (a roundup's against the meetings' records), and the
@@ -812,7 +829,7 @@ the heavy jobs.
 ```mermaid
 flowchart LR
     SRC["City sources<br/>portals, channels, archives, documents"]
-    MODELS["Writing models<br/>Ollama and claude -p"]
+    MODELS["Writing models<br/>Ollama, Command Code, claude -p"]
     TTS["Voice<br/>Gemini TTS, LFM3, GPU PC"]
     CF["Cloudflare<br/>Pages, R2, sign-up Worker"]
     EDITOR["Editor<br/>the desk at 127.0.0.1:8765"]

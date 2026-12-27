@@ -26,8 +26,11 @@
     <p class="section-note">Saved to <code>models.json</code>.</p>
   </div>
   <p class="muted">Each task has a default model. A body can use a different one; leave it on
-    “Task default” to use the default. Claude runs as <code>claude -p</code> on your Claude
-    subscription. DeepSeek runs through Ollama.</p>
+    “Task default” to use the default. Every step tries a ladder: Ollama DeepSeek first, then
+    Command Code DeepSeek (key file <code>%USERPROFILE%\.local\share\opencode\commandcode.key</code>),
+    then Claude (Opus 5.6 for stories and City Council, Sonnet 5.6 for the rest). A pick here is
+    tried first, then the rest of the ladder. Claude runs as <code>claude -p</code> on your Claude
+    subscription. DeepSeek runs through Ollama or Command Code.</p>
   <fieldset>
     <legend>Model assignments</legend>
     <div class="table-wrap">

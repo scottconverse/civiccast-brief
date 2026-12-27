@@ -96,12 +96,7 @@ LENGTH_NOTE = (
 
 def _complete(args: argparse.Namespace, body: str, task: str = "article") -> Callable[[str], str]:
     if args.model:
-        provider, model = models.split_pick(args.model)
-        inner = (
-            models.claude_complete(model, task=task, body=body)
-            if provider == "claude"
-            else models.ollama_complete(model, task=task, body=body)
-        )
+        inner = models.ladder_complete(task, body, pick=args.model)
     else:
         inner = models.complete_for(args.city, task, body)
 
@@ -462,17 +457,17 @@ def _skill(args: argparse.Namespace) -> int:
                 minutes_votes=votes,
                 roster=roster_txt,
                 today=today,
-                model=args.model,
+                model=args.model or "",
                 feedback=feedback,
                 desk_rules=desk_rules,
                 brief=brief,
+                city=args.city,
+                body=recap.body,
             )
-        fell_back = run.model and run.model != args.model
-        receipt = (
-            f", model {run.model} fallback_from=claude:{args.model} reason={run.fallback_reason}"
-            if fell_back
-            else ""
-        )
+        receipt = f", provider={run.provider} model {run.model}" if run.model else ""
+        if run.fallback_reason or run.fallback_from:
+            from_text = run.fallback_from or f"claude:{args.model}"
+            receipt += f" fallback_from={from_text} reason={run.fallback_reason}"
         print(
             f"skill run {attempts}: {'ok' if run.ok else run.error} "
             f"({run.seconds:.0f}s, skill {run.version or '?'}{receipt})",
@@ -1287,7 +1282,12 @@ def main(argv: list[str] | None = None) -> int:
     skill_write.add_argument("--roster", type=Path, help="default: the city roster")
     skill_write.add_argument("--work", type=Path, help="the skill run folder")
     skill_write.add_argument("--today", help="today's date, as the desk says it")
-    skill_write.add_argument("--model", default="opus", help="the claude CLI model or alias")
+    skill_write.add_argument(
+        "--model",
+        default=None,
+        help="the claude CLI model or alias, tried first, then the rest of the ladder "
+        "(default: the ladder starting at Ollama)",
+    )
     skill_write.add_argument(
         "--brief",
         choices=("agenda", "minutes"),

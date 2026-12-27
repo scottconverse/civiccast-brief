@@ -2,9 +2,11 @@ import json
 
 import pytest
 
+from civiccast_brief import models
 from civiccast_brief.meeting import judge as J
 from civiccast_brief.meeting.transcript import Segment
 from civiccast_brief.meeting.verify import TranscriptIndex
+from civiccast_brief.script import llm
 from civiccast_brief.script.recap import Claim
 
 
@@ -337,3 +339,43 @@ def test_code_veto_rejects_the_superior_false_completion_even_if_model_supports_
     assert [row.kept for row in judgments] == [False, False, True, True, True]
     assert judgments[0].reason == "the nearby transcript says the bid process is still pending"
     assert judgments[1].reason == "the quote asks whether the outcome happened"
+
+
+def test_all_models_out_ends_the_meeting_and_drops_no_claim():
+    calls = []
+
+    def complete(prompt):
+        calls.append(prompt)
+        raise models.AllModelsOut("no model answered: ollama:model reason=timeout")
+
+    claims = [
+        claim(n, "A motion was made to adopt the minutes.", "I move we adopt the minutes.")
+        for n in range(1, 4)
+    ]
+    with pytest.raises(models.AllModelsOut):
+        J.judge(claims, complete)
+    assert len(calls) == 1
+
+
+def test_every_empty_answer_ends_the_meeting_instead_of_keeping_zero_claims(tmp_path, monkeypatch):
+    monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(tmp_path / "missing.key"))
+    models.reset_usage_limit()
+
+    def empty_ollama(prompt, *, model):
+        raise llm.BadAnswer("model answer was empty")
+
+    def empty_runner(command, stdin, env):
+        return 0, json.dumps({"subtype": "success", "result": "  "}), ""
+
+    complete = models.complete_for(
+        tmp_path, "judge", "City Council", runner=empty_runner, chat=empty_ollama
+    )
+    calls = []
+
+    def asked(prompt):
+        calls.append(prompt)
+        return complete(prompt)
+
+    with pytest.raises(models.AllModelsOut):
+        J.judge([SEP22_C01], asked)
+    assert len(calls) == 1

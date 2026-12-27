@@ -4,6 +4,18 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+- Every model step tries a ladder: Ollama DeepSeek, then Command Code DeepSeek
+  (`commandcode:deepseek/deepseek-v4.1-flash`, key file under the user profile or
+  `CIVICCAST_COMMANDCODE_KEY_FILE`), then Claude. Claude is `claude-opus-5-6` for the story
+  (article, roundup) and City Council, and `claude-sonnet-5-6` for the rest. A rung that is out
+  (any failed call: usage limit or credits spent, 401/403, no key, unreachable, any HTTP error
+  status, timeout) goes to the next; only a cut-off answer or a call that succeeded with an empty
+  or bad answer does not step down. A usage limit skips a rung for a while, and a timeout skips it
+  for 30 minutes. With no `models.json` the ladder is the pick; a pick in the file is tried first
+  then the rest of the ladder, and an explicit `--model` tries that model first then the rest. The
+  story agent uses the same ladder, and the status page counts Command Code as DeepSeek. Ollama
+  HTTP 429 bodies are kept so its usage limit is recognized. Command Code keys with a BOM work,
+  and retired Claude 5.5 picks are read as 5.6.
 - `script write`, `check` and `repair` take `--story article.json`. The podcast script is then written from
   the finished story only, at the story's own length, and filler or talk about the show fails the check.
   `episode stage` takes the same option. With `--db` the text is the desk's, an editor's changes included.

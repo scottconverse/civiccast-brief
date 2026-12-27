@@ -78,10 +78,14 @@ def _exit(report: CheckReport) -> int:
     return 0 if report.passed else 1
 
 
-def _model_call(model: str) -> Callable[[str], str]:
+def _model_call(model: str | None, *, task: str = "script", body: str = "") -> Callable[[str], str]:
+    """The writer for ``model`` (tried first, then the rest of the ladder), or the ladder."""
+    pick = f"ollama:{model}" if model else None
+    inner = models.ladder_complete(task, body, pick=pick)
+
     def complete(prompt: str) -> str:
-        text, receipt = llm.chat(prompt, model=model)
-        print(receipt.line(), file=sys.stderr)
+        text, receipt = inner(prompt)
+        print(receipt.line() if hasattr(receipt, "line") else receipt, file=sys.stderr)
         return text
 
     return complete
@@ -99,11 +103,14 @@ def _picked_call(city: Path, task: str, body: str) -> Callable[[str], str]:
 
 
 def _writer(args: argparse.Namespace, recap) -> Callable[[str], str]:
-    """``--model`` is an Ollama model; without it a ``--city`` write takes the city's pick
-    (task "script", or "roundup" for a weekly roundup) for the recap's body."""
-    if args.model or not args.city:
-        return _model_call(args.model or llm.DEFAULT_MODEL)
+    """``--model`` is an Ollama model tried first, then the rest of the ladder; without it a
+    ``--city`` write takes the city's pick (task "script", or "roundup" for a weekly roundup)
+    for the recap's body, and a run without ``--city`` uses the ladder."""
     task = "roundup" if recap.video_id == ROUNDUP_ID else "script"
+    if args.model:
+        return _model_call(args.model, task=task, body=recap.body)
+    if not args.city:
+        return _model_call(None, task=task, body=recap.body)
     return _picked_call(args.city, task, recap.body)
 
 
@@ -203,7 +210,13 @@ def _check(args: argparse.Namespace) -> int:
         check.ask_again()
     report = judge(check, recap, lines, roster)
     if args.model_check:
-        report = model_check(report, recap, _model_call(args.model))
+        if args.model:
+            call = _model_call(args.model, task="script", body=recap.body)
+        elif args.city:
+            call = _picked_call(args.city, "script", recap.body)
+        else:
+            call = _model_call(None, task="script", body=recap.body)
+        report = model_check(report, recap, call)
     text = report.render()
     print(text)
     if args.report:
@@ -292,7 +305,8 @@ def main(argv: list[str] | None = None) -> int:
     write.add_argument("--feedback", type=Path, help="checker problems to fix on a rerun")
     write.add_argument(
         "--model",
-        help=f"an Ollama model (default: the --city pick in models.json, or {llm.DEFAULT_MODEL})",
+        help="an Ollama model, tried first, then the rest of the ladder (default: the --city "
+        "pick in models.json, or the ladder)",
     )
     write.add_argument("--city", type=Path, help="city folder (models.json)")
     write.add_argument(
@@ -306,7 +320,12 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--recap", type=Path, required=True)
     check.add_argument("--script", type=Path, required=True)
     check.add_argument("--model-check", action="store_true", help="also ask the model per line")
-    check.add_argument("--model", default=llm.DEFAULT_MODEL)
+    check.add_argument(
+        "--model",
+        default=None,
+        help="an Ollama model for --model-check, tried first, then the rest of the ladder "
+        "(default: the ladder)",
+    )
     check.add_argument("--report", type=Path, help="also write the report to this file")
     check.add_argument(
         "--ask-again",

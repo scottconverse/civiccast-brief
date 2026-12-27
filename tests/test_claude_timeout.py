@@ -61,16 +61,21 @@ def test_a_plain_call_that_hangs_is_stopped_and_frees_the_lock(stand_in, monkeyp
 
 
 def test_a_writer_that_hangs_is_stopped_and_fails_that_story_only(stand_in, monkeypatch):
+    M.reset_usage_limit()
+    monkeypatch.setenv(M.COMMANDCODE_KEY_FILE_ENV, str(stand_in / "missing.key"))
     monkeypatch.setattr(skill, "_agent_command", lambda model: ["-c", _hangs(stand_in / "pid")])
     began = time.monotonic()
     run = skill.run_skill(
         folder=stand_in / "run", title="Council", date="November 12, 2026", media="",
         segments=(), documents="", minutes_votes="", roster="", today="today",
-        model="claude-opus-5-5", timeout_s=LIMIT_S,
+        model="claude-opus-5-6", timeout_s=LIMIT_S,
     )  # fmt: skip
     assert not run.ok
-    assert run.error == ("the writer failed: claude did not finish in 0.05 minutes and was stopped")
+    assert "claude did not finish in 0.05 minutes and was stopped" in run.error
+    assert "reason=timeout" in run.error
+    assert "no model answered" in run.error
     _stopped_and_free(stand_in, began)
+    M.reset_usage_limit()
 
 
 def test_a_program_that_never_reads_a_long_prompt_is_stopped_too(tmp_path):
@@ -192,3 +197,37 @@ def test_the_meeting_step_asks_to_keep_the_finished_windows_after_a_hang(monkeyp
     monkeypatch.setattr(meeting_cli, "run", hung)
     argv = ["run", "video", "--out", str(tmp_path)]
     assert meeting_cli.main(argv) == meeting_cli.INCOMPLETE_RECAP_EXIT
+
+
+def test_an_all_timeout_recap_still_asks_to_keep_the_finished_windows(monkeypatch, tmp_path):
+    from civiccast_brief import models as M
+
+    failures = (
+        M.RungFailure(M.Rung("ollama", "m"), "timeout", "timed out"),
+        M.RungFailure(M.Rung("commandcode", "m"), "timeout", "timed out"),
+        M.RungFailure(M.Rung("claude", "m"), "timeout", "timed out"),
+    )
+
+    def timed_out(*args, **kwargs):
+        raise M.AllModelsOut("no model answered", failures)
+
+    monkeypatch.setattr(meeting_cli, "run", timed_out)
+    argv = ["run", "video", "--out", str(tmp_path)]
+    assert meeting_cli.main(argv) == meeting_cli.INCOMPLETE_RECAP_EXIT
+
+
+def test_all_models_out_that_is_not_all_timeout_fails_the_run(monkeypatch, tmp_path):
+    from civiccast_brief import models as M
+
+    failures = (
+        M.RungFailure(M.Rung("ollama", "m"), "usage_limit", "limit"),
+        M.RungFailure(M.Rung("commandcode", "m"), "no_key", "no key"),
+        M.RungFailure(M.Rung("claude", "m"), "signed_out", "signed out"),
+    )
+
+    def out(*args, **kwargs):
+        raise M.AllModelsOut("no model answered", failures)
+
+    monkeypatch.setattr(meeting_cli, "run", out)
+    argv = ["run", "video", "--out", str(tmp_path)]
+    assert meeting_cli.main(argv) == 1

@@ -7,6 +7,7 @@ import shutil
 
 import pytest
 
+from civiccast_brief import models
 from civiccast_brief.article import skill
 from civiccast_brief.script import llm
 from civiccast_brief.script.recap import Claim, Recap
@@ -180,7 +181,7 @@ def _values(command: list[str], flag: str) -> list[str]:
 
 
 def test_the_writer_runs_locked_and_never_waits_for_an_answer() -> None:
-    command = skill._agent_command("claude-opus-5-5")
+    command = skill._agent_command("claude-opus-5-6")
     assert not any("bypass" in part or "dangerously" in part for part in command)
     assert "--restricted" in command
     assert _values(command, "--permission-mode") == ["dontAsk"]
@@ -190,7 +191,7 @@ def test_the_writer_runs_locked_and_never_waits_for_an_answer() -> None:
 
 
 def test_the_writer_may_run_the_check_script_only_and_not_change_it() -> None:
-    command = skill._agent_command("claude-opus-5-5")
+    command = skill._agent_command("claude-opus-5-6")
     script = "python scripts/audit.py story.txt --meeting"
     assert _values(command, "--allowedTools") == [
         "Edit(./**)", f"Bash({script})", f"PowerShell({script})",
@@ -202,7 +203,7 @@ def test_the_writer_may_run_the_check_script_only_and_not_change_it() -> None:
 
 
 def _started(monkeypatch, agent, tmp_path) -> tuple[list[str], dict[str, str]]:
-    """The arguments and environment one of the two agents gives its child."""
+    """The arguments and environment one of the three agents gives its child."""
     seen: list = []
 
     def run(args, prompt, env, work_dir, timeout_s):
@@ -214,26 +215,60 @@ def _started(monkeypatch, agent, tmp_path) -> tuple[list[str], dict[str, str]]:
     return seen[0], seen[1]
 
 
-@pytest.mark.parametrize("agent", [skill.claude_agent, skill.claude_agent_deepseek])
+AGENTS = [skill.claude_agent, skill.claude_agent_deepseek, skill.claude_agent_commandcode]
+
+
+@pytest.mark.parametrize("agent", AGENTS)
 def test_both_writers_get_no_mcp_server_and_none_of_this_pc_s_secrets(monkeypatch, tmp_path, agent):
+    key_file = tmp_path / "commandcode.key"
+    key_file.write_text("cc-key\n", encoding="utf-8")
+    monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(key_file))
     for name in ("AWS_SECRET_ACCESS_KEY", "GEMINI_API_KEY", "GH_TOKEN", "PYTHONPATH", "NEW_THING"):
         monkeypatch.setenv(name, "secret-value")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "secret-value")
     command, env = _started(monkeypatch, agent, tmp_path)
     assert "secret-value" not in env.values()
+    assert "cc-key" not in " ".join(command)
     assert "--strict-mcp-config" in command
     assert json.loads(command[command.index("--mcp-config") + 1]) == {"mcpServers": {}}
     assert env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
     assert "PATH" in {name.upper() for name in env}
 
 
-def test_only_the_claude_writer_gets_the_sign_in_token(monkeypatch, tmp_path):
+def test_only_the_claude_writer_gets_the_sign_in_token_and_only_commandcode_gets_its_key(
+    monkeypatch, tmp_path
+):
+    key_file = tmp_path / "commandcode.key"
+    key_file.write_text("cc-key\n", encoding="utf-8")
+    monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(key_file))
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sign-in")
-    _, env = _started(monkeypatch, skill.claude_agent, tmp_path)
+    command, env = _started(monkeypatch, skill.claude_agent, tmp_path)
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "sign-in"
-    _, env = _started(monkeypatch, skill.claude_agent_deepseek, tmp_path)
+    assert "cc-key" not in env.values() and "cc-key" not in " ".join(command)
+    command, env = _started(monkeypatch, skill.claude_agent_deepseek, tmp_path)
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
     assert env["ANTHROPIC_BASE_URL"] == llm.DEFAULT_BASE_URL
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "ollama"
+    assert env["ANTHROPIC_MODEL"] == "a-model"
+    assert "cc-key" not in env.values() and "cc-key" not in " ".join(command)
+    command, env = _started(monkeypatch, skill.claude_agent_commandcode, tmp_path)
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
+    assert env["ANTHROPIC_BASE_URL"] == models.COMMANDCODE_ANTHROPIC_BASE_URL
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "cc-key"
+    assert env["ANTHROPIC_MODEL"] == "a-model"
+    assert env["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "a-model"
+    assert env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "a-model"
+    assert env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "a-model"
+    assert env["ANTHROPIC_SMALL_FAST_MODEL"] == "a-model"
+    assert env["CLAUDE_CODE_SUBAGENT_MODEL"] == "a-model"
+    assert "cc-key" not in " ".join(command)
+
+
+def test_commandcode_agent_without_a_key_is_out_without_running(tmp_path, monkeypatch):
+    monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(tmp_path / "missing.key"))
+    with pytest.raises(models.RungOut) as caught:
+        skill.claude_agent_commandcode("PROMPT", tmp_path, "a-model", 60)
+    assert caught.value.reason == "no_key"
 
 
 @pytest.mark.parametrize("brief", ["", "agenda", "minutes"])
@@ -261,7 +296,7 @@ def _run_with(monkeypatch, tmp_path, directory):
     run = skill.run_skill(
         folder=tmp_path / "run", title="Council", date="November 12, 2026", media="",
         segments=(), documents="", minutes_votes="", roster="", today="today",
-        model="claude-opus-5-5", runner=runner, fallback_runner=runner,
+        model="claude-opus-5-6", runner=runner, fallback_runner=runner,
     )  # fmt: skip
     return run, calls
 

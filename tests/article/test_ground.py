@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from civiccast_brief import models
 from civiccast_brief.article import ground, skill
 from civiccast_brief.article.__main__ import main
 from civiccast_brief.article.ground import Block, MeetingRecord, check_claims, evidence_for
@@ -699,13 +700,42 @@ def test_a_number_is_found_whole_or_not_at_all(said: str, proof: str, held: bool
     assert ground._Said(said).holds(proof) is held
 
 
-def test_the_reader_is_the_checking_model_and_never_the_writer(monkeypatch) -> None:
+def test_the_reader_is_the_checking_model_on_the_ladder(monkeypatch, tmp_path) -> None:
+    models.reset_usage_limit()
+    monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(tmp_path / "missing.key"))
     built = []
-    monkeypatch.setattr(
-        ground.models, "ollama_complete", lambda model, **kw: built.append((model, kw))
-    )
-    real_second_reader("City Council")
+
+    def ollama(model, **kw):
+        built.append((model, kw))
+        return lambda _prompt: ("ok", None)
+
+    monkeypatch.setattr(ground.models, "ollama_complete", ollama)
+    reader = real_second_reader("City Council")
+    assert reader("p")[0] == "ok"
     assert built == [(llm.DEFAULT_MODEL, {"task": "judge", "body": "City Council"})]
+
+
+def test_the_judge_climbs_to_claude_sonnet_for_a_board(monkeypatch, tmp_path) -> None:
+    models.reset_usage_limit()
+    key_file = tmp_path / "commandcode.key"
+    key_file.write_text("test-key\n", encoding="utf-8")
+    monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(key_file))
+    built = []
+
+    def down(_model, **_kw):
+        raise ModelUnreachable("down")
+
+    def claude(model, **kw):
+        built.append((model, kw))
+        return lambda _prompt: ("judged", None)
+
+    monkeypatch.setattr(ground.models, "ollama_complete", down)
+    monkeypatch.setattr(ground.models, "commandcode_complete", down)
+    monkeypatch.setattr(ground.models, "claude_complete", claude)
+    reader = real_second_reader("Library Board")
+    assert reader("p")[0] == "judged"
+    assert built == [("claude-sonnet-5-6", {"task": "judge", "body": "Library Board"})]
+    models.reset_usage_limit()
 
 
 # ---------------------------------------------------------------- evidence and what is left

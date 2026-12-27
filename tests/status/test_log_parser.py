@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from civiccast_brief.status.log_parser import parse_log_file, parse_log_lines
+from civiccast_brief.status.summary import summarize_models
 
 
 def test_real_weekly_log_lines_are_parsed() -> None:
@@ -124,12 +125,12 @@ def test_a_signed_out_fallback_is_read_like_any_other() -> None:
             (
                 "2026-12-23T07:05:41 [receipt] task=recap body='City Council' provider=ollama "
                 "model=deepseek-v4.1-flash:1214-cloud secs=12.0 "
-                "fallback_from=claude:claude-opus-5-5 reason=signed_out"
+                "fallback_from=claude:claude-opus-5-6 reason=signed_out"
             ),
             (
                 "2026-12-23T07:05:42 skill run 1 ok (5s, skill article, "
                 "model deepseek-v4.1-flash:1214-cloud "
-                "fallback_from=claude:claude-opus-5-5 reason=signed_out)"
+                "fallback_from=claude:claude-opus-5-6 reason=signed_out)"
             ),
         ]
     )
@@ -220,3 +221,73 @@ def test_roundups_that_are_off_are_read_and_are_no_failure() -> None:
     )
     assert summary.roundup_status == "off"
     assert not summary.failed
+
+
+def test_commandcode_receipts_and_skill_lines_are_read_as_deepseek() -> None:
+    summary = parse_log_lines(
+        [
+            (
+                "2026-12-27T07:05:41 [receipt] task=recap body='Library Board' "
+                "provider=commandcode model=deepseek/deepseek-v4.1-flash secs=8.0 "
+                "in=10 out=5 fallback_from=ollama:deepseek-v4.1-flash:1214-cloud "
+                "reason=usage_limit"
+            ),
+            (
+                "2026-12-27T07:05:42 skill run 1 ok (5s, skill article, "
+                "provider=commandcode model deepseek/deepseek-v4.1-flash "
+                "fallback_from=ollama:deepseek-v4.1-flash:1214-cloud reason=usage_limit)"
+            ),
+        ]
+    )
+
+    assert [(c.provider, c.model, c.task, c.fallback) for c in summary.model_calls] == [
+        ("commandcode", "deepseek/deepseek-v4.1-flash", "recap", True),
+        ("commandcode", "deepseek/deepseek-v4.1-flash", "article", True),
+    ]
+    share = summarize_models(summary.model_calls, now=datetime(2026, 12, 27, 9, 0).astimezone())[
+        "share"
+    ]
+    assert (share["claude"], share["deepseek"], share["fallback"]) == (0, 2, 2)
+
+
+def test_a_skill_run_with_provider_ollama_and_no_fallback_is_counted() -> None:
+    summary = parse_log_lines(
+        [
+            (
+                "2026-12-27T07:05:40 skill run 1 ok (5s, skill article, "
+                "provider=ollama model deepseek-v4.1-flash:1214-cloud)"
+            )
+        ]
+    )
+
+    assert [(c.provider, c.model, c.task, c.fallback) for c in summary.model_calls] == [
+        ("ollama", "deepseek-v4.1-flash:1214-cloud", "article", False)
+    ]
+
+
+def test_only_calls_with_fallback_set_count_as_fallback() -> None:
+    summary = parse_log_lines(
+        [
+            (
+                "2026-12-27T07:05:40 [receipt] task=recap body='Library Board' "
+                "provider=commandcode model=deepseek/deepseek-v4.1-flash secs=8.0 in=10 out=5"
+            ),
+            (
+                "2026-12-27T07:05:41 [receipt] task=recap body='Library Board' "
+                "provider=commandcode model=deepseek/deepseek-v4.1-flash secs=8.0 in=10 out=5 "
+                "fallback_from=ollama:deepseek-v4.1-flash:1214-cloud reason=usage_limit"
+            ),
+            (
+                "2026-12-27T07:05:42 skill run 1 ok (5s, skill article, "
+                "provider=ollama model deepseek-v4.1-flash:1214-cloud)"
+            ),
+        ]
+    )
+
+    assert [c.fallback for c in summary.model_calls] == [False, True, False]
+    result = summarize_models(summary.model_calls, now=datetime(2026, 12, 27, 9, 0).astimezone())
+    assert result["share"]["fallback"] == 1
+    assert result["share"]["deepseek"] == 3
+    rows = {row["provider"]: row for row in result["periods"]["today"]["models"]}
+    assert rows["commandcode"]["fallback_calls"] == 1
+    assert rows["ollama"]["fallback_calls"] == 0

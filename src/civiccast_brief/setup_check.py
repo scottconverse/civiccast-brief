@@ -180,6 +180,29 @@ def probe_claude(*, which: Callable[[str], str | None] = shutil.which) -> Check:
     return Check("claude", "Claude Code", "required", False, "claude is not on PATH.", FIX_CLAUDE)
 
 
+def probe_commandcode(
+    *,
+    environ: Mapping[str, str] | None = None,
+    read_key: Callable[[Mapping[str, str]], str] = models.commandcode_key,
+) -> Check:
+    """The optional Command Code key file: only a yes or no, never the key."""
+    try:
+        found = bool(read_key(_env(environ)))
+    except Exception:  # noqa: BLE001 - an unreadable key file means this rung is skipped
+        found = False
+    if found:
+        return Check("commandcode", "Command Code key", "optional", True, "Key file found.", "")
+    return Check(
+        "commandcode",
+        "Command Code key",
+        "optional",
+        False,
+        "No Command Code key file found; this rung is skipped.",
+        "Put your key in %USERPROFILE%\\.local\\share\\opencode\\commandcode.key, or set "
+        f"{models.COMMANDCODE_KEY_FILE_ENV}.",
+    )
+
+
 def probe_claude_signin(
     *,
     enabled: bool,
@@ -307,6 +330,7 @@ def run_checks(
     which: Callable[[str], str | None] = shutil.which,
     get_json: GetJson = _get_json,
     read_saved: Callable[[str], str | None] = read_credential,
+    read_key: Callable[[Mapping[str, str]], str] = models.commandcode_key,
     runner: models.Runner = models.run_process,
     environ: Mapping[str, str] | None = None,
     runtime_root: Path | None = None,
@@ -317,6 +341,7 @@ def run_checks(
         probe_ytdlp(runtime_root=runtime_root),
         probe_chrome(environ=environ),
         probe_ollama(get_json=get_json),
+        probe_commandcode(environ=environ, read_key=read_key),
         probe_claude(which=which),
         probe_claude_signin(enabled=claude_signin, runner=runner, environ=environ),
         probe_gemini(environ=environ, read_saved=read_saved),

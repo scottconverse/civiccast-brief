@@ -31,20 +31,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from civiccast_brief import models
 from civiccast_brief.models import (
     NO_MCP_ARGS,
     SIGN_IN_TOKEN,
     ModelCallError,
     agent_env,
-    backup_reason,
-    claude_skipped,
-    deepseek_child_env,
     error_text,
-    log_fallback,
-    note_usage_limit,
     run_claude,
 )
-from civiccast_brief.script import llm
 from civiccast_brief.script.recap import Recap, seconds_of
 
 #: The files a usable skill folder must hold.
@@ -351,12 +346,29 @@ def claude_agent_deepseek(
 ) -> tuple[int, str, str]:
     """The same agent run, with the CLI pointed at local Ollama's DeepSeek.
 
-    Used only when Claude reports a usage limit or is signed out: same folder, same prompt,
-    same lock. It has no use for the Claude sign-in token, so it does not get it.
+    Same folder, same prompt, same lock. It has no use for the Claude sign-in token, so it does
+    not get it, and it gets no Command Code key.
     """
     env = agent_env()
     env.pop(SIGN_IN_TOKEN, None)
-    env = deepseek_child_env(env)
+    env = models.deepseek_child_env(env, model=model)
+    return run_claude(_agent_command(model), prompt, env, work_dir, timeout_s)
+
+
+def claude_agent_commandcode(
+    prompt: str, work_dir: Path, model: str, timeout_s: int
+) -> tuple[int, str, str]:
+    """The same agent run, with the CLI pointed at Command Code's DeepSeek.
+
+    The Command Code key goes only this child's environment. The Claude sign-in token does not
+    go to it, and the key is never on the command line.
+    """
+    key = models.commandcode_key()
+    if not key:
+        raise models.RungOut("no_key", "no Command Code key file")
+    env = agent_env()
+    env.pop(SIGN_IN_TOKEN, None)
+    env = models.commandcode_child_env(env, model=model, key=key)
     return run_claude(_agent_command(model), prompt, env, work_dir, timeout_s)
 
 
@@ -817,10 +829,14 @@ class SkillRun:
     error: str = ""
     seconds: float = 0.0
     version: str = ""
-    #: The model that wrote the story; the DeepSeek name when the run fell back to it.
+    #: The model that wrote the story (the rung that answered).
     model: str = ""
-    #: Why it fell back: "usage_limit" or "signed_out"; "" when it did not.
+    #: Why it fell back to another rung; "" when the first rung answered.
     fallback_reason: str = ""
+    #: The provider that answered (ollama, commandcode or claude).
+    provider: str = ""
+    #: The rung that was out before the answer: provider:model; "" when none was.
+    fallback_from: str = ""
 
 
 def brief_assignment_prompt(input: dict[str, str], brief: str) -> str:
@@ -905,9 +921,23 @@ def _failure_reason(out: str, err: str) -> str:
     """Why an agent run wrote no story: its JSON ``result``, else the tail of its stderr."""
     try:
         envelope = json.loads(out)
-        return str(envelope.get("result") or envelope.get("subtype") or "")
+        text = str(envelope.get("result") or envelope.get("subtype") or "")
     except ValueError:
-        return (err or out).strip()[-300:]
+        text = (err or out).strip()[-300:]
+    return models._redact(text, models.commandcode_key())
+
+
+def _call_failed(code: int, out: str) -> bool:
+    """Whether the CLI call itself failed: a non-zero exit or an error envelope."""
+    if code != 0:
+        return True
+    try:
+        envelope = json.loads(out)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(envelope, dict):
+        return False
+    return bool(envelope.get("is_error")) or envelope.get("subtype") not in (None, "success")
 
 
 def _lay_out(directory: Path, folder: Path) -> None:
@@ -921,6 +951,14 @@ def _lay_out(directory: Path, folder: Path) -> None:
         shutil.copyfile(directory / name, folder / name)
 
 
+@dataclass(frozen=True)
+class _AgentAttempt:
+    code: int
+    out: str
+    err: str
+    failure: str = ""
+
+
 def run_skill(
     *,
     folder: Path,
@@ -932,15 +970,19 @@ def run_skill(
     minutes_votes: str,
     roster: str,
     today: str,
-    model: str,
+    model: str = "",
     feedback: str = "",
     desk_rules: str = "",
     brief: str = "",
+    city: str | Path | None = None,
+    body: str = "",
     runner: AgentRunner | None = None,
     fallback_runner: AgentRunner | None = None,
+    commandcode_runner: AgentRunner | None = None,
+    ollama_runner: AgentRunner | None = None,
     timeout_s: int = RUN_TIMEOUT_S,
 ) -> SkillRun:
-    """One agent run in ``folder``: inputs first, then the agent, then its story.txt."""
+    """One agent run in ``folder``: inputs first, then the agents, then its story.txt."""
     directory = skill_dir()
     missing = skill_missing(directory)
     if missing:
@@ -989,78 +1031,101 @@ def run_skill(
             + feedback.strip()
             + "\n"
         )
-    # A previous run's story is never read as this run's: each run gets its own folder.
+    # A previous run's story is never read as this run's: each try gets a fresh story file.
     story_path = folder / "story.txt"
     story_path.unlink(missing_ok=True)
-    run = runner or claude_agent
-    fallback = fallback_runner or claude_agent_deepseek
-    started = time.monotonic()
-    used_fallback = False
-    claude_reason = ""
-    why = ""
+    claude_runner = runner or claude_agent
+    deepseek_runner = ollama_runner or fallback_runner or claude_agent_deepseek
+    runners = {
+        "ollama": deepseek_runner,
+        "commandcode": commandcode_runner or claude_agent_commandcode,
+        "claude": claude_runner,
+    }
     try:
-        if claude_skipped():
-            why = "usage_limit"
-            log_fallback(why)
-            claude_reason = "Claude usage limit still in force"
-            code, out, err = fallback(prompt, folder, llm.DEFAULT_MODEL, timeout_s)
-            used_fallback = True
-        else:
-            code, out, err = run(prompt, folder, model, timeout_s)
+        pick = (
+            models.load_settings(city).configured_pick("article", body)
+            if city is not None and not model
+            else None
+        )
+    except models.ModelSettingsError as exc:
+        return SkillRun(False, folder, error=f"the model picks could not be read: {exc}")
+    if model:
+        rungs = models.ladder("article", body, f"claude:{models.normalize_model(model)}")
+    else:
+        rungs = models.ladder("article", body, pick)
+    started = time.monotonic()
+
+    def attempt(rung: models.Rung) -> _AgentAttempt:
+        story_path.unlink(missing_ok=True)
+        try:
+            code, out, err = runners[rung.provider](prompt, folder, rung.model, timeout_s)
+        except (OSError, ModelCallError, models.RungOut) as exc:
+            reason = models.out_reason(exc)
+            if reason:
+                detail = models._redact(str(exc), models.commandcode_key())
+                raise models.RungOut(reason, detail) from exc
+            raise
+        if _call_failed(code, out):
+            story_path.unlink(missing_ok=True)
+            failure = error_text(out, err)
+            reason = models.out_reason_text(failure) or "error"
+            detail = models._redact(failure or f"the CLI exited {code}", models.commandcode_key())
+            raise models.RungOut(reason, detail)
+        if _story_written(story_path):
+            return _AgentAttempt(code, out, err)
+        failure_reason = models._redact(_failure_reason(out, err), models.commandcode_key())
+        return _AgentAttempt(code, out, err, failure_reason)
+
+    try:
+        outcome, answered, failures = models.run_rungs(rungs, attempt)
     except (OSError, ModelCallError) as exc:
         return SkillRun(
             False,
             folder,
-            error=(
-                f"the writer failed: {exc}"
-                f"{f'; Claude said (reason={why}): {claude_reason}' if claude_reason else ''}"
-            ),
+            error=models._redact(f"the writer failed: {exc}", models.commandcode_key()),
+            seconds=time.monotonic() - started,
+            version=skill_version(directory),
         )
-    if not _story_written(story_path):
-        reason = _failure_reason(out, err)
-        failure = error_text(out, err)
-        if not used_fallback and (why := backup_reason(failure)):
-            # Only a usage limit keeps Claude skipped: a sign-in can happen during the run.
-            if why == "usage_limit":
-                note_usage_limit(failure)
-            log_fallback(why)
-            claude_reason = reason
-            story_path.unlink(missing_ok=True)
-            try:
-                code, out, err = fallback(prompt, folder, llm.DEFAULT_MODEL, timeout_s)
-            except (OSError, ModelCallError) as exc:
-                return SkillRun(
-                    False,
-                    folder,
-                    error=(
-                        f"the writer failed: {exc}"
-                        f"{f'; Claude said (reason={why}): {claude_reason}' if claude_reason else ''}"
-                    ),
-                )
-            used_fallback = True
-            reason = _failure_reason(out, err)
-        if not _story_written(story_path):
-            error = (
-                f"the writer finished without a story (exit {code})"
-                f"{': ' + reason if reason else ''}"
-            )
-            if used_fallback and claude_reason:
-                error += f"; Claude said (reason={why}): {claude_reason}"
-            return SkillRun(
-                False,
-                folder,
-                error=error,
-                seconds=time.monotonic() - started,
-                version=skill_version(directory),
-                model=llm.DEFAULT_MODEL if used_fallback else model,
-                fallback_reason=why,
-            )
     seconds = time.monotonic() - started
+    last = failures[-1] if failures else None
+    fallback_reason = last.reason if last is not None else ""
+    fallback_from = f"{last.rung.provider}:{last.rung.model}" if last is not None else ""
+    if outcome.failure or not _story_written(story_path):
+        reason = outcome.failure or _failure_reason(outcome.out, outcome.err)
+        error = (
+            f"the writer finished without a story (exit {outcome.code})"
+            f"{': ' + reason if reason else ''}"
+        )
+        if last is not None:
+            error += (
+                f"; fallback from {last.rung.provider}:{last.rung.model} "
+                f"(reason={last.reason}): {last.detail[-300:]}"
+            )
+        error = models._redact(error, models.commandcode_key())
+        return SkillRun(
+            False,
+            folder,
+            error=error,
+            seconds=seconds,
+            version=skill_version(directory),
+            model=answered.model,
+            fallback_reason=fallback_reason,
+            provider=answered.provider,
+            fallback_from=fallback_from,
+        )
     try:
         story = parse_skill_story(story_path.read_text(encoding="utf-8"))
     except SkillStoryError as exc:
         return SkillRun(
-            False, folder, error=str(exc), seconds=seconds, version=skill_version(directory)
+            False,
+            folder,
+            error=str(exc),
+            seconds=seconds,
+            version=skill_version(directory),
+            model=answered.model,
+            fallback_reason=fallback_reason,
+            provider=answered.provider,
+            fallback_from=fallback_from,
         )
     return SkillRun(
         True,
@@ -1068,8 +1133,10 @@ def run_skill(
         story=story,
         seconds=seconds,
         version=skill_version(directory),
-        model=llm.DEFAULT_MODEL if used_fallback else model,
-        fallback_reason=why,
+        model=answered.model,
+        fallback_reason=fallback_reason,
+        provider=answered.provider,
+        fallback_from=fallback_from,
     )
 
 

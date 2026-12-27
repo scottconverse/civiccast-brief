@@ -1,4 +1,4 @@
-"""The agent writer falls back to DeepSeek at a Claude usage limit or when signed out."""
+"""The agent writer tries Ollama, then Command Code, then Claude, and stops when a rung is out."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from civiccast_brief.article import skill
 from civiccast_brief.script import llm
 
 LIVE_LIMIT = "You've hit your 5-hour limit · resets 11:10am (America/Denver) · out of usage credits"
+SIGNED_OUT = "Failed to authenticate: OAuth session expired and could not be refreshed"
 STORY = """The council adopts the fire code
 
 The vote was 6-0.
@@ -25,14 +26,29 @@ CLAIM CHECK
 Status: primary record.
 """
 
-
-def limit_envelope():
-    return json.dumps(
-        {"type": "result", "subtype": "error", "is_error": True, "result": LIVE_LIMIT}
-    )
+OK_ENVELOPE = json.dumps({"type": "result", "subtype": "success", "result": "done"})
 
 
-def run(folder: Path, *, runner, fallback_runner):
+def failure_envelope(text=LIVE_LIMIT):
+    return json.dumps({"type": "result", "subtype": "error", "is_error": True, "result": text})
+
+
+def with_key(tmp_path: Path, monkeypatch, key="test-commandcode-key"):
+    path = tmp_path / "commandcode.key"
+    path.write_text(key + "\n", encoding="utf-8")
+    monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(path))
+    return key
+
+
+def run(
+    folder: Path,
+    *,
+    runner=None,
+    fallback_runner=None,
+    commandcode_runner=None,
+    ollama_runner=None,
+    model="",
+):
     return skill.run_skill(
         folder=folder,
         title="Boulder City Council",
@@ -43,182 +59,354 @@ def run(folder: Path, *, runner, fallback_runner):
         minutes_votes="",
         roster="",
         today="December 10, 2026",
-        model="claude-opus-5-5",
+        model=model,
         runner=runner,
         fallback_runner=fallback_runner,
+        commandcode_runner=commandcode_runner,
+        ollama_runner=ollama_runner,
     )
 
 
 @pytest.fixture(autouse=True)
-def _fresh_skip_window(monkeypatch):
-    reset = getattr(models, "reset_usage_limit", None)
-    if reset:
-        reset()
-    if hasattr(skill, "claude_skipped"):
-        monkeypatch.setattr(skill, "claude_skipped", lambda: False)
+def _fresh_ladder(tmp_path, monkeypatch):
+    models.reset_usage_limit()
+    monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(tmp_path / "missing.key"))
     yield
-    if reset:
-        reset()
+    models.reset_usage_limit()
 
 
-def test_usage_limit_runs_the_agent_once_more_on_deepseek(tmp_path):
-    claude_calls = []
-
-    def claude(prompt, folder, model, timeout_s):
-        claude_calls.append(model)
-        return 1, limit_envelope(), ""
-
-    deepseek_calls = []
-
-    def deepseek(prompt, folder, model, timeout_s):
-        deepseek_calls.append(model)
+def writes_story(calls):
+    def agent(prompt, folder, model, timeout_s):
+        calls.append(model)
         (folder / "story.txt").write_text(STORY, encoding="utf-8")
-        return 0, json.dumps({"type": "result", "subtype": "success", "result": "done"}), ""
+        return 0, OK_ENVELOPE, ""
 
-    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
+    return agent
+
+
+def returns_failure(calls, out):
+    def agent(prompt, folder, model, timeout_s):
+        calls.append(model)
+        return 1, out, ""
+
+    return agent
+
+
+def test_the_ollama_cli_runs_first_and_claude_is_not_asked(tmp_path):
+    ollama_calls, command_calls, claude_calls = [], [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=writes_story(ollama_calls),
+        commandcode_runner=returns_failure(command_calls, failure_envelope()),
+        runner=returns_failure(claude_calls, failure_envelope()),
+    )
 
     assert result.ok and result.story is not None
     assert result.story.headline == "The council adopts the fire code"
-    assert claude_calls == ["claude-opus-5-5"]
-    assert deepseek_calls == [llm.DEFAULT_MODEL]
-    assert result.model == llm.DEFAULT_MODEL
+    assert ollama_calls == [llm.DEFAULT_MODEL]
+    assert command_calls == [] and claude_calls == []
+    assert (result.provider, result.model) == ("ollama", llm.DEFAULT_MODEL)
+    assert result.fallback_reason == "" and result.fallback_from == ""
+
+
+def test_ollama_out_runs_the_agent_on_commandcode(tmp_path, monkeypatch, capsys):
+    with_key(tmp_path, monkeypatch, "test-key")
+    ollama_calls, command_calls, claude_calls = [], [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, failure_envelope()),
+        commandcode_runner=writes_story(command_calls),
+        runner=returns_failure(claude_calls, failure_envelope()),
+    )
+
+    assert result.ok and result.story is not None
+    assert ollama_calls == [llm.DEFAULT_MODEL]
+    assert command_calls == [models.COMMANDCODE_MODEL]
+    assert claude_calls == []
+    assert (result.provider, result.model) == ("commandcode", models.COMMANDCODE_MODEL)
     assert result.fallback_reason == "usage_limit"
+    assert result.fallback_from == f"ollama:{llm.DEFAULT_MODEL}"
+    assert "reason=usage_limit" in capsys.readouterr().err
 
 
-SIGNED_OUT = "Failed to authenticate: OAuth session expired and could not be refreshed"
+def test_commandcode_out_goes_to_claude_with_opus(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
+    ollama_calls, command_calls, claude_calls = [], [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, failure_envelope()),
+        commandcode_runner=returns_failure(command_calls, failure_envelope(SIGNED_OUT)),
+        runner=writes_story(claude_calls),
+    )
+
+    assert result.ok and result.story is not None
+    assert claude_calls == ["claude-opus-5-6"]
+    assert (result.provider, result.model) == ("claude", "claude-opus-5-6")
+    assert result.fallback_reason == "signed_out"
+    assert result.fallback_from == f"commandcode:{models.COMMANDCODE_MODEL}"
 
 
 @pytest.mark.parametrize(
     "out",
-    [json.dumps({"type": "result", "is_error": True, "result": SIGNED_OUT}), SIGNED_OUT],
+    [failure_envelope(SIGNED_OUT), SIGNED_OUT],
 )
-def test_signed_out_runs_deepseek_and_tries_claude_again_next_time(tmp_path, capsys, out):
-    claude_calls = []
-
-    def claude(prompt, folder, model, timeout_s):
-        claude_calls.append(model)
-        return 1, out, ""
-
-    def deepseek(prompt, folder, model, timeout_s):
-        (folder / "story.txt").write_text(STORY, encoding="utf-8")
-        return 0, json.dumps({"type": "result", "subtype": "success", "result": "done"}), ""
-
-    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
+def test_signed_out_runs_the_next_rung_and_tries_ollama_again_next_time(
+    tmp_path, monkeypatch, capsys, out
+):
+    with_key(tmp_path, monkeypatch, "test-key")
+    ollama_calls, command_calls = [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, out),
+        commandcode_runner=writes_story(command_calls),
+    )
     assert not models.claude_skipped()
-    run(tmp_path / "again", runner=claude, fallback_runner=deepseek)
+    run(
+        tmp_path / "again",
+        ollama_runner=returns_failure(ollama_calls, out),
+        commandcode_runner=writes_story(command_calls),
+    )
 
     assert result.ok
-    assert result.model == llm.DEFAULT_MODEL
+    assert result.provider == "commandcode"
+    assert result.model == models.COMMANDCODE_MODEL
     assert result.fallback_reason == "signed_out"
-    assert len(claude_calls) == 2
-    assert "claude auth login" in capsys.readouterr().err
+    assert len(ollama_calls) == 2
+    assert len(command_calls) == 2
 
 
-def test_a_failed_deepseek_fallback_keeps_the_signed_out_reason(tmp_path):
-    def claude(prompt, folder, model, timeout_s):
-        return 1, json.dumps({"is_error": True, "result": SIGNED_OUT}), ""
+def test_a_missing_commandcode_key_goes_straight_to_claude(tmp_path, capsys):
+    ollama_calls, command_calls, claude_calls = [], [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, failure_envelope()),
+        commandcode_runner=writes_story(command_calls),
+        runner=writes_story(claude_calls),
+    )
 
-    def deepseek(prompt, folder, model, timeout_s):
-        return 0, json.dumps({"result": "deepseek gave up"}), ""
+    assert result.ok
+    assert command_calls == []
+    assert claude_calls == ["claude-opus-5-6"]
+    assert (result.provider, result.model) == ("claude", "claude-opus-5-6")
+    assert result.fallback_reason == "no_key"
+    assert result.fallback_from == f"commandcode:{models.COMMANDCODE_MODEL}"
+    assert "no key file" in capsys.readouterr().err
 
-    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
+
+def test_all_out_names_every_rung_and_reason(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
+    ollama_calls, command_calls, claude_calls = [], [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, failure_envelope()),
+        commandcode_runner=returns_failure(command_calls, failure_envelope("HTTP 500 error")),
+        runner=returns_failure(claude_calls, failure_envelope(SIGNED_OUT)),
+    )
 
     assert not result.ok
+    assert "ollama:" in result.error and "reason=usage_limit" in result.error
+    assert "5-hour limit" in result.error
+    assert f"commandcode:{models.COMMANDCODE_MODEL}" in result.error
+    assert "reason=server_error" in result.error
+    assert "claude:claude-opus-5-6" in result.error
     assert "reason=signed_out" in result.error
     assert "OAuth session expired" in result.error
+    assert command_calls == [models.COMMANDCODE_MODEL]
+    assert claude_calls == ["claude-opus-5-6"]
 
 
-def test_a_non_usage_limit_failure_does_not_run_deepseek(tmp_path):
-    deepseek_calls = []
+def test_a_failed_call_with_a_plain_message_steps_down_to_the_next_rung(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
+    ollama_calls, command_calls, claude_calls = [], [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, failure_envelope("bad request 400")),
+        commandcode_runner=writes_story(command_calls),
+        runner=writes_story(claude_calls),
+    )
 
-    def claude(prompt, folder, model, timeout_s):
-        return 1, json.dumps({"is_error": True, "result": "server error 500"}), ""
-
-    def deepseek(prompt, folder, model, timeout_s):
-        deepseek_calls.append(model)
-        (folder / "story.txt").write_text(STORY, encoding="utf-8")
-        return 0, "{}", ""
-
-    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
-
-    assert not result.ok
-    assert "server error 500" in result.error
-    assert deepseek_calls == []
-
-
-def test_a_429_millisecond_failure_does_not_run_deepseek(tmp_path):
-    deepseek_calls = []
-
-    def claude(prompt, folder, model, timeout_s):
-        return (
-            1,
-            json.dumps(
-                {
-                    "type": "result",
-                    "subtype": "error",
-                    "is_error": True,
-                    "result": "server error 500",
-                    "duration_ms": 429,
-                }
-            ),
-            "",
-        )
-
-    def deepseek(prompt, folder, model, timeout_s):
-        deepseek_calls.append(model)
-        (folder / "story.txt").write_text(STORY, encoding="utf-8")
-        return 0, "{}", ""
-
-    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
-
-    assert not result.ok
-    assert "server error 500" in result.error
-    assert deepseek_calls == []
+    assert result.ok
+    assert result.provider == "commandcode"
+    assert result.fallback_reason == "error"
+    assert command_calls == [models.COMMANDCODE_MODEL]
+    assert claude_calls == []
 
 
-def test_a_failed_deepseek_fallback_keeps_the_usage_limit_reason(tmp_path):
-    def claude(prompt, folder, model, timeout_s):
-        return 1, limit_envelope(), ""
+def test_a_429_millisecond_failure_steps_down_without_a_usage_skip(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
+    out = json.dumps(
+        {
+            "type": "result",
+            "subtype": "error",
+            "is_error": True,
+            "result": "bad request 400",
+            "duration_ms": 429,
+        }
+    )
+    ollama_calls, command_calls = [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, out),
+        commandcode_runner=writes_story(command_calls),
+    )
 
-    def deepseek(prompt, folder, model, timeout_s):
-        raise OSError("ollama is not running")
-
-    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
-
-    assert not result.ok
-    assert "ollama is not running" in result.error
-    assert "5-hour limit" in result.error
+    assert result.ok
+    assert result.provider == "commandcode"
+    assert result.fallback_reason == "error"
+    assert command_calls == [models.COMMANDCODE_MODEL]
+    assert models.skipped_reason("ollama") == ""
 
 
-def test_a_deepseek_fallback_that_writes_no_story_keeps_the_usage_limit_reason(tmp_path):
-    def claude(prompt, folder, model, timeout_s):
-        return 1, limit_envelope(), ""
+def test_a_deepseek_story_that_writes_no_story_keeps_its_reason(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
+    ollama_calls, command_calls = [], []
 
-    def deepseek(prompt, folder, model, timeout_s):
+    def gave_up(prompt, folder, model, timeout_s):
+        command_calls.append(model)
         return 0, json.dumps({"result": "deepseek gave up"}), ""
 
-    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, failure_envelope()),
+        commandcode_runner=gave_up,
+    )
 
     assert not result.ok
     assert "deepseek gave up" in result.error
     assert "5-hour limit" in result.error
+    assert command_calls == [models.COMMANDCODE_MODEL]
 
 
-def test_a_seen_usage_limit_sends_the_next_agent_run_straight_to_deepseek(tmp_path, monkeypatch):
-    models.note_usage_limit(LIVE_LIMIT)
-    monkeypatch.setattr(skill, "claude_skipped", models.claude_skipped)
-    claude_calls = []
+def test_a_failed_all_out_names_the_last_fallback_reason(tmp_path):
+    ollama_calls, claude_calls = [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, failure_envelope(SIGNED_OUT)),
+        runner=returns_failure(claude_calls, failure_envelope(SIGNED_OUT)),
+    )
 
-    def claude(prompt, folder, model, timeout_s):
-        claude_calls.append(model)
-        return 0, "{}", ""
+    assert not result.ok
+    assert "reason=signed_out" in result.error
+    assert "reason=no_key" in result.error
+    assert "OAuth session expired" in result.error
+    assert claude_calls == ["claude-opus-5-6"]
 
-    def deepseek(prompt, folder, model, timeout_s):
-        (folder / "story.txt").write_text(STORY, encoding="utf-8")
-        return 0, json.dumps({"type": "result", "subtype": "success", "result": "done"}), ""
 
-    result = run(tmp_path / "run", runner=claude, fallback_runner=deepseek)
+def test_a_seen_usage_limit_skips_ollama_on_the_next_agent_run(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
+    models.note_usage_limit(LIVE_LIMIT, provider="ollama")
+    ollama_calls, command_calls = [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=writes_story(ollama_calls),
+        commandcode_runner=writes_story(command_calls),
+    )
 
     assert result.ok
-    assert claude_calls == []
-    assert result.model == llm.DEFAULT_MODEL
+    assert ollama_calls == []
+    assert command_calls == [models.COMMANDCODE_MODEL]
+    assert result.provider == "commandcode"
+    assert result.fallback_reason == "usage_limit"
+
+
+@pytest.mark.parametrize(
+    ("code", "out"),
+    [
+        (1, OK_ENVELOPE),
+        (0, failure_envelope(LIVE_LIMIT)),
+    ],
+)
+def test_a_failed_cli_call_that_left_a_story_deletes_it_and_steps_down(
+    tmp_path, monkeypatch, code, out
+):
+    with_key(tmp_path, monkeypatch, "test-key")
+    ollama_calls, command_calls = [], []
+
+    def partial(prompt, folder, model, timeout_s):
+        ollama_calls.append(model)
+        (folder / "story.txt").write_text("a partial story", encoding="utf-8")
+        return code, out, ""
+
+    def good(prompt, folder, model, timeout_s):
+        command_calls.append(model)
+        assert not (folder / "story.txt").exists()
+        (folder / "story.txt").write_text(STORY, encoding="utf-8")
+        return 0, OK_ENVELOPE, ""
+
+    result = run(
+        tmp_path / "run",
+        ollama_runner=partial,
+        commandcode_runner=good,
+    )
+
+    assert result.ok and result.story is not None
+    assert result.story.headline == "The council adopts the fire code"
+    assert ollama_calls == [llm.DEFAULT_MODEL]
+    assert command_calls == [models.COMMANDCODE_MODEL]
+    assert result.provider == "commandcode"
+    assert result.fallback_reason in ("usage_limit", "error")
+
+
+def test_an_explicit_model_is_tried_first_then_the_rest_of_the_ladder(tmp_path):
+    ollama_calls, command_calls, claude_calls = [], [], []
+    result = run(
+        tmp_path / "run",
+        model="claude-opus-5-5",
+        ollama_runner=writes_story(ollama_calls),
+        commandcode_runner=writes_story(command_calls),
+        runner=writes_story(claude_calls),
+    )
+
+    assert result.ok and result.story is not None
+    assert ollama_calls == [] and command_calls == []
+    assert claude_calls == ["claude-opus-5-6"]
+    assert (result.provider, result.model) == ("claude", "claude-opus-5-6")
+
+
+def test_the_claude_sign_in_token_never_appears_in_a_failed_writer_error(
+    tmp_path, monkeypatch, capsys
+):
+    sign_in = "oauth-sign-in-fake-0123456789"
+    shaped = "sk-ant-api03-fake-key-9876543210"
+    monkeypatch.setenv(models.SIGN_IN_TOKEN, sign_in)
+    ollama_calls, claude_calls = [], []
+
+    def failing_claude(prompt, folder, model, timeout_s):
+        claude_calls.append(model)
+        return (
+            1,
+            failure_envelope(f"failed with {sign_in} and {shaped}"),
+            f"stderr carried {sign_in} and {shaped}",
+        )
+
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, failure_envelope()),
+        runner=failing_claude,
+    )
+
+    assert not result.ok
+    assert claude_calls == ["claude-opus-5-6"]
+    assert sign_in not in result.error and shaped not in result.error
+    assert "***" in result.error
+    log = capsys.readouterr().err
+    assert sign_in not in log and shaped not in log
+
+
+def test_an_explicit_model_that_fails_goes_to_the_rest_of_the_ladder(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
+    ollama_calls, command_calls, claude_calls = [], [], []
+    result = run(
+        tmp_path / "run",
+        model="claude-opus-5-6",
+        runner=returns_failure(claude_calls, failure_envelope("bad request 400")),
+        ollama_runner=writes_story(ollama_calls),
+        commandcode_runner=writes_story(command_calls),
+    )
+
+    assert result.ok and result.story is not None
+    assert claude_calls == ["claude-opus-5-6"]
+    assert ollama_calls == [llm.DEFAULT_MODEL]
+    assert command_calls == []
+    assert result.provider == "ollama"
+    assert result.fallback_reason == "error"

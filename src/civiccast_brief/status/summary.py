@@ -24,7 +24,7 @@ def _as_object_list(value: object) -> list[object]:
 def _category(call: ModelCall) -> str:
     if call.provider.lower() == "claude":
         return "claude"
-    if "deepseek" in call.model.lower():
+    if call.provider.lower() == "commandcode" or "deepseek" in call.model.lower():
         return "deepseek"
     return "other"
 
@@ -51,7 +51,7 @@ def _period_rows(calls: list[ModelCall], start: datetime) -> dict[str, Any]:
         row["tokens_in"] += call.tokens_in
         row["tokens_out"] += call.tokens_out
         row["seconds"] += call.seconds
-        if call.fallback or _category(call) == "deepseek":
+        if call.fallback:
             row["fallback_calls"] += 1
     models = sorted(
         by_model.values(),
@@ -84,7 +84,7 @@ def summarize_models(
     for call in recent:
         category = _category(call)
         split[category] += 1
-        if call.fallback or category == "deepseek":
+        if call.fallback:
             split["fallback"] += 1
     total = sum(split[key] for key in ("claude", "deepseek", "other"))
     share = {
