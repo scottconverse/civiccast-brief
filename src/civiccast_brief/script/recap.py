@@ -70,6 +70,9 @@ class Recap:
     body_label: str = ""
     #: The source's stable watch page when the playable address can expire.
     video_url: str | None = None
+    #: The words of the finished story its claims are (``script/story.py``); 0 for a meeting's own
+    #: recap. The script then tells that one story. Never saved.
+    story_words: int = 0
 
     def claim(self, claim_id: str) -> Claim | None:
         for claim in self.claims:

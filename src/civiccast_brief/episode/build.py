@@ -49,6 +49,7 @@ from civiccast_brief.script.recap import (
     named_bodies,
     named_place,
 )
+from civiccast_brief.script.story import load_story
 from civiccast_brief.script.writer import ROUNDUP_ID, load_script, parse_txt, render_txt
 from civiccast_brief.site.model import CLAIM_QUOTE_MAX, CLAIM_TEXT_MAX, SLUG_MAX_LENGTH
 from civiccast_brief.site.titles import roundup_title
@@ -120,10 +121,12 @@ def stage(
     recheck: bool = False,
     require_published: bool = False,
     redo: bool = False,
+    story: Path | None = None,
 ) -> int:
     """Add the meeting to the desk. Returns the new item id.
 
-    The script is checked against the recap again. A script that passes is published at once;
+    The script is checked against the recap again, or against the finished ``story`` it was
+    written from. A script that passes is published at once;
     one that fails is held in review. With ``auto_publish=False`` a passing script waits in
     review too. ``recheck`` retries an unchanged failed draft already on the desk. ``redo``
     replaces the content of an existing item for this meeting and settles it as above; with
@@ -140,7 +143,8 @@ def stage(
         roster = recorded[0] if recorded else None
     else:
         roster = load_roster(roster_path)
-    report = check_script(recap, script, roster=roster)
+    source = load_story(recap, story) if story else recap
+    report = check_script(source, script, roster=roster)
     passed, note = report.passed, report.render()
     # An episode that tells nothing about the meeting waits for the editor.
     if not states_a_fact(script):

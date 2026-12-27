@@ -4,6 +4,10 @@
     python -m civiccast_brief.script check --recap recap.json --script script.json [--model-check]
     python -m civiccast_brief.script roundup --recap a.json --recap b.json --out roundup.json
 
+``write``, ``check`` and ``repair`` take ``--story article.json``: the finished story, as ``article
+stage`` left it, is then the only source of facts, and the script tells that one story at its own
+length. No story, no script. Without it the recap's claims are the source, as for a roundup.
+
 ``write`` saves the spoken script (``script.txt``, with ``[S1]``/``[S2]``/``[CHAPTER]`` lines) and
 the same lines with their claim ids (``script.json``), then runs the deterministic check.
 Then a second model reads each line against the meeting's own record (``spoken.py``).
@@ -41,18 +45,26 @@ from civiccast_brief.script.spoken import (
     judge,
     unchecked,
 )
+from civiccast_brief.script.story import StoryError, load_story
 from civiccast_brief.script.writer import (
     ROUNDUP_ID,
     SHORT_LENGTH,
     ScriptFormatError,
     load_script,
     save_script,
+    story_length,
     write_script,
 )
 
 #: Lines could not be read against the record: the checking model or the record was not there.
 #: Another script would not help; the same step can pass later.
 UNCHECKED_EXIT = 4
+
+
+def _source(args: argparse.Namespace) -> Recap:
+    """The facts the script may use: the finished story's with ``--story``, else the recap's."""
+    recap = load_recap(args.recap)
+    return load_story(recap, args.story) if args.story else recap
 
 
 def _spoken_check(args: argparse.Namespace, recap: Recap, script: Path) -> SpokenCheck:
@@ -127,7 +139,7 @@ def main_claims(recap: Recap) -> Recap:
 
 
 def _write(args: argparse.Namespace) -> int:
-    recap = load_recap(args.recap)
+    recap = _source(args)
     feedback = args.feedback.read_text(encoding="utf-8") if args.feedback else ""
     roster = load_roster(args.roster) if args.roster else None
     try:
@@ -139,7 +151,9 @@ def _write(args: argparse.Namespace) -> int:
             # cap counts the model's thinking, which goes over every claim, so asking for fewer
             # words is not enough: the same 278 claims were cut off twice (Nederland Parks,
             # Dec 18 2026). The second ask holds the main claims only.
-            fewer = main_claims(recap)
+            # A story is asked for whole: its parts are few, and one left out can be the news.
+            story = recap.story_words
+            fewer = recap if story else main_claims(recap)
             print(
                 "the model answer hit the output cap; asking once more for a shorter script "
                 f"from {len(fewer.claims)} of the {len(recap.claims)} claims",
@@ -150,7 +164,7 @@ def _write(args: argparse.Namespace) -> int:
                 _writer(args, recap),
                 feedback=feedback,
                 roster=roster,
-                length=SHORT_LENGTH,
+                length=story_length(story, 0.6) if story else SHORT_LENGTH,
             )
         except llm.ModelError as exc:
             # The model sometimes answers with nothing at all. One more ask is worth it: an
@@ -181,7 +195,7 @@ def _write(args: argparse.Namespace) -> int:
 
 
 def _check(args: argparse.Namespace) -> int:
-    recap = load_recap(args.recap)
+    recap = _source(args)
     lines = load_script(args.script)
     roster = load_roster(args.roster) if args.roster else None
     check = _spoken_check(args, recap, args.script)
@@ -251,7 +265,7 @@ def _roundup(args: argparse.Namespace) -> int:
 
 
 def _repair(args: argparse.Namespace) -> int:
-    recap = load_recap(args.recap)
+    recap = _source(args)
     lines = load_script(args.script)
     roster = load_roster(args.roster) if args.roster else None
     json_path = args.out.with_suffix(".json")
@@ -319,6 +333,13 @@ def main(argv: list[str] | None = None) -> int:
     repair.add_argument("--city", type=Path, help="city folder (rosters)")
     repair.set_defaults(run=_repair)
 
+    for command in (write, check, repair):
+        command.add_argument(
+            "--story",
+            type=Path,
+            help="the finished story (article.json): the only facts the script may use",
+        )
+
     roundup = commands.add_parser("roundup", help="combine meeting recaps into one roundup recap")
     roundup.add_argument("--recap", type=Path, action="append", required=True)
     roundup.add_argument("--out", type=Path, required=True, help="the roundup recap.json")
@@ -328,4 +349,8 @@ def main(argv: list[str] | None = None) -> int:
     roundup.set_defaults(run=_roundup)
 
     args = parser.parse_args(argv)
-    return args.run(args)
+    try:
+        return args.run(args)
+    except StoryError as exc:
+        print(f"{args.command} failed: {exc}", file=sys.stderr)
+        return 1

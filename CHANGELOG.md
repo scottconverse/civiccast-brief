@@ -4,6 +4,9 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+- `script write`, `check` and `repair` take `--story article.json`. The podcast script is then written from
+  the finished story only, at the story's own length, and filler or talk about the show fails the check.
+  `episode stage` takes the same option. The weekly run does not use it yet.
 - Weekly roundups are off. `weekly run --roundups` makes them, and tries failed ones again, as before.
   Published roundups stay on the site. An old failed roundup no longer fails a run or shows as a problem.
 - The weekly run transcribes a YouTube video on your machine by itself when it was posted 7 or more days

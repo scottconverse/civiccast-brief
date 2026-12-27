@@ -32,6 +32,8 @@ After the code checks, a separate model check reads every printed line of a stor
 
 A story with a fault is written once more with the exact faults named. What still fails is cut, and what is left is read again. A fault in the headline, the line under it or the first paragraph holds the story. When the model does not answer, the item is "could not be checked", and a later run tries again. `script write`, `script check` and `script repair` exit 4 in that case. The code is in `article/ground.py` and the `script` package.
 
+With `--story article.json`, `script write`, `check` and `repair` use the finished story as the only source of facts, not the recap's claims (`script/story.py`). The script tells that one story at its length or shorter. A line that states no news from the story fails, except the intro, the sign-off, a question the next line answers and at most two short reactions. `repair` cuts such lines and adds none. Give `episode stage` the same `--story`. Without the option, and for a roundup, the recap's claims are the source.
+
 ## From a desk press to the site
 
 Publish, Unpublish, Kill, and Save or Redraft on a published item queue a site update that starts about 30 seconds later, when the city has a website (`site.json`, or the city's own `weekly-<city>.ps1`). A redraft puts a published item back in review, so it comes off the site until the new draft is published. The update runs `python -m civiccast_brief.station publish cloudflare` or `publish folder`. The desk says "Off the site" or "This version is on the site" only after the deploy worked. A deploy that hangs is stopped after 15 minutes. A failed update is tried again after 30 minutes, up to three times. On Cloudflare the address of a page that was taken off goes to the home page.

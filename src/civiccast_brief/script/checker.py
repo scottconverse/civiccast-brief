@@ -12,6 +12,7 @@ Deterministic rules (these decide pass or fail):
   in the claims its chapter cites, and its ordinary words are not checked;
 - spoken text holds no digits;
 - uncited lines are allowed only when they are reactions, or questions that state no fact;
+- a script of one finished story (``Recap.story_words``) holds no filler (:func:`_padding`);
 - the intro names the show and city; the outro is Alex's last line and points to the city's
   video place (YouTube channel by default). The intro and outro may also use the recap header
   (city, body, date) and need no claim id.
@@ -55,6 +56,7 @@ from civiccast_brief.script.recap import (
     video_destination,
 )
 from civiccast_brief.script.writer import (
+    MAX_REACTIONS,
     ROUNDUP_ID,
     SPEAKERS,
     ScriptLine,
@@ -1300,7 +1302,90 @@ def _check_structure(
             issues.append(Issue(number, "warning", "long_line", f"over {MAX_LINE_WORDS} words"))
 
 
-_DROPPABLE = frozenset({"uncited", "number", "name", "digits", "unknown_claim", "tally"})
+_DROPPABLE = frozenset(
+    {"uncited", "number", "name", "digits", "unknown_claim", "tally", "padding", "show_talk"}
+)
+
+#: A host speaking of themselves. In a line that cites the story only the story's own "I" may stand.
+_SELF_RE = re.compile(r"(?<!-)\bI\b(?!-)|\b(?:[Mm][ey]|[Mm]yself)\b")
+#: In a line that cites nothing, the other host and the listener are no news either.
+_HOSTS_RE = re.compile(r"\b(?:we|us|our|ours|you|your|yours|let's)\b", re.IGNORECASE)
+#: Work on the show. The first group is never news unless the cited story part has the word; the
+#: rest can be ("a bus line"), so they count only where no part is cited.
+_SHOW_WORK_RE = re.compile(r"\b(script|pacing|chapter)", re.IGNORECASE)
+_SHOW_WORDS_RE = re.compile(
+    r"\b(script|pac(?:e|ing)\b|chapter|paus(?:e|es|ing)\b|lines?\b|notes?\b|ready\b|draft|wording\b)",
+    re.IGNORECASE,
+)
+MAX_REACTION_WORDS = 5
+
+
+def _telling(text: str) -> set[str]:
+    """The numbers of a text and the first letters of its words that carry meaning, so that
+    "approval" and "approved" are the same."""
+    words = {word.replace("'s", "") for word in _WORD_RE.findall(_normalise(text).lower())}
+    return {word[:4] for word in words - _COMMON_OPENERS - NUMBER_WORDS} | number_atoms(text)
+
+
+def _show_talk(text: str, source: str, *, cited: bool) -> str:
+    """The word that makes a line talk about the hosts or the show, or ""."""
+    patterns = (_SELF_RE, _SHOW_WORK_RE) if cited else (_SELF_RE, _HOSTS_RE, _SHOW_WORDS_RE)
+    text, source = _normalise(text), _normalise(source)
+    for pattern in patterns:
+        held = {match.group(0).lower() for match in pattern.finditer(source)}
+        for match in pattern.finditer(text):
+            if match.group(0).lower() not in held:
+                return match.group(0)
+    return ""
+
+
+def _padding(recap: Recap, lines: list[ScriptLine]) -> dict[int, tuple[str, str]]:
+    """The filler in a finished story's script: place (from 0) -> (code, why).
+
+    Each line between the intro and the sign-off tells news: it cites a part of the story and shares
+    a telling word or number with it, so an id alone does not carry a remark in. A line that cites
+    nothing is a question the next line answers, or one of a very few short reactions. Nobody speaks
+    of the hosts or the show. Superior, Dec 2026: "So am I.", "The pacing stays clean."."""
+    known = {claim.id: claim for claim in recap.claims}
+    source = [" ".join(known[i].text for i in line.claim_ids if i in known) for line in lines]
+    last = len(lines) - 1
+    news = sum(bool(text) for line, text in zip(lines, source, strict=True) if not line.is_chapter)
+    questions, reactions = max(1, news // 3), MAX_REACTIONS
+    out: dict[int, tuple[str, str]] = {}
+    for place, line in enumerate(lines):
+        if line.is_chapter:
+            continue
+        text, cited = line.text.strip(), source[place]
+        if place in (0, last):
+            # The frame says "I'm Pat" and "you can watch"; it may not speak of work on the show.
+            if match := _SHOW_WORDS_RE.search(text):
+                word = match.group(0)
+                if word.lower() not in f"{cited} {header_text(recap)}".lower():
+                    out[place] = ("show_talk", f"{word!r} is talk about the show, not the news")
+            continue
+        asks = not cited and text.endswith("?")
+        answered = asks and not lines[place + 1].is_chapter and bool(source[place + 1])
+        if word := _show_talk(text, source[place + 1] if answered else cited, cited=bool(cited)):
+            out[place] = (
+                "show_talk",
+                f"{word!r} is talk about the hosts or the show; say only what the story says",
+            )
+        elif cited:
+            if not _telling(text) & _telling(cited):
+                out[place] = ("padding", "says nothing from the story part it cites; leave it out")
+        elif asks:
+            if not answered:
+                out[place] = ("padding", "a question the next line does not answer; leave it out")
+            elif not questions:
+                out[place] = ("padding", "too many questions for so little news; leave it out")
+            else:
+                questions -= 1
+        elif len(_WORD_RE.findall(text)) > MAX_REACTION_WORDS or not reactions:
+            why = f"only {MAX_REACTIONS} short reactions may state no fact; leave this line out"
+            out[place] = ("padding", why)
+        else:
+            reactions -= 1
+    return out
 
 
 def drop_empty_chapters(lines: list[ScriptLine]) -> tuple[list[ScriptLine], list[ScriptLine]]:
@@ -1396,9 +1481,17 @@ def cut_lines(
     }
     dropped += [kept[index] for index in sorted(titles)]
     kept = [line for index, old in enumerate(kept) if (line := titles.get(index, old)) is not None]
-    while (orphan := _orphan(kept)) is not None:
+    while (orphan := _pointless(recap, kept)) is not None:
         dropped.append(kept.pop(orphan))
     return kept, dropped
+
+
+def _pointless(recap: Recap, lines: list[ScriptLine]) -> int | None:
+    """The first line a drop left without its point, in a story's script also as filler."""
+    orphan = _orphan(lines)
+    if orphan is not None or not recap.story_words:
+        return orphan
+    return next((place for place in _padding(recap, lines) if 0 < place < len(lines) - 1), None)
 
 
 def _orphan(lines: list[ScriptLine]) -> int | None:
@@ -1450,6 +1543,13 @@ def check_script(
         if line.is_chapter:
             claims = chapter_claims(recap, lines, number - 1)
             _check_title(number, line.text, claims, recap, report.issues, roster)
+    if recap.story_words:
+        for place, (code, why) in _padding(recap, lines).items():
+            report.issues.append(Issue(place + 1, "error", code, why))
+        # The intro and the sign-off are not the story's, so they do not count.
+        if CheckReport(lines[1:-1]).spoken_words > recap.story_words:
+            why = f"the script is longer than the story's {recap.story_words} words"
+            report.issues.append(Issue(len(lines), "warning", "too_long", why))
     return report
 
 
