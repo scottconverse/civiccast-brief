@@ -12,7 +12,7 @@ from civiccast_brief.review.desk import stage_item
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.script import cli
 from civiccast_brief.script.checker import check_script, drop_unsupported
-from civiccast_brief.script.recap import Claim, Recap, save_recap
+from civiccast_brief.script.recap import Claim, Recap, recap_to_dict, save_recap
 from civiccast_brief.script.story import StoryError, load_story, story_recap
 from civiccast_brief.script.writer import (
     CHAPTER,
@@ -387,3 +387,29 @@ def test_the_desk_has_the_last_word_on_a_story(folder, passed):
             store.kill(item.id)
     with pytest.raises(StoryError):
         load_story(MEETING, folder / "article.json", db)
+
+
+def test_the_script_follows_the_story_as_it_is_on_the_desk_now(folder):
+    db = folder / "desk.db"
+    item = stage_item(
+        *(db,), kind="article", meeting_id="v", title="t", meeting_date=MEETING.meeting_date,
+        body=MEETING.body, checks_passed=True, checks_note="", article=STORY,
+    )  # fmt: skip
+    save_script(GOOD, folder / "script.txt", folder / "script.json")
+    check = ["--script", str(folder / "script.json"), "--db", str(db)]
+    assert _run(folder, "check", *check) == 0
+    sections = json.loads(json.dumps(STORY["sections"]).replace("6 to 1", "4 to 3"))
+    with ReviewStore(db) as store:
+        store.update_content(item.id, article=STORY | {"sections": sections}, republish=True)
+    recap = load_story(MEETING, folder / "article.json", db)
+    assert recap.claims[-1].text == "The board approved two new bus routes, 4 to 3."
+    assert _run(folder, "check", *check) == 1  # the script still says six to one
+
+    # A redraft's claims are saved with it: "s03" is another moment than in the run.
+    evidence = replace(MEETING, claims=(replace(MEETING.claims[2], timestamp="0:55:00"),))
+    with ReviewStore(db) as store:
+        redraft = STORY | {"headline": "Redrafted", "sections": sections[1:]}
+        saved = {"recap": recap_to_dict(evidence), "check": {}}
+        store.update_content(item.id, article=redraft, evidence=saved, republish=True)
+    recap = load_story(MEETING, folder / "article.json", db)
+    assert (recap.claims[0].text, recap.claims[-1].timestamp) == ("Redrafted", "0:55:00")

@@ -340,7 +340,9 @@ def main(argv: list[str] | None = None) -> int:
             help="the finished story (article.json): the only facts the script may use",
         )
         command.add_argument(
-            "--db", type=Path, help="review database: a --story the desk held or killed is refused"
+            "--db",
+            type=Path,
+            help="review database: the --story as it is on the desk; one held or killed is refused",
         )
 
     roundup = commands.add_parser("roundup", help="combine meeting recaps into one roundup recap")

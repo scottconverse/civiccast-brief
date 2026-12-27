@@ -11,14 +11,21 @@ from __future__ import annotations
 import json
 import re
 from calendar import month_name
+from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
 
 from civiccast_brief.article import ground
 from civiccast_brief.article.terms import split_sentences
-from civiccast_brief.article.writer import Article, load_article, story_words
-from civiccast_brief.script.recap import HEADER_TIMESTAMP, Claim, Recap, load_recap
-from civiccast_brief.script.writer import ROUNDUP_ID
+from civiccast_brief.article.writer import Article, article_from_dict, load_article, story_words
+from civiccast_brief.script.recap import (
+    HEADER_TIMESTAMP,
+    Claim,
+    Recap,
+    load_recap,
+    recap_from_dict,
+)
+from civiccast_brief.script.writer import ROUNDUP_ID, ScriptLine
 
 #: The news style's short months ("Jan. 12"). They are spoken, and so checked, in full.
 _SHORT_MONTH_RE = re.compile(r"\b(Jan|Feb|Mar|Apr|Aug|Sept|Sep|Oct|Nov|Dec)\.(?=\s+\d)")
@@ -31,10 +38,17 @@ _SHORT_WORD_END_RE = re.compile(
 #: A sentence that ends in a quote: '... "vote their conscience." The board ...'.
 _QUOTE_END_RE = re.compile(r"(?<=\.[\"”])\s+(?=[A-Z])")
 HEADLINE_ID, DEK_ID = "headline", "dek"
+_STORY_ID_RE = re.compile(rf"{HEADLINE_ID}|{DEK_ID}|p\d\d+-\d+")
+_NOT_PASSED = "the story did not pass, so there is no script"
 
 
 class StoryError(ValueError):
     """There is no finished story to write a script from."""
+
+
+def from_a_story(lines: Iterable[ScriptLine]) -> bool:
+    """Whether a saved script was written from a story: its lines cite the story's parts."""
+    return any(_STORY_ID_RE.fullmatch(i) for line in lines for i in line.claim_ids)
 
 
 def _full_months(text: str) -> str:
@@ -83,19 +97,26 @@ def story_recap(recap: Recap, article: Article) -> Recap:
     return replace(recap, claims=(*top, *body), story_words=story_words(article))
 
 
-def _refused(story: Path, article: Article, meeting_id: str, db: Path | None) -> str:
-    """Why this story may not be spoken, or "". The desk (``db``) knows best, then the ``item.json``
-    of a desk export, then the second reader's findings a run saves beside its story."""
-    if db is not None and db.is_file():
-        from civiccast_brief.review.store import ReviewStore
+def _from_desk(meeting_id: str, db: Path) -> tuple[Article, tuple[Claim, ...] | None]:
+    """The story as it is on the desk now, an editor's changes and all, and the claims saved with
+    a redraft. A story the desk stopped is refused."""
+    from civiccast_brief.review.store import ReviewStore
 
-        with ReviewStore(db) as store:
-            item = store.item_for(meeting_id, "article")
-        if item is None:
-            return "it is not on the desk"
-        if item.status == "published" or (item.status == "review" and item.checks_passed):
-            return ""
-        return f"on the desk it is {item.status}, and it did not pass or was stopped"
+    with ReviewStore(db) as store:
+        item = store.item_for(meeting_id, "article")
+        evidence = None if item is None else store.evidence_for(item.content_hash)
+    if item is None:
+        raise StoryError(f"{_NOT_PASSED}: it is not on the desk")
+    if item.status != "published" and not (item.status == "review" and item.checks_passed):
+        raise StoryError(
+            f"{_NOT_PASSED}: on the desk it is {item.status}, and it did not pass or was stopped"
+        )
+    return article_from_dict(item.article), evidence and recap_from_dict(evidence["recap"]).claims
+
+
+def _refused(story: Path, article: Article) -> str:
+    """Why this saved story may not be spoken, or "". The ``item.json`` of a desk export knows
+    best, then the second reader's findings a run saves beside its story."""
     try:
         meta = json.loads(story.with_name("item.json").read_text(encoding="utf-8"))
         return "" if meta["status"] == "published" else f"it is {meta['status']}"
@@ -115,15 +136,25 @@ def _refused(story: Path, article: Article, meeting_id: str, db: Path | None) ->
 
 def load_story(recap: Recap, story: Path, db: Path | None = None) -> Recap:
     """:func:`story_recap` of a saved story, with the evidence saved beside it when there is any.
-    A story that did not pass its checks, or that the desk ``db`` stopped, is refused."""
+    With the desk ``db`` the text is the desk's, not the file's: an editor may have changed it.
+    A story that did not pass its checks, or that the desk stopped, is refused."""
+    claims = None
+    on_desk = db is not None and db.is_file()
     try:
-        article = load_article(story)
+        if on_desk:
+            article, claims = _from_desk(recap.video_id, db)
+        else:
+            article = load_article(story)
+    except StoryError:
+        raise
     except (OSError, ValueError) as exc:
         raise StoryError(f"no finished story could be read, so there is no script: {exc}") from exc
-    if why := _refused(Path(story), article, recap.video_id, db):
-        raise StoryError(f"the story did not pass, so there is no script: {why}")
+    if not on_desk and (why := _refused(Path(story), article)):
+        raise StoryError(f"{_NOT_PASSED}: {why}")
     evidence = Path(story).with_name("story-recap.json")
-    if evidence.is_file():
+    if claims:
+        recap = replace(recap, claims=claims)
+    elif evidence.is_file():
         try:
             recap = replace(recap, claims=load_recap(evidence).claims)
         except (OSError, ValueError):
