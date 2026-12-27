@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
+import pytest
 from test_weekly_run import COUNCIL, Fake, _settings
 
 from civiccast_brief.review.store import ReviewStore
@@ -182,9 +183,9 @@ def test_a_redo_runs_a_done_meeting_and_leaves_other_meetings_state_alone(tmp_pa
     assert saved["meetings"]["youtube:TaMlpIthfec"]["done"] == [
         "roster",
         "recap",
+        "article",
         "script",
         "episode",
-        "article",
     ]
     # The earlier run folder is left as it was; the state names the redo's own folder.
     assert (old_folder / "recap.json").read_text(encoding="utf-8") == "old run"
@@ -210,11 +211,11 @@ def test_a_redo_stages_with_the_redo_flag_even_when_items_are_on_the_desk(tmp_pa
 
 def test_a_redo_without_audio_replaces_the_story_and_keeps_the_episodes_run(tmp_path):
     with_audio = _settings(tmp_path)
+    article = _add_article(_desk(tmp_path))
     assert run_week(with_audio, [MEETING], LAST, Fake().steps()).failed == 0
     path = with_audio.work / STATE_NAME
     [first] = json.loads(path.read_text(encoding="utf-8"))["meetings"].values()
     episode = _add_episode(_desk(tmp_path))
-    article = _add_article(_desk(tmp_path))
     settings = replace(with_audio, audio=False, roundups=False, redo=(MEETING.video,))
 
     for _ in range(2):  # a second redo still knows where the episode was made
@@ -231,3 +232,79 @@ def test_a_redo_without_audio_replaces_the_story_and_keeps_the_episodes_run(tmp_
         assert entry["script_json"] == first["script_json"]
     with ReviewStore(_desk(tmp_path)) as store:
         assert store.get_item(episode.id).script == "old script"
+
+
+def _entry(settings):
+    path = settings.work / STATE_NAME
+    [entry] = json.loads(path.read_text(encoding="utf-8"))["meetings"].values()
+    return entry
+
+
+@pytest.mark.parametrize("why", ["script", "episode", "no facts", "held", "changed"])
+def test_a_redo_that_makes_no_podcast_is_a_redo_of_the_story_alone(tmp_path, why):
+    settings = _settings(tmp_path)
+    db = _desk(tmp_path)
+    article = _add_article(db)
+    assert run_week(settings, [MEETING], LAST, Fake().steps()).failed == 0
+    first = _entry(settings)
+    episode = _add_episode(db)
+
+    class Redo(Fake):
+        def script(self, argv):
+            # Cut off here, the state already says what is on the desk.
+            assert _entry(settings)["episode_folder"] == first["folder"]
+            assert _entry(settings)["status"] == "done"
+            if why == "changed":
+                with ReviewStore(db) as store:
+                    store.hold(article.id)
+            return super().script(argv)
+
+    if why == "held":
+        with ReviewStore(db) as store:
+            store.hold(article.id)
+    fail = {"script": {"write": 2, "repair": 1}, "episode": {"episode": 1}}.get(why)
+    fake = Redo(fail=fail, claims=0 if why == "no facts" else 1)
+    report = run_week(replace(settings, redo=(MEETING.video,)), [MEETING], LAST, fake.steps())
+
+    assert ("article", "stage") in fake.names()
+    assert report.failed == (0 if why == "held" else 1), report.lines
+    assert any("no podcast" in line or "no new podcast" in line for line in report.lines)
+    said = f"redo {MEETING.video}: replaced item {article.id} (article): article "
+    assert any(line.startswith(said) for line in report.lines)
+    entry = _entry(settings)
+    assert (entry["status"], entry["error"]) == ("done", "")
+    assert entry["folder"] != first["folder"]
+    assert entry["episode_folder"] == first["folder"]
+    assert entry["script_json"] == first["script_json"]
+    assert "script" not in entry["done"] and "episode" not in entry["done"]
+    with ReviewStore(db) as store:
+        assert store.get_item(episode.id).script == "old script"
+    # The next normal run leaves the meeting alone.
+    later = Fake()
+    assert run_week(settings, [MEETING], LAST, later.steps()).failed == 0
+    assert later.calls == []
+
+
+def test_a_redo_whose_new_episode_waits_on_the_desk_keeps_the_new_run(tmp_path):
+    settings = _settings(tmp_path)
+    db = _desk(tmp_path)
+    _add_article(db)
+    assert run_week(settings, [MEETING], LAST, Fake().steps()).failed == 0
+    episode = _add_episode(db)
+
+    class Refused(Fake):
+        def episode(self, argv):
+            super().episode(argv)
+            with ReviewStore(db) as store:
+                store.replace_staged(
+                    MEETING.video, kind="episode", passed=False, report="FAIL", script="[S1] hi\n"
+                )
+            return 1
+
+    redo = replace(settings, redo=(MEETING.video,))
+    report = run_week(redo, [MEETING], LAST, Refused().steps())
+    assert report.failed == 1
+    entry = _entry(settings)
+    assert "episode_folder" not in entry
+    assert Path(entry["script_json"]).parent == Path(entry["folder"])
+    assert any(f"replaced item {episode.id} (episode)" in line for line in report.lines)

@@ -12,10 +12,12 @@ from pathlib import Path
 import pytest
 
 from civiccast_brief.meeting.capture import CAPTIONS_NOT_YET_REASON
+from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.sources import MeetingCorrection
 from civiccast_brief.weekly.find import NO_VIDEO, Agenda, Found
 from civiccast_brief.weekly.run import (
     NO_FACTS_LINE,
+    NO_PODCAST_LINE,
     STATE_NAME,
     Settings,
     Site,
@@ -138,7 +140,24 @@ class Fake:
                     )
                 return 0
             return 1
+        if argv[0] == "stage":
+            self._story_on_desk(argv)
         return 0
+
+    def _story_on_desk(self, argv):
+        """The real stage puts a meeting's story on the desk, where the podcast looks for it."""
+        recap = json.loads(Path(_opt(argv, "--recap")).read_text(encoding="utf-8"))
+        with ReviewStore(_opt(argv, "--db")) as store:
+            if "video_id" in recap and store.item_for(recap["video_id"], "article") is None:
+                store.add_item(
+                    kind="article",
+                    meeting_id=recap["video_id"],
+                    title="t",
+                    meeting_date=recap.get("meeting_date", ""),
+                    article=STORY,
+                    checks_passed=True,
+                    auto_publish="--review-only" not in argv,
+                )
 
     def review(self, argv):
         self.calls.append(("review", list(argv)))
@@ -336,13 +355,14 @@ def _failed_roundup(tmp_path):
     return settings, path, entry
 
 
-def test_review_only_adds_the_flag_to_the_episode_and_article_stage_calls(tmp_path):
-    """The desk's Test one meeting runs each stage for review; the weekly job does not."""
+def test_review_only_adds_the_flag_to_the_article_stage_call(tmp_path):
+    """The desk's Test one meeting runs each stage for review; the weekly job does not. The story
+    waits for the editor, so there is no podcast."""
     fake = Fake()
     settings = replace(_settings(tmp_path), review_only=True)
     run_week(settings, [COUNCIL_MEETING], LAST, fake.steps())
     stages = [argv for step, argv in fake.calls if argv[0] == "stage"]
-    assert [step for step, argv in fake.calls if argv[0] == "stage"] == ["episode", "article"]
+    assert [step for step, argv in fake.calls if argv[0] == "stage"] == ["article"]
     assert all("--review-only" in argv for argv in stages)
 
 
@@ -361,10 +381,10 @@ def test_one_meeting_runs_every_step_in_order_with_its_roster_and_agenda(tmp_pat
     assert report.failed == 0
     assert fake.names() == [
         ("meeting", "run"),
-        ("script", "write"),
-        ("episode", "stage"),
         ("article", "skill"),
         ("article", "stage"),
+        ("script", "write"),
+        ("episode", "stage"),
     ]
     run_argv = fake.calls[0][1]
     assert "--transcribe-youtube" not in run_argv
@@ -375,14 +395,16 @@ def test_one_meeting_runs_every_step_in_order_with_its_roster_and_agenda(tmp_pat
     agenda = Path(_opt(run_argv, "--agenda")).read_text(encoding="utf-8")
     assert agenda.startswith("Source: https://longmont.primegov.com/agenda/9\nRetrieved ")
     assert "AGENDA\n1. Call to order" in agenda
-    stage = fake.calls[2][1]
+    write, stage = fake.calls[3][1], fake.calls[4][1]
     assert "--city" not in stage
+    assert _opt(write, "--story") == _opt(stage, "--story") == str(folder / "article.json")
+    assert _opt(write, "--db") == str(settings.db)
     assert _opt(stage, "--script") == str(folder / "script.json")
     assert "roundup: not made (1 meeting(s) done this week; it needs 2)" in report.lines
     state = json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
     entry = state["meetings"]["youtube:oWZpzjzjwnE"]
     assert entry["status"] == "done"
-    assert entry["done"] == ["roster", "recap", "script", "episode", "article"]
+    assert entry["done"] == ["roster", "recap", "article", "script", "episode"]
 
 
 def test_a_regular_meeting_script_is_written_with_its_body_roster(tmp_path):
@@ -602,7 +624,9 @@ def test_a_failed_story_does_not_redo_the_steps_before_it(tmp_path):
 
     rerun = Fake()
     run_week(settings, [COUNCIL_MEETING], LAST, rerun.steps())
-    assert rerun.names() == [("article", "skill"), ("article", "stage")]
+    story = [("article", "skill"), ("article", "stage")]
+    assert not {n for n in fake.names() if n[0] in ("script", "episode")}  # no story, no script
+    assert rerun.names() == [*story, ("script", "write"), ("episode", "stage")]
 
 
 def test_meetings_that_cannot_run_are_listed_and_run_nothing(tmp_path):
@@ -1084,19 +1108,19 @@ class DeskFake(Fake):
 
 def test_a_run_that_stopped_after_staging_resumes_without_staging_again(tmp_path):
     settings = _settings(tmp_path)
-    crashed = DeskFake(settings.db, crash_on="article")
+    crashed = DeskFake(settings.db, crash_on="episode")
     try:
         run_week(settings, [COUNCIL_MEETING], LAST, crashed.steps())
     except RuntimeError:
-        pass  # the run stopped after the episode went on the desk, before progress was saved
+        pass  # the run stopped after the story went on the desk
 
     rerun = DeskFake(settings.db)
     report = run_week(settings, [COUNCIL_MEETING], LAST, rerun.steps())
 
     assert report.failed == 0, report.lines
     assert "2026-11-03 City Council Regular Session: done" in report.lines
-    assert ("episode", "stage") not in rerun.names()  # the episode on the desk is kept
-    assert ("article", "stage") in rerun.names()
+    assert ("article", "stage") not in rerun.names()  # the story on the desk is kept
+    assert ("episode", "stage") in rerun.names()
 
 
 def test_an_auto_stage_failure_is_reported_and_the_story_can_still_publish(tmp_path):
@@ -1117,7 +1141,7 @@ def test_an_auto_stage_failure_is_reported_and_the_story_can_still_publish(tmp_p
                     meeting_date="2026-11-03",
                     body=COUNCIL,
                     checks_passed=False,
-                    script="s",
+                    script="[S1] hi\n",
                     recap="r",
                 )
                 return 1
@@ -1126,7 +1150,7 @@ def test_an_auto_stage_failure_is_reported_and_the_story_can_still_publish(tmp_p
                     COUNCIL_MEETING.video,
                     kind="episode",
                     recap="r",
-                    script="s",
+                    script="[S1] hi\n",
                     passed=True,
                     report="passed",
                 )
@@ -2894,21 +2918,6 @@ def test_a_script_that_fails_does_not_hold_the_story_and_is_tried_again(tmp_path
     assert rerun.names() == [("script", "write"), ("episode", "stage")]
 
 
-def test_a_script_and_a_story_that_both_fail_are_both_named(tmp_path):
-    fake = Fake(fail={"write": 2, "repair": 1, "article": 1})
-    report = run_week(_settings(tmp_path), [COUNCIL_MEETING], LAST, fake.steps())
-    assert "script repair failed; article skill failed" in report.lines[0]
-
-
-def test_a_redo_whose_script_fails_replaces_nothing_on_the_desk(tmp_path):
-    settings = _settings(tmp_path)
-    run_week(settings, [COUNCIL_MEETING], LAST, Fake().steps())
-    fake = Fake(fail={"write": 2, "repair": 1})
-    redo = replace(settings, redo=(COUNCIL_MEETING.video,))
-    assert run_week(redo, [COUNCIL_MEETING], LAST, fake.steps()).failed == 1
-    assert not any(step == "article" for step, _ in fake.calls)
-
-
 def test_a_roundup_whose_script_fails_still_has_its_story_and_says_where_it_is(tmp_path):
     site = _site(tmp_path)
     settings = _settings(tmp_path, site=site, rosters=(COUNCIL, PZ))
@@ -3086,3 +3095,154 @@ def test_a_run_of_one_meeting_turns_podcasts_on_and_never_off(tmp_path, redo):
 def test_a_roundup_without_audio_is_refused(tmp_path):
     with pytest.raises(ValueError, match="--roundups needs --audio"):
         run_week(replace(_settings(tmp_path), audio=False), [], LAST, Fake().steps())
+
+
+# ---- The podcast is made from the published story.
+
+
+class StoryIs(Fake):
+    """The story step leaves the story on the desk as ``then`` does to it."""
+
+    def __init__(self, then, **kw):
+        super().__init__(**kw)
+        self.then = then
+
+    def _story_on_desk(self, argv):
+        super()._story_on_desk(argv)
+        with ReviewStore(_opt(argv, "--db")) as store:
+            self.then(store, store.item_for(COUNCIL_MEETING.video, "article").id)
+
+
+def _edit_story(settings, text):
+    with ReviewStore(settings.db) as store:
+        item = store.item_for(COUNCIL_MEETING.video, "article")
+        store.update_content(item.id, article={**STORY, "headline": text}, republish=True)
+
+
+@pytest.mark.parametrize("stop", ["hold", "kill"])
+def test_a_story_that_is_not_published_gets_no_podcast_and_the_meeting_is_done(tmp_path, stop):
+    settings = _settings(tmp_path)
+    fake = StoryIs(lambda store, item: getattr(store, stop)(item))
+    report = run_week(settings, [COUNCIL_MEETING], LAST, fake.steps())
+    assert report.failed == 0, report.lines
+    assert _podcast(fake) == []
+    status = {"hold": "held", "kill": "killed"}[stop]
+    assert (
+        f"2026-11-03 City Council Regular Session: {NO_PODCAST_LINE.format(status)}" in report.lines
+    )
+    [entry] = _saved(settings)["meetings"].values()
+    assert entry["status"] == "done"
+
+
+def test_a_story_killed_before_the_podcast_is_tried_again_ends_the_retries(tmp_path):
+    settings = _settings(tmp_path)
+    failing = Fake(fail={"write": 2, "repair": 1})
+    assert run_week(settings, [COUNCIL_MEETING], LAST, failing.steps()).failed == 1
+    with ReviewStore(settings.db) as store:
+        store.kill(store.item_for(COUNCIL_MEETING.video, "article").id)
+    rerun = Fake()
+    report = run_week(settings, [COUNCIL_MEETING], LAST, rerun.steps())
+    assert report.failed == 0 and rerun.calls == []
+
+
+@pytest.mark.parametrize("old", ["the recap", "the story before an edit"])
+def test_a_script_of_another_text_is_never_staged(tmp_path, old):
+    settings = _settings(tmp_path)
+    failing = Fake(fail={"episode": 1})
+    assert run_week(settings, [COUNCIL_MEETING], LAST, failing.steps()).failed == 1
+    state = _saved(settings)
+    [entry] = state["meetings"].values()
+    assert "script" in entry["done"]
+    folder = Path(entry["folder"])
+    (folder / "script-unchecked.txt").write_text("written", encoding="utf-8")
+    if old == "the recap":
+        del entry["script_story"]  # as an earlier version saved it
+        (settings.work / STATE_NAME).write_text(json.dumps(state), encoding="utf-8")
+    else:
+        _edit_story(settings, "Edited")
+
+    class NoAnswer(Fake):
+        def script(self, argv):
+            self.calls.append(("script", list(argv)))
+            return 1  # the model gave no script
+
+    report = run_week(settings, [COUNCIL_MEETING], LAST, NoAnswer().steps())
+    assert "script write failed (no script was written)" in report.lines[0]
+    rerun = Fake()
+    assert run_week(settings, [COUNCIL_MEETING], LAST, rerun.steps()).failed == 0
+    assert rerun.names() == [("script", "write"), ("episode", "stage")]
+
+
+def test_a_story_edited_while_its_script_is_written_gets_no_episode_of_the_old_text(tmp_path):
+    settings = _settings(tmp_path)
+
+    class Edited(Fake):
+        def script(self, argv):
+            _edit_story(settings, "Edited")
+            return super().script(argv)
+
+    fake = Edited()
+    report = run_week(settings, [COUNCIL_MEETING], LAST, fake.steps())
+    assert "the story was changed on the desk after its script was written" in report.lines[0]
+    assert ("episode", "stage") not in fake.names()
+    rerun = Fake()
+    assert run_week(settings, [COUNCIL_MEETING], LAST, rerun.steps()).failed == 0
+    assert _podcast(rerun) == [("script", "write"), ("episode", "stage")]
+
+
+def test_a_story_script_that_could_not_be_checked_is_kept_and_checked_with_the_story(tmp_path):
+    settings = _settings(tmp_path)
+
+    class NoReader(Fake):
+        def script(self, argv):
+            return super().script(argv) or 4
+
+    assert run_week(settings, [COUNCIL_MEETING], LAST, NoReader().steps()).failed == 1
+
+    class Reader(Fake):
+        def script(self, argv):
+            self.calls.append(("script", list(argv)))
+            return 0
+
+    rerun = Reader()
+    assert run_week(settings, [COUNCIL_MEETING], LAST, rerun.steps()).failed == 0
+    assert _podcast(rerun) == [("script", "check"), ("episode", "stage")]
+    check = rerun.calls[0][1]
+    assert "--ask-again" in check and _opt(check, "--db") == str(settings.db)
+    assert _opt(check, "--story").endswith("article.json")
+
+
+def test_every_script_call_of_a_meeting_has_the_story_and_none_of_a_roundup(tmp_path):
+    settings = _settings(tmp_path, rosters=(COUNCIL, PZ))
+    fake = Fake(fail={"write": 2})
+    run_week(settings, [COUNCIL_MEETING, PZ_MEETING], LAST, fake.steps())
+    made = [argv for step, argv in fake.calls if (step, argv[0]) in PODCAST_STEPS]
+    made += [argv for step, argv in fake.calls if (step, argv[0]) == ("episode", "stage")]
+    roundup = [argv for argv in made if any("-roundup" in part for part in argv)]
+    assert len(roundup) == 2 and not any("--story" in argv for argv in roundup)
+    assert {argv[0] for argv in made} == {"write", "check", "repair", "stage"}
+    assert all("--story" in argv for argv in made if argv not in roundup)
+
+
+@pytest.mark.parametrize("killed", [True, False])
+def test_an_old_failed_episode_is_replaced_and_a_killed_one_is_left(tmp_path, killed):
+    settings = _settings(tmp_path)
+    with ReviewStore(settings.db) as store:
+        old = store.add_item(
+            meeting_id=COUNCIL_MEETING.video,
+            title="t",
+            meeting_date="2026-11-03",
+            script="[S1] from the recap\n",
+            checks_passed=False,
+            auto_publish=True,
+        )
+        if killed:
+            store.kill(old.id)
+    fake = Fake()
+    assert run_week(settings, [COUNCIL_MEETING], LAST, fake.steps()).failed == 0
+    stages = [a for step, a in fake.calls if (step, a[0]) == ("episode", "stage")]
+    if killed:
+        assert stages == []
+    else:
+        [stage] = stages
+        assert "--redo" in stage and "--recheck" not in stage

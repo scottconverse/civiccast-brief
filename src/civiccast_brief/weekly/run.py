@@ -6,15 +6,17 @@ For each meeting :mod:`find` turned up, in date order:
    in the minutes and any member list on the agenda, by plain parsing, kept with their source;
 1. ``agenda.txt`` from the portal's HTML agenda, when there is one;
 2. ``meeting run`` (captions, speakers, recap) with the body's roster;
-3. ``script write``; when the check fails, once more with the report, then ``script repair``;
-4. the episode goes on the editor desk, published at once when its checks passed;
-5. ``documents.json`` from the portal: the meeting's packet and its minutes (published, or the
+3. ``documents.json`` from the portal: the meeting's packet and its minutes (published, or the
    draft in a later packet); a document that is not there is a line in the report;
-6. ``article skill`` (Scott's report-local-news skill run as an agent in its own folder) and
-   ``article stage``, with ``documents.json`` when there is one.
+4. ``article skill`` (Scott's report-local-news skill run as an agent in its own folder) and
+   ``article stage``, with ``documents.json`` when there is one;
+5. ``script write`` from the published story; when the check fails, once more with the report, then
+   ``script repair``;
+6. the episode goes on the editor desk, published at once when its checks passed.
 
-Steps 3 and 4 are the podcast. They run only with ``Settings.audio`` (``--audio``, off by
-default); without it a meeting is done when its story is.
+Steps 5 and 6 are the podcast. They run only with ``Settings.audio`` (``--audio``, off by
+default); without it a meeting is done when its story is. A story that is not published gets no
+podcast, and the meeting is done.
 
 With ``Settings.roundups`` (``--roundups``, off by default, and only with ``--audio``) and two or
 more meetings done in the window, a roundup follows: ``script roundup``, a script, a written title, and its story built from
@@ -46,7 +48,7 @@ import traceback
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -499,8 +501,8 @@ def finish_without_podcast(
 
 
 def _episode_run(entry: Mapping[str, Any]) -> dict[str, Any]:
-    """What a redo without ``--audio`` keeps of the earlier run: the folder and the script its
-    episode was made from. The episode stays on the desk, and builds only from those."""
+    """What a redo keeps of the earlier run until it made a new episode: the folder and the script
+    the old one was made from. That one stays on the desk, and builds only from those."""
     if not entry.get("script_json") and "episode" not in entry.get("done", []):
         return {}
     kept = {key: entry[key] for key in ("script_txt", "script_json") if key in entry}
@@ -638,13 +640,18 @@ PAST_PAGES_NAME = "past-pages.json"
 EPISODE_STORIES_NAME = "episode-stories.json"
 #: Said of a meeting that is done with a story and an empty recap.
 NO_FACTS_LINE = "NOTE: the recap has no facts from the meeting; the story is from the record alone"
+#: Said of a meeting that is done with no podcast, because its story is not published.
+NO_PODCAST_LINE = "NOTE: no podcast: the story is {} on the desk, not published"
 #: In a meeting's folder while its saved script waits to be checked: what was tried by then.
 SCRIPT_WAITS = "script-unchecked.txt"
 WRITTEN, REWRITTEN = "written", "rewritten"
 
 
-def _script(steps: Steps, settings: Settings, folder: Path, body: str = "") -> tuple[Path, Path]:
-    """Write the script; on a failed check, write once more with the report, then repair.
+def _script(
+    steps: Steps, settings: Settings, folder: Path, body: str = "", story: Path | None = None
+) -> tuple[Path, Path]:
+    """Write the script; on a failed check, write once more with the report, then repair. The
+    ``story`` on the desk is its only source of facts; a roundup has none and uses its recap.
 
     A script that could not be checked is kept, and the next run starts from it: it is paid for.
     Returns the spoken script and its JSON."""
@@ -654,13 +661,14 @@ def _script(steps: Steps, settings: Settings, folder: Path, body: str = "") -> t
     roster = _sitting_roster(settings.city, body, folder)
     # A bare first name the claims carry ("Rob") prints as the roster's full name.
     roster_arg = ["--roster", str(roster)] if roster else []
+    story_arg = ["--story", str(story), "--db", str(settings.db)] if story else []
 
     waits = folder / SCRIPT_WAITS
     tried = waits.read_text(encoding="utf-8") if waits.is_file() and js.exists() else ""
     waits.unlink(missing_ok=True)
 
     def passes(argv: list[str], tried: str) -> bool:
-        code = steps.script([*argv, *city, *roster_arg])
+        code = steps.script([*argv, *story_arg, *city, *roster_arg])
         if code == UNCHECKED_EXIT:
             waits.write_text(tried, encoding="utf-8")
             # Another script would not change that: the next run tries again.
@@ -717,13 +725,14 @@ def _on_desk(settings: Settings, folder: Path, kind: str) -> DeskItem | None:
         )
 
 
-def _redo_line(settings: Settings, meeting: Found) -> str:
+def _redo_line(settings: Settings, meeting: Found, entry: Mapping[str, Any]) -> str:
     """``redo <id>: replaced item N (episode) and M (article): <status>`` for the log. Without
-    ``--audio`` only the story was replaced."""
+    a script of this run (no ``--audio``, or its podcast was not made) only the story was replaced."""
     with ReviewStore(settings.db) as store:
         episode = store.item_for(meeting.video, "episode")
         article = store.item_for(meeting.video, "article")
-    if not settings.audio:
+    script = entry.get("script_json")
+    if not script or Path(script).parent != Path(entry["folder"]):
         replaced = "no article item" if article is None else f"item {article.id} (article)"
         status = "absent" if article is None else article.status
         return f"redo {meeting.video}: replaced {replaced}: article {status}"
@@ -775,7 +784,12 @@ def _stage_article(
 
 
 def _stage_episode(
-    steps: Steps, settings: Settings, folder: Path, script_json: Path, body: str = ""
+    steps: Steps,
+    settings: Settings,
+    folder: Path,
+    script_json: Path,
+    body: str = "",
+    story: Path | None = None,
 ) -> None:
     prior = _on_desk(settings, folder, "episode")
     redo = bool(settings.redo)
@@ -783,8 +797,12 @@ def _stage_episode(
         return
     roster = _sitting_roster(settings.city, body, folder)
     roster_arg = ["--roster", str(roster)] if roster is not None else []
-    retry = ["--recheck"] if prior is not None and not redo else []
-    replace = ["--redo"] if redo else []
+    story_arg = ["--story", str(story)] if story is not None else []
+    # A failed draft of another script (one made from the recap, or from the story before an edit)
+    # is replaced: a recheck takes only the same text.
+    other = story is not None and prior is not None and not _same_script(prior, script_json)
+    retry = ["--recheck"] if prior is not None and not redo and not other else []
+    replacing = ["--redo"] if redo or other else []
     _call(
         steps.episode,
         [
@@ -795,13 +813,84 @@ def _stage_episode(
             str(folder),
             "--script",
             str(script_json),
+            *story_arg,
             *roster_arg,
             *retry,
-            *replace,
+            *replacing,
             *_stage_mode(settings),
         ],
         "episode stage",
     )
+
+
+def _same_script(item: DeskItem, script_json: Path) -> bool:
+    return item.script == render_txt(load_script(script_json))
+
+
+def _podcast(
+    steps: Steps, settings: Settings, folder: Path, entry: dict[str, Any], failures: list[str]
+) -> None:
+    """Write the script from the meeting's story as it is on the desk now, and stage the episode.
+    A story that is not published gets none: a person decides about it, or decided against it."""
+    done: list[str] = entry["done"]
+    entry.pop("no_podcast", None)
+    if "episode" in done:
+        return
+    story = _on_desk(settings, folder, "article")
+    if story is None or story.status != "published":
+        status = "missing" if story is None else story.status
+        entry["no_podcast"] = [NO_PODCAST_LINE.format(status)]
+        return
+    if entry.get("script_story") != story.content_hash:
+        # No script yet, or one of another text: an earlier version's made from the recap, or one
+        # from before an editor changed the story.
+        entry["script_story"] = story.content_hash
+        if "script" in done:
+            done.remove("script")
+        for name in (SCRIPT_WAITS, "script.txt", "script.json"):
+            (folder / name).unlink(missing_ok=True)
+    story_json = folder / "article.json"
+
+    def script() -> None:
+        # The meeting's own roster lets a bare first name in the claims print in full.
+        txt, js = _script(steps, settings, folder, entry["body"], story_json)
+        entry.update(script_txt=str(txt), script_json=str(js))
+
+    def episode() -> None:
+        now = _on_desk(settings, folder, "article")
+        if now is None or (now.status, now.content_hash) != ("published", entry["script_story"]):
+            raise StepFailed("the story was changed on the desk after its script was written")
+        script_json = Path(entry["script_json"])
+        _stage_episode(steps, settings, folder, script_json, entry["body"], story_json)
+
+    _try_step(done, "script", script, failures)
+    if "script" in done:
+        _try_step(done, "episode", episode, failures)
+
+
+def _redo_podcast(steps: Steps, settings: Settings, entry: dict[str, Any]) -> None:
+    """The podcast of a redo whose story is replaced already. ``entry`` says so, as after a redo
+    without ``--audio``. It takes this run's script only when the desk's episode has it: one that
+    was not replaced is still built from the earlier run."""
+    if "recap" not in entry["done"]:
+        raise StepFailed("the recap has no facts from the meeting")
+    folder = Path(entry["folder"])
+    before = _on_desk(settings, folder, "episode")
+    made = {**entry, "done": [*entry["done"]]}
+    failures: list[str] = []
+    _podcast(steps, settings, folder, made, failures)
+    after = _on_desk(settings, folder, "episode")
+    # A new script that failed its check on the desk is there too, waiting for the editor.
+    if "episode" in made["done"] or (
+        after is not None and (before is None or after.content_hash != before.content_hash)
+    ):
+        made.pop("episode_folder", None)
+        entry.clear()
+        entry.update(made)
+    elif "no_podcast" in made:
+        entry["no_podcast"] = made["no_podcast"]
+    if failures:
+        raise StepFailed("; ".join(failures))
 
 
 def _article(steps: Steps, settings: Settings, folder: Path) -> str:
@@ -912,7 +1001,7 @@ def _entry_lines(entry: Mapping[str, Any]) -> list[str]:
     """What a meeting's steps have to say in the report, whether it was made or failed."""
     return [
         line
-        for part in ("documents", "audio", "no_facts", "roster", "links")
+        for part in ("documents", "audio", "no_facts", "no_podcast", "roster", "links")
         for line in entry.get(part, [])
     ]
 
@@ -932,9 +1021,11 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
                 "documents",
                 "audio",
                 "no_facts",
+                "no_podcast",
                 "roster",
                 "script_txt",
                 "script_json",
+                "script_story",
                 "article",
                 "incomplete_recap",
             ):
@@ -1077,33 +1168,20 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
             "the recap has no facts from the meeting; no podcast yet, recap retried next run"
         )
 
-    def script() -> None:
-        # The meeting's own roster lets a bare first name in the claims print in full.
-        txt, js = _script(steps, settings, folder, meeting.body)
-        entry.update(script_txt=str(txt), script_json=str(js))
-
-    def episode() -> None:
-        _stage_episode(steps, settings, folder, Path(entry["script_json"]), meeting.body)
-
     def article() -> None:
         entry["article"] = _article(steps, settings, folder)
 
     failures: list[str] = []
-    if settings.audio:
-        _try_step(done, "script", script, failures)
-        if failures and settings.redo:
-            # The desk keeps the earlier run's items, both of them, until this run has a script.
-            raise StepFailed(failures[0])
-        if "script" in done:
-            _try_step(done, "episode", episode, failures)
     _try_step(done, "article", article, failures)
+    if settings.audio and "article" in done:
+        _podcast(steps, settings, folder, entry, failures)
     if failures:
         raise StepFailed("; ".join(failures))
 
 
 def _try_step(done: list[str], name: str, step: Callable[[], None], failures: list[str]) -> None:
-    """Do a step not done yet. One that fails is added to ``failures`` and stops no other: a story
-    does not wait for its podcast, nor the podcast for the story."""
+    """Do a step not done yet. One that fails is added to ``failures``; the caller decides which
+    others still run."""
     if name in done:
         return
     try:
@@ -2719,12 +2797,15 @@ def run_week(
             continue
         if redoing:
             # A fresh entry: everything is done again. _work puts it in the state at the end.
-            entry = {} if settings.audio else _episode_run(entry or {})
+            entry = _episode_run(entry or {})
         else:
             entry = state.meeting(meeting.key)
         _begin(state, entry, meeting, last, meeting.key in late_keys)
+        # A redo replaces the story first and records that. Its podcast comes after: when that
+        # fails, or the run is cut off, the state still names what is on the desk.
+        this = replace(settings, audio=False) if redoing else settings
         try:
-            _work(state, meeting, entry, partial(run_meeting, steps, settings, meeting, entry))
+            _work(state, meeting, entry, partial(run_meeting, steps, this, meeting, entry))
         except Waiting as exc:
             # Nothing was wrong with the meeting, so waiting does not use up an attempt.
             entry.update(status="waiting", error=str(exc), attempts=_attempts(entry) - 1)
@@ -2745,9 +2826,23 @@ def run_week(
             continue
         counted += 1
         _record(state, entry, "")
-        report.add(f"{meeting.day} {meeting.title}: done")
+        problem = ""
+        if redoing and settings.audio:
+            try:
+                _run_steps(partial(_redo_podcast, steps, settings, entry))
+            except StepFailed as exc:
+                problem = str(exc)
+            state.save()
+        if problem:
+            report.add(
+                f"{meeting.day} {meeting.title}: failed: the story was replaced, but there is no "
+                f"new podcast: {problem}",
+                failed=True,
+            )
+        else:
+            report.add(f"{meeting.day} {meeting.title}: done")
         if redoing:
-            report.add(_redo_line(settings, meeting))
+            report.add(_redo_line(settings, meeting, entry))
         for line in _entry_lines(entry):
             report.add(f"{meeting.day} {meeting.title}: {line}")
     if redo:
