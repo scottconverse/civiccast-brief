@@ -16,7 +16,8 @@ end line. A later hand deploy fixes a killed run: if the newest log has no deplo
 live site has every story and episode page of the local site, the city is OK.
 
 The same sitemap reader gives the home page its meeting count (``site home --count-live``): one
-count per distinct meeting, with audio or with a story alone, and never a weekly roundup. The first meeting counted is the "since" date.
+count per distinct meeting, with audio or with a story alone, and never a weekly roundup. The
+first meeting counted is the "since" date.
 """
 
 from __future__ import annotations
@@ -98,6 +99,15 @@ def _day(key: str) -> date | None:
         return None
 
 
+def _same_meeting(story: str, episode: str) -> bool:
+    """Whether a story-only page and an episode page are one meeting: the agenda and the video of
+    a meeting can each get a page, with one id the start of the other. A special meeting or a
+    hearing of the same day is a meeting of its own."""
+    short, long = sorted((story, episode), key=len)
+    rest = long.removeprefix(short)
+    return rest.startswith("-") and "special" not in rest and "hearing" not in rest
+
+
 def meetings(paths: tuple[str, ...]) -> tuple[Meeting, ...] | None:
     """One entry per distinct meeting, oldest first; roundups left out.
 
@@ -113,6 +123,10 @@ def meetings(paths: tuple[str, ...]) -> tuple[Meeting, ...] | None:
         if day is None:
             return None
         found[key] = Meeting(key=key, day=day)
+    episodes = {key for path in paths if "/episodes/" in path and (key := page_key(path))}
+    for key in found.keys() - episodes:
+        if any(_same_meeting(key, episode) for episode in episodes):
+            del found[key]
     return tuple(sorted(found.values(), key=lambda meeting: (meeting.day, meeting.key)))
 
 

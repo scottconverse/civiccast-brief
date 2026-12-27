@@ -87,8 +87,8 @@ def build_parser() -> argparse.ArgumentParser:
     home.add_argument(
         "--count-live",
         action="store_true",
-        help="count each live city's meetings from its public feed, and write the note "
-        "(a feed that cannot be read or lists no meetings keeps the typed note)",
+        help="count each live city's meetings from its public sitemap, and write the note "
+        "(a sitemap that cannot be read or lists no meetings keeps the typed note)",
     )
     live = commands.add_parser(
         "live-check",

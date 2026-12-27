@@ -95,6 +95,18 @@ def test_a_roundup_and_a_meetings_second_page_are_not_counted(tmp_path: Path) ->
     assert "3 meetings" not in html
 
 
+def test_the_agenda_page_and_the_video_page_of_one_meeting_count_once() -> None:
+    """Erie, Dec 8 2026: one meeting had a story from its agenda and an episode from its video."""
+    pages = [
+        "/stories/2026-12-08-erie-town-council-meeting/",
+        "/episodes/2026-12-08-erie-town-council/",
+        # A special meeting of the same day is another meeting, with audio or without.
+        "/stories/2026-12-08-erie-town-council-december-8-2026-special-meeting/",
+        "/stories/2026-12-08-erie-liquor-license-authority/",
+    ]
+    assert live_check.count_note(_sitemap(pages)) == "3 meetings since Dec. 8"
+
+
 def test_one_meeting_is_singular(tmp_path: Path) -> None:
     pages = ["/stories/2026-11-02-longmont-city-council/"]
     out = tmp_path / "home"
