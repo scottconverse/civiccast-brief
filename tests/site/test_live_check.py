@@ -103,8 +103,11 @@ def test_the_agenda_page_and_the_video_page_of_one_meeting_count_once() -> None:
         # A special meeting of the same day is another meeting, with audio or without.
         "/stories/2026-12-08-erie-town-council-december-8-2026-special-meeting/",
         "/stories/2026-12-08-erie-liquor-license-authority/",
+        # Superior, Dec 7 2026: the council met, and held a work session the same day.
+        "/stories/2026-12-07-superior-town-council/",
+        "/episodes/2026-12-07-superior-town-council-work-session-12-07-26/",
     ]
-    assert live_check.count_note(_sitemap(pages)) == "3 meetings since Dec. 8"
+    assert live_check.count_note(_sitemap(pages)) == "5 meetings since Dec. 7"
 
 
 def test_one_meeting_is_singular(tmp_path: Path) -> None:
