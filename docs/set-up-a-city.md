@@ -638,11 +638,11 @@ cd worker/signup && npx wrangler pages deploy ../../home --project-name civiccas
 Only cities with `"live": true` are listed. Use `wrangler pages deploy`: other upload tools skip
 the `_headers` file that keeps Cloudflare from changing the pages.
 
-`--count-live` reads each live city's public feed (`https://<city>.civiccastbrief.org/feed.xml`)
-and writes its note ("11 meetings since Sept. 22"). A meeting is counted once, a story and its
-audio are one meeting, and weekly roundups are not counted. The feed holds only meetings that have
-audio, so a meeting with a story alone is not in the count. A feed that cannot be read or lists
-no meetings keeps that city's typed note in `home_cities.json`, with a line on stderr saying so.
+`--count-live` reads each live city's public list of pages
+(`https://<city>.civiccastbrief.org/sitemap.xml`) and writes its note ("11 meetings since
+Sept. 22"). Each meeting page is counted once, with audio or with a story alone, and weekly
+roundups are not counted. A list that cannot be read or holds no meetings keeps that city's typed
+note in `home_cities.json`, with a line on stderr saying so.
 Without the flag the page is built exactly as before. `ops/live-check.ps1` runs the check that
 each city's newest run reached its site, then builds and deploys this page only when it changed;
 see [../ops/README.md](../ops/README.md).
