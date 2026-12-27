@@ -43,6 +43,7 @@ import re
 import shutil
 import time
 import traceback
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
@@ -635,6 +636,8 @@ LEFT_OUT_NAME = "left-out.json"
 PAST_PAGES_NAME = "past-pages.json"
 #: The story of each episode that once had another id, for the site build.
 EPISODE_STORIES_NAME = "episode-stories.json"
+#: Said of a meeting that is done with a story and an empty recap.
+NO_FACTS_LINE = "NOTE: the recap has no facts from the meeting; the story is from the record alone"
 #: In a meeting's folder while its saved script waits to be checked: what was tried by then.
 SCRIPT_WAITS = "script-unchecked.txt"
 WRITTEN, REWRITTEN = "written", "rewritten"
@@ -908,7 +911,9 @@ def _media_links(meeting: Found, entry: dict[str, Any]) -> tuple[str, str]:
 def _entry_lines(entry: Mapping[str, Any]) -> list[str]:
     """What a meeting's steps have to say in the report, whether it was made or failed."""
     return [
-        line for part in ("documents", "audio", "roster", "links") for line in entry.get(part, [])
+        line
+        for part in ("documents", "audio", "no_facts", "roster", "links")
+        for line in entry.get(part, [])
     ]
 
 
@@ -926,6 +931,7 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
                 "done",
                 "documents",
                 "audio",
+                "no_facts",
                 "roster",
                 "script_txt",
                 "script_json",
@@ -1041,6 +1047,7 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
             argv.append("--reuse-draft")
         code = steps.meeting([*argv, *source])
         entry["audio"] = [f"AUDIO PROBLEM: {short}" for short in short_recordings(folder)]
+        entry.pop("no_facts", None)
         if code == INCOMPLETE_RECAP_EXIT:
             entry["incomplete_recap"] = retry_key
             raise StepFailed("meeting run failed: recap coverage incomplete")
@@ -1064,6 +1071,7 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
             entry["article"] = _article(steps, settings, folder)
             done.append("article")
         if not settings.audio:
+            entry["no_facts"] = [NO_FACTS_LINE]
             return
         raise StepFailed(
             "the recap has no facts from the meeting; no podcast yet, recap retried next run"
@@ -2395,12 +2403,14 @@ def _past_pages(state: State) -> list[str]:
 
 def _episode_stories(site: Site, state: State) -> dict[str, str]:
     """Every name an episode had that is not the id of its meeting's story, and that id. The two
-    are the same but for an episode that was renamed."""
+    are the same but for an episode that was renamed. A name that two meetings of one day had is
+    left out: it may be the other one's."""
+    owners = Counter(name for names in state.data["names"].values() for name in set(names))
     found: dict[str, str] = {}
     for meeting_id, names in state.data["names"].items():
         story_id = _file_id(site.episodes / STORIES_DIR / f"{slug(meeting_id)}.json")
         if story_id:
-            found |= {name: story_id for name in names if name != story_id}
+            found |= {name: story_id for name in names if name != story_id and owners[name] == 1}
     return found
 
 
@@ -2610,6 +2620,11 @@ def run_week(
         # problem while off.
         state.data[ROUNDUPS_KEY] = settings.roundups
         state.data[AUDIO_KEY] = settings.audio
+        state.save()
+    if settings.audio and not state.data.get(AUDIO_KEY):
+        # A run of one meeting with a podcast can fail too, and that is told. Only a whole run
+        # says podcasts are off.
+        state.data[AUDIO_KEY] = True
         state.save()
     counted = 0
     for meeting in selected:

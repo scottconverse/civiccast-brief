@@ -15,6 +15,7 @@ from civiccast_brief.meeting.capture import CAPTIONS_NOT_YET_REASON
 from civiccast_brief.sources import MeetingCorrection
 from civiccast_brief.weekly.find import NO_VIDEO, Agenda, Found
 from civiccast_brief.weekly.run import (
+    NO_FACTS_LINE,
     STATE_NAME,
     Settings,
     Site,
@@ -3014,6 +3015,8 @@ def test_a_normal_run_makes_the_story_and_no_podcast(tmp_path, claims):
 
     assert report.failed == 0, report.lines
     assert _podcast(fake) == []
+    noted = f"2026-11-03 City Council Regular Session: {NO_FACTS_LINE}"
+    assert (noted in report.lines) == (claims == 0)
     assert ("article", "stage") in fake.names()
     [entry] = _saved(settings)["meetings"].values()
     assert entry["status"] == "done"
@@ -3058,6 +3061,26 @@ def test_a_meeting_that_lacked_only_its_podcast_is_done(tmp_path, listed, claims
     [entry] = _saved(settings)["meetings"].values()
     assert (entry["status"], entry["error"]) == ("done", "")
     assert not {"script", "episode"} & set(entry["done"])
+
+
+@pytest.mark.parametrize("redo", [True, False])
+def test_a_run_of_one_meeting_turns_podcasts_on_and_never_off(tmp_path, redo):
+    settings = _no_audio(tmp_path)
+    run_week(settings, [] if not redo else [COUNCIL_MEETING], LAST, Fake().steps())
+    assert _saved(settings)["audio_on"] is False
+    one = replace(settings, redo=(COUNCIL_MEETING.video,)) if redo else settings
+    limit = None if redo else 1
+
+    failing = Fake(fail={"episode": 9})
+    with_audio = replace(one, audio=True)
+    report = run_week(with_audio, [COUNCIL_MEETING], LAST, failing.steps(), limit=limit)
+    assert report.failed == 1, report.lines
+    assert _saved(settings)["audio_on"] is True
+
+    run_week(one, [COUNCIL_MEETING], LAST, Fake().steps(), limit=limit)
+    assert _saved(settings)["audio_on"] is True
+    run_week(settings, [COUNCIL_MEETING], LAST, Fake().steps())
+    assert _saved(settings)["audio_on"] is False
 
 
 def test_a_roundup_without_audio_is_refused(tmp_path):

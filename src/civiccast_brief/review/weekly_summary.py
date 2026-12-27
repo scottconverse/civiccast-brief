@@ -26,6 +26,16 @@ _PODCAST_FAILURE = (
     r"|the recap has no facts from the meeting; no podcast yet, recap retried next run)"
 )
 _ONLY_PODCAST_FAILED = re.compile(rf"failed: {_PODCAST_FAILURE}(?:; {_PODCAST_FAILURE})*")
+#: A meeting the weekly run will not try again, and the last thing that went wrong with it.
+_GAVE_UP = re.compile(
+    r"^GAVE UP: (.+?): (not done after .+?(?: Last problem: (.+?)\.(?: Video: .+)?)?)$"
+)
+#: The ``site:`` lines that are no failure (weekly/run.py, station/deploy.py).
+_SITE_FINE = (
+    "site: not built: no episode is published yet",
+    "site: not built yet",
+    "site: waiting for the desk",
+)
 _AWAITING = ("no video", "lists its video", "has not started yet", "captions")
 
 
@@ -182,6 +192,11 @@ def latest(
                     failed.append(Entry(title, reason, run_href))
             elif result.startswith("not started: "):
                 failed.append(Entry(title, result.removeprefix("not started: "), run_href))
+        elif gave_up := _GAVE_UP.fullmatch(line):
+            if not audio and _ONLY_PODCAST_FAILED.fullmatch(f"failed: {gave_up[3]}"):
+                left_over = True
+            else:
+                failed.append(Entry(gave_up[1], f"Given up: {gave_up[2]}", run_href))
         elif line.startswith("roundup: failed: ") and not roundups:
             left_over = True
         elif line.startswith(("roundup: failed: ", "source problem: ")):
@@ -195,6 +210,9 @@ def latest(
             delivery = "Website deployment reported successful."
         elif line.startswith("site: ") and " file(s) copied" in line:
             delivery = "Website files copied to the configured folder."
+        elif line.startswith("site: ") and not line.startswith(_SITE_FINE):
+            reason = line.removeprefix("site: ").removeprefix("failed: ")
+            failed.append(Entry("Website", reason, run_href))
         elif re.search(r" deploy exit code -?[1-9]\d*$| upload failed for ", line):
             delivery = "Website delivery failed."
             failed.append(Entry("Website delivery", "Check the deployment output.", run_href))

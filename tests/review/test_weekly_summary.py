@@ -243,6 +243,17 @@ def test_an_old_podcast_raises_nothing_while_podcasts_are_off(tmp_path, monkeypa
         # A story that failed beside its podcast is told.
         log("2026-12-02 Library Board: failed: script repair failed; article stage failed")
         assert "Needs attention (1)" in page()
+        # So are a website that was not built and a meeting that was given up on.
+        gave_up = "GAVE UP: 2026-11-01 Parks: not done after 5 attempt(s) since 2026-11-02; "
+        log(
+            "site: waiting for the desk to finish publishing",
+            "site: site build failed",
+            f"{gave_up}it will not be tried again. Last problem: article stage failed.",
+            f"{gave_up}it will not be tried again. Last problem: episode stage failed.",
+        )
+        text = page()
+        assert "Needs attention (2)" in text
+        assert "site build failed" in text and "article stage failed" in text
         log()
         (work / "weekly-state.json").write_text(
             json.dumps({"meetings": {}, "roundups": {}, "audio_on": True}), encoding="utf-8"
