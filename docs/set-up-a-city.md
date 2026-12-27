@@ -383,7 +383,7 @@ its time.
 
 The desk's **Weekly job** page also has **Test one meeting**, which runs
 `python -m civiccast_brief.weekly run ... --limit 1 --review-only` for the newest meeting, so one
-real meeting goes through captions, recap, story and script before you turn on the weekly
+real meeting goes through captions, recap and story before you turn on the weekly
 schedule. Everything it makes waits in Items for review, even if it passes its checks; nothing is
 published, and the website is not built or deployed.
 
@@ -397,7 +397,7 @@ python -m civiccast_brief.weekly run --city cities/yourcity --work runs/weekly -
 ```
 
 Use that city's regular work folder and desk database to resume its existing meeting. `--review-only`
-stages the episode and story for the desk. Add the city's normal `--diarize` flag if its local voice
+stages the story for the desk (and the episode, with `--audio`). Add the city's normal `--diarize` flag if its local voice
 model is set up. The command processes the named meeting alone. To
 run only the meeting pipeline, use `civiccast_brief.meeting run` with the same video ID and the flag
 `--transcribe-youtube`. It keeps the YouTube watch link and timed citations, and records that the
@@ -516,7 +516,7 @@ item page:
 - When the city has a website set up, Publish, Unpublish, Kill, and Save or Redraft on a published item rebuild
   and deploy the site about half a minute later, and the item says when that worked. Without one,
   the change goes out with the next weekly run. On Cloudflare, the address of a page that was taken off
-  then goes to the home page, so an old copy kept by Cloudflare is not shown. That ends when the item is
+  then goes to the home page (an episode's to its story, when that is on the site), so an old copy kept by Cloudflare is not shown. That ends when the item is
   published again.
 - **Redraft** sends your note and the current draft to the writer (the city's model pick for that
   body) and puts the new draft in review. A published item goes back to review too, and comes off the
@@ -640,7 +640,8 @@ the `_headers` file that keeps Cloudflare from changing the pages.
 
 `--count-live` reads each live city's public feed (`https://<city>.civiccastbrief.org/feed.xml`)
 and writes its note ("11 meetings since Sept. 22"). A meeting is counted once, a story and its
-audio are one meeting, and weekly roundups are not counted. A feed that cannot be read or lists
+audio are one meeting, and weekly roundups are not counted. The feed holds only meetings that have
+audio, so a meeting with a story alone is not in the count. A feed that cannot be read or lists
 no meetings keeps that city's typed note in `home_cities.json`, with a line on stderr saying so.
 Without the flag the page is built exactly as before. `ops/live-check.ps1` runs the check that
 each city's newest run reached its site, then builds and deploys this page only when it changed;
@@ -662,13 +663,18 @@ For each meeting, in date order:
    `agenda.txt`;
 2. the body's roster is filled from that meeting's own records;
 3. `meeting run` makes the transcript, speakers and recap;
-4. `script write` writes the script. When the check fails, it writes once more with the check
+4. with `--audio`, `script write` writes the script. When the check fails, it writes once more with the check
    report, and then `script repair` drops the lines that fail;
-5. the episode goes on the editor desk, published at once when its checks passed;
+5. with `--audio`, the episode goes on the editor desk, published at once when its checks passed;
 6. `article skill` writes the story and `article stage` puts it on the desk, published at once when
    its checks passed. A script that fails does not stop the story; it goes out without audio.
 
-Weekly roundups are off, and the log says `roundup: off`. With `--roundups`, and two or more meetings
+Podcasts are off: without `--audio`, steps 4 and 5 are left out and a meeting is done when its story is.
+A done meeting is not run again, so turning `--audio` on later makes episodes for new meetings only.
+For an older one, use `--redo VIDEO_ID --audio`, which writes its story again too. Episodes already
+published stay on the site.
+
+Weekly roundups are off, and the log says `roundup: off`. With `--audio --roundups`, and two or more meetings
 done in the week, a roundup follows: a combined recap, its script, a written title (when one passes
 the check), a story built from the week's stories, and its episode on the desk. That run also tries
 earlier failed roundups again. Roundups that are already published stay on the site.

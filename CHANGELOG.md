@@ -4,6 +4,11 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+- Podcast audio is off. The weekly run writes and publishes the stories; `weekly run --audio` makes a
+  podcast episode of each meeting as well, as before. Episodes already on the site stay there, and
+  Publish on an episode still works. A meeting that is done gets no episode later when audio is turned on.
+  An old podcast failure no longer fails a run or shows as a problem. `--roundups` now needs `--audio`.
+- On Cloudflare, the address of an episode that was taken off goes to its story when that is on the site.
 - Weekly roundups are off. `weekly run --roundups` makes them, and tries failed ones again, as before.
   Published roundups stay on the site. An old failed roundup no longer fails a run or shows as a problem.
 - The weekly run transcribes a YouTube video on your machine by itself when it was posted 7 or more days

@@ -20,13 +20,14 @@ backups and recovery, and the [Technical guide](technical-guide.md) for how the 
 
 CivicCast Brief answers one question for a town: *what did my local government just do?*
 
-It reads a city's public meeting videos and documents and makes four things from each meeting:
+It reads a city's public meeting videos and documents and makes these from each meeting:
 
 - a **transcript** with times and, where the records allow, speaker names;
 - a **recap** where every claim quotes the meeting word for word, with the time it was said;
 - a **news story** where every paragraph, vote and quote links to its moment in the video or its
   page in the packet or minutes;
-- a **podcast episode** with two hosts, Pat and Alex, chapters and a transcript.
+- with `--audio` (off by default), a **podcast episode** with two hosts, Pat and Alex, chapters and a
+  transcript.
 
 It then builds a **city website** with the stories, an audio player, transcript pages, board,
 topic and monthly archive pages, search, a sitemap and a podcast feed. An example is live at
@@ -69,8 +70,8 @@ found and what to do about anything missing.
 3. **Add a city and check its sources.** Go to **Sources > Find a city's sources**. Search by
    city and state, select the matches, press **Add**, then choose **Check all sources**.
    **READ** shows the latest discovered meeting. **NOT READ** gives the reason to investigate.
-4. **Test one meeting.** Run **Test one meeting** in setup. Open the episode and article
-   under **Items**, and follow a citation from each. Each one says why it waits and what a check found.
+4. **Test one meeting.** Run **Test one meeting** in setup. Open the article
+   under **Items**, and follow a citation. It says why it waits and what a check found.
    Test items stay in review, and the test does not build or update a public site.
 5. **Confirm and schedule.** Review **Everything works**, then choose your website and
    schedule when you are ready. In the automatic weekly run, items that pass can publish.
@@ -277,7 +278,7 @@ The desk tries a failed update again after 30 minutes, up to three times, and ag
 restarts. Pressing any of these buttons also starts a new try.
 
 On a Cloudflare site, the old address of a page that was taken off goes to the home page until the
-item is published again. Without that rule, Cloudflare could show its old copy for up to a week.
+item is published again; an episode's goes to its story when that is on the site. Without that rule, Cloudflare could show its old copy for up to a week.
 
 Once the site without the episode is deployed, the desk also removes that episode's audio, chapters
 and transcript from where readers get them. It keeps its own copy, so publishing the episode again
@@ -404,10 +405,10 @@ are shown too.
   an original topic illustration.
 - Every paragraph, vote and quote links to the second in the meeting video where it was said,
   or to the page of the packet or minutes it came from. A run of pages gets one link.
-- Each meeting has an audio episode with chapters and a transcript, and a player with volume and
-  mute.
+- A meeting with an audio episode has chapters, a transcript, and a player with volume and mute. New
+  meetings get one only when the weekly run uses `--audio`.
 - Board, topic and monthly archive pages, search, a podcast page and a feed.
-- A page that does not exist shows "Page not found". On Cloudflare, the address of a page that was taken off leads to the home page.
+- A page that does not exist shows "Page not found". On Cloudflare, the address of a page that was taken off leads to the home page, or an episode's to its story.
 - Visits are counted with Cloudflare Web Analytics, which sets no cookies.
 
 ---
@@ -499,13 +500,13 @@ The flag groups, all read from `--help`:
 - **audio**: the script; `--engine` and `--fallback-engine` (`dia2`, `chatterbox`, `gemini`,
   `lfm3`, `fake`), `--out`, `--intro`, `--outro`, `--config`.
 - **site**: `build --episodes --out --base-url [--stills --publisher-db --left-out --allow-empty
-  --past-pages]`; `home [--cities] --out [--base-url --count-live]`; `live-check --cities FILE`.
+  --past-pages --episode-stories]`; `home [--cities] --out [--base-url --count-live]`; `live-check --cities FILE`.
 - **weekly run**: `--city`, `--work`, `--db`, `--days` (default 7), `--first`, `--last`,
   `--limit`, `--time-budget-hours` (default 6, 0 means no budget), `--diarize`, `--episodes`,
   `--media`, `--site-out`, `--base-url`,
   `--media-base-url`, `--audio-engine`, `--audio-fallback-engine`, `--voices`, `--worker`,
   `--redo VIDEO_ID` (repeatable), `--transcribe-youtube VIDEO_ID`, `--document-briefs`,
-  `--roundups` (off by default), `--review-only`.
+  `--audio` (off by default), `--roundups` (off by default, needs `--audio`), `--review-only`.
 - **station**: `serve --config station.json [--port]`; `deploy cloudflare --site --media
   --project --bucket --prefix --media-url [--account]`; `deploy folder --site --media --out
   --media-out`; `worker --station URL [--work] [--every] [--once]`.
@@ -622,8 +623,8 @@ few plain words, and an intro or sign-off with only the meeting's name, date, ho
 watch, may state no fact. Every other line must be proven or it is cut; an intro or sign-off that
 fails is replaced by a plain one. **Redraft** on the desk runs these same checks on its new story or
 script. The story does not wait for
-the script: when the script fails, the story goes out without audio and the next run tries the
-script again.
+the script: when the script fails, the story goes out without audio and the next run with
+`--audio` tries the script again.
 
 ### Voices
 
@@ -672,9 +673,10 @@ python -m civiccast_brief.weekly run --city cities/yourcity --work runs/weekly -
 
 It finds the meetings in the last `--days` days (7 by default; the live scripts use 14) and, for
 each new one: reads the packet and minutes into `documents.json`, fills the body's roster from
-the records, makes the transcript, speakers and recap, writes and checks the script, stages the
-episode, then writes and stages the story with the report-local-news skill. Weekly roundups are
-off; with `--roundups` and two or more meetings, one follows (a combined recap, script, checked
+the records, makes the transcript, speakers and recap, then writes and stages the story with the
+report-local-news skill. Podcasts are off; with `--audio` it also writes and checks the script and stages
+the episode, before the story. A meeting that is done stays done: turning `--audio` on later makes no
+episode for it. Weekly roundups are off; with `--audio --roundups` and two or more meetings, one follows (a combined recap, script, checked
 title, and a story built from the week's stories). Then it exports what is published, makes audio for new
 episodes, writes each published story as a stand-alone story file, assembles episodes, and builds
 the site. `weekly-state.json` records progress. Run the same command with the same date window
@@ -933,12 +935,12 @@ sequenceDiagram
     W->>W: fill the roster from the records
     W->>M: run the meeting (captions or local speech)
     M-->>W: transcript, speakers, recap
-    W->>S: write, check, then repair if needed
+    W->>S: with --audio: write, check, then repair if needed
     S-->>W: script.json
-    W->>D: stage the episode
+    W->>D: with --audio: stage the episode
     W->>A: write and stage the story,<br/>one Claude run at a time on this PC
     A-->>D: article item
-    W->>W: with --roundups: roundup when two or more meetings ran
+    W->>W: with --audio --roundups: roundup when two or more meetings ran
     W->>D: export published items
     W->>U: render each new episode's audio
     U-->>W: episode.mp3, chapters, VTT
