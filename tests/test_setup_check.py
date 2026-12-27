@@ -203,6 +203,7 @@ def test_run_checks_returns_every_row_in_order_without_calling_a_model(tmp_path)
         which=which_having(),
         get_json=refuse,
         read_saved=lambda target: None,
+        read_key=lambda environ: "",
         runner=refuse,
         environ={},
         runtime_root=tmp_path,
@@ -212,10 +213,25 @@ def test_run_checks_returns_every_row_in_order_without_calling_a_model(tmp_path)
         "ytdlp",
         "chrome",
         "ollama",
+        "commandcode",
         "claude",
         "claude_signin",
         "gemini",
         "lfm3",
     ]
-    assert checks[5].ok is None  # sign-in was not asked for
+    assert checks[6].ok is None  # sign-in was not asked for
+    assert checks[4].need == "optional"
     assert [c.need for c in checks].count("voice") == 2
+
+
+def test_commandcode_key_row_never_keeps_or_shows_the_key():
+    secret = "cc-not-a-real-key-0123456789"
+    found = setup_check.probe_commandcode(environ={}, read_key=lambda environ: secret)
+    assert found.ok is True and found.need == "optional" and found.fix == ""
+    missing = setup_check.probe_commandcode(environ={}, read_key=lambda environ: "")
+    assert missing.ok is False and missing.need == "optional"
+    assert "commandcode.key" in missing.fix
+    assert setup_check.models.COMMANDCODE_KEY_FILE_ENV in missing.fix
+    for check in (found, missing):
+        fields = f"{check.key} {check.label} {check.need} {check.detail} {check.fix}"
+        assert secret not in fields

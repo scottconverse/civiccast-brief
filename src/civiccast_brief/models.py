@@ -32,6 +32,7 @@ the shape ``meeting/pipeline.py`` takes. The receipt says provider, model and se
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -123,13 +124,21 @@ USAGE_LIMIT_RE: Final = re.compile(
     r"|out of usage credits"
     r"|add usage credits"
     r"|credits spent"
+    r"|credit balance is too low"
+    r"|insufficient credits"
     r"|payment required"
     r"|rate limit\s+(?:reached|exceeded)"
+    r"|too many requests"
     r"|429 Too Many Requests"
+    r"|\bapi\s+error\s*[:=]?\s*429\b"
+    r"|\brejected\s*\(429\)"
     r"|\bHTTP(?:\s+Error)?\s+429\b"
     r"|\bstatus\s*[:=]?\s*429\b"
+    r"|\bcode\s*[:=]?\s*429\b"
     r"|\bHTTP(?:\s+Error)?\s+402\b"
     r"|\bstatus\s*[:=]?\s*402\b"
+    r"|\bcode\s*[:=]?\s*402\b"
+    r"|\b402\s+(?:payment required|insufficient credits)\b"
     r"|quota exceeded",
     re.IGNORECASE,
 )
@@ -146,15 +155,18 @@ SIGNED_OUT_RE: Final = re.compile(
 )
 #: An HTTP 5xx error in the failure text.
 SERVER_ERROR_RE: Final = re.compile(
-    r"\b(?:http(?:\s+error)?|status(?:\s+code)?|server error|api error|error code)\s*[:=]?\s*5\d\d\b"
-    r"|\b5\d\d\s+(?:internal server error|bad gateway|service unavailable|gateway time-?out)\b"
-    r"|\b(?:internal server error|bad gateway|service unavailable|gateway time-?out)\b",
+    r"\b(?:http(?:\s+error)?|status(?:\s+code)?|server error|api error|upstream error"
+    r"|error code|code|error)\s*[:=]?\s*5\d\d\b"
+    r"|\b5\d\d\s+(?:internal server error|bad gateway|service unavailable|gateway time-?out"
+    r"|overloaded)\b"
+    r"|\b(?:internal server error|bad gateway|service unavailable|gateway time-?out"
+    r"|overloaded)\b",
     re.IGNORECASE,
 )
 #: A failure that says the server itself could not be reached.
 UNREACHABLE_RE: Final = re.compile(
-    r"unreachable|connection refused|connection reset|failed to connect|no connection could be made"
-    r"|fetch failed|econnrefused|not running",
+    r"unreachable|connection\s*refused|connection reset|connection\s*error|failed to connect"
+    r"|no connection could be made|fetch failed|econnrefused|connectionrefused|not running",
     re.IGNORECASE,
 )
 #: A failure that says the server timed out (the process timeouts are exceptions of their own).
@@ -165,11 +177,18 @@ RESET_RE: Final = re.compile(r"resets\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)", re.IG
 MAX_SKIP_S: Final = 6 * 3600
 #: How long a DeepSeek provider is skipped after a usage limit (Claude uses the reset time).
 DEEPSEEK_SKIP_S: Final = 15 * 60
+#: How long a provider that timed out is skipped before it is tried again.
+TIMEOUT_SKIP_S: Final = 30 * 60
+#: Retired Claude model names read as their replacement (haiku-5-5 stays).
+RETIRED_CLAUDE_MODELS: Final = {
+    "claude-opus-5-5": "claude-opus-5-6",
+    "claude-sonnet-5-5": "claude-sonnet-5-6",
+}
 
 #: When each provider may be tried again, as a ``time.time()`` stamp. No entry means "now".
 _skip_until: dict[str, float] = {}
-#: Providers that timed out once: they are skipped for the rest of this process.
-_timed_out: set[str] = set()
+#: Providers that timed out, and when they may be tried again.
+_timeout_until: dict[str, float] = {}
 
 Complete = Callable[[str], tuple[str, Any]]
 #: Runs one command with stdin text; returns (exit code, stdout, stderr). Tests pass a stand-in.
@@ -198,9 +217,24 @@ class BackupCutOff(ModelCallError, llm.ModelCutOff):
     for less does so whichever model answered."""
 
 
+class BadAnswer(ModelCallError, llm.BadAnswer):
+    """The call succeeded but its content was empty or unusable; do not step down."""
+
+
 class AllModelsOut(ModelCallError, llm.ModelUnreachable):
     """Every rung is out. It is still a ``ModelUnreachable`` so a caller never calls an empty
     meeting "incomplete" or holds a story as "unsupported" because no model answered."""
+
+    def __init__(self, message: str, failures: tuple[Any, ...] = ()) -> None:
+        super().__init__(message)
+        self.failures = tuple(failures)
+
+    @property
+    def all_timeout(self) -> bool:
+        """True when every rung was out because it timed out."""
+        return bool(self.failures) and all(
+            getattr(failure, "reason", "") == "timeout" for failure in self.failures
+        )
 
 
 class RungOut(ModelCallError):
@@ -291,15 +325,22 @@ class ModelSettings:
         }
 
 
+def normalize_model(model: str) -> str:
+    """A retired Claude 5.5 pick is read as its 5.6 replacement."""
+    cleaned = str(model).strip()
+    return RETIRED_CLAUDE_MODELS.get(cleaned, cleaned)
+
+
 def split_pick(pick: str) -> tuple[str, str]:
     """``"claude:claude-opus-5-6"`` -> ("claude", "claude-opus-5-6"). Refuses anything else."""
-    provider, sep, model = str(pick).strip().partition(":")
-    if not sep or provider not in PROVIDERS or not model.strip() or any(c.isspace() for c in model):
+    provider, sep, raw = str(pick).strip().partition(":")
+    model = raw.strip()
+    if not sep or provider not in PROVIDERS or not model or any(c.isspace() for c in raw):
         raise ModelSettingsError(
             f"{pick!r} is not a model pick; write provider:model, for example {CLAUDE!r} or "
             f"{DEEPSEEK!r} (providers: {', '.join(PROVIDERS)})"
         )
-    return provider, model
+    return provider, normalize_model(model)
 
 
 def parse_settings(data: Any) -> ModelSettings:
@@ -312,7 +353,8 @@ def parse_settings(data: Any) -> ModelSettings:
         if not isinstance(raw, dict):
             raise ModelSettingsError(f"task {task!r} must be an object")
         default = str(raw.get("default", DEEPSEEK))
-        split_pick(default)
+        default_provider, default_model = split_pick(default)
+        default = f"{default_provider}:{default_model}"
         bodies_raw = raw.get("bodies") or {}
         if not isinstance(bodies_raw, dict):
             raise ModelSettingsError(f'"bodies" of task {task!r} must be an object')
@@ -321,8 +363,8 @@ def parse_settings(data: Any) -> ModelSettings:
             name = " ".join(str(body).split())
             if not name:
                 raise ModelSettingsError(f"task {task!r} has a blank body name")
-            split_pick(str(pick))
-            bodies[name] = str(pick)
+            provider, model = split_pick(str(pick))
+            bodies[name] = f"{provider}:{model}"
         settings.tasks[task] = TaskPicks(default=default, bodies=bodies)
     return settings
 
@@ -413,7 +455,7 @@ def commandcode_key_file(environ: Mapping[str, str] | None = None) -> Path:
 def commandcode_key(environ: Mapping[str, str] | None = None) -> str:
     """The key read from its file at call time; "" when the file is missing or empty."""
     try:
-        text = commandcode_key_file(environ).read_text(encoding="utf-8")
+        text = commandcode_key_file(environ).read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return ""
     lines = text.splitlines()
@@ -473,42 +515,53 @@ def backup_reason(text: str | None) -> str:
 
 def out_reason_text(text: str | None) -> str:
     """Why failure text says its rung is out, or "". Never reads a successful answer."""
+    if not text:
+        return ""
     if is_usage_limit(text):
         return "usage_limit"
+    if TIMEOUT_RE.search(str(text)):
+        return "timeout"
     if is_signed_out(text):
         return "signed_out"
-    if text and SERVER_ERROR_RE.search(str(text)):
+    if SERVER_ERROR_RE.search(str(text)):
         return "server_error"
-    if text and TIMEOUT_RE.search(str(text)):
-        return "timeout"
-    if text and UNREACHABLE_RE.search(str(text)):
+    if UNREACHABLE_RE.search(str(text)):
         return "unreachable"
-    return ""
+    return "error"
+
+
+def _is_bad_answer(exc: BaseException) -> bool:
+    if isinstance(exc, (BadAnswer, llm.BadAnswer)):
+        return True
+    text = str(exc).lower()
+    return isinstance(exc, (ModelCallError, llm.ModelError)) and (
+        "empty answer" in text or "model answer was empty" in text
+    )
 
 
 def out_reason(exc: BaseException) -> str:
-    """Why an exception says its rung is out, or "" when it is a bad or cut-off answer."""
+    """Why an exception sends the step on, or "" for a cut-off or empty/bad answer."""
     if isinstance(exc, RungOut):
         return exc.reason
-    if isinstance(exc, (ModelCallTimeout, llm.ModelTimeout, TimeoutError)):
-        return "timeout"
     if isinstance(exc, llm.ModelCutOff):
         return ""
+    if _is_bad_answer(exc):
+        return ""
+    if isinstance(exc, (ModelCallTimeout, llm.ModelTimeout, TimeoutError)):
+        return "timeout"
     status = getattr(exc, "status", None)
     text = str(exc)
     if status in (429, 402) or is_usage_limit(text):
         return "usage_limit"
+    if TIMEOUT_RE.search(text):
+        return "timeout"
     if status in (401, 403) or is_signed_out(text):
         return "signed_out"
     if (isinstance(status, int) and 500 <= status <= 599) or SERVER_ERROR_RE.search(text):
         return "server_error"
-    if TIMEOUT_RE.search(text):
-        return "timeout"
-    if isinstance(exc, (llm.ModelUnreachable, ConnectionError)):
+    if isinstance(exc, (llm.ModelUnreachable, ConnectionError)) or UNREACHABLE_RE.search(text):
         return "unreachable"
-    if UNREACHABLE_RE.search(text):
-        return "unreachable"
-    return ""
+    return "error"
 
 
 def error_text(out: str, err: str) -> str:
@@ -569,15 +622,17 @@ def note_usage_limit(text: str, provider: str = "claude") -> None:
 
 
 def note_timeout(provider: str) -> None:
-    """A provider that timed out once is skipped for the rest of this process."""
-    _timed_out.add(provider)
+    """A provider that timed out is skipped for a while, then tried again."""
+    until = time.time() + TIMEOUT_SKIP_S
+    _timeout_until[provider] = max(_timeout_until.get(provider, 0.0), until)
 
 
 def skipped_reason(provider: str) -> str:
     """Why this provider is skipped right now, or "" when it may be tried."""
-    if provider in _timed_out:
+    now = time.time()
+    if now < _timeout_until.get(provider, 0.0):
         return "timeout"
-    if time.time() < _skip_until.get(provider, 0.0):
+    if now < _skip_until.get(provider, 0.0):
         return "usage_limit"
     return ""
 
@@ -590,7 +645,7 @@ def claude_skipped() -> bool:
 def reset_usage_limit() -> None:
     """Forget every skip window and timeout (tests and a new process)."""
     _skip_until.clear()
-    _timed_out.clear()
+    _timeout_until.clear()
 
 
 def log_fallback(
@@ -634,6 +689,8 @@ def _out_why(rung: Rung, reason: str) -> str:
         return f"{rung.provider} server unreachable"
     if reason == "server_error":
         return f"{rung.provider} server error"
+    if reason == "error":
+        return f"{rung.provider} call failed"
     return f"{rung.provider} is out ({reason})"
 
 
@@ -715,7 +772,7 @@ def run_rungs(
                 return value, rung, failures
         if index + 1 < len(rungs):
             log_fallback(reason, from_rung=rung, to_rung=rungs[index + 1])
-    raise AllModelsOut(_outage_message(failures))
+    raise AllModelsOut(_outage_message(failures), tuple(failures))
 
 
 def claude_command(model: str) -> list[str]:
@@ -772,15 +829,21 @@ def claude_complete(
         except ValueError as exc:
             failure = error_text(out, err)
             tail = (failure or out or err).strip()[-300:]
-            raise ModelCallError(f"claude -p exited {code} without JSON: {tail}") from exc
+            message = f"claude -p exited {code} without JSON: {tail}"
+            if code == 0 and out_reason_text(failure) == "error":
+                raise BadAnswer(message) from exc
+            raise ModelCallError(message) from exc
+        if not isinstance(data, dict):
+            raise ModelCallError(f"claude -p exited {code} without a result envelope")
         if code != 0 or data.get("is_error") or data.get("subtype") not in (None, "success"):
-            message = data.get("result") or data.get("subtype") or err.strip()[-300:]
-            if not message:
-                message = error_text(out, err).strip()[-300:]
-            raise ModelCallError(f"claude -p failed (exit {code}): {message}")
+            message = str(data.get("result") or data.get("subtype") or "").strip()
+            detail = "\n".join(part for part in (message, err.strip()) if part)
+            if not detail:
+                detail = error_text(out, err).strip()[-300:]
+            raise ModelCallError(f"claude -p failed (exit {code}): {detail[-500:]}")
         text = data.get("result")
         if not isinstance(text, str) or not text.strip():
-            raise ModelCallError("claude -p returned an empty answer")
+            raise BadAnswer("claude -p returned an empty answer")
         used = sorted((data.get("modelUsage") or {}).keys())
         detail = f"used={','.join(used)}" if used else ""
         if data.get("duration_ms") is not None:
@@ -863,7 +926,7 @@ def commandcode_chat(
         raise llm.ModelError(f"commandcode call failed: {reason}") from exc
     except TimeoutError as exc:
         raise llm.ModelTimeout(f"commandcode call timed out: {_redact(str(exc), token)}") from exc
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         message = _redact(str(exc), token)
         if llm._is_unreachable(exc):
             raise llm.ModelUnreachable(
@@ -874,12 +937,26 @@ def commandcode_chat(
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
-        raise ModelCallError(f"commandcode returned an unreadable answer: {exc}") from exc
+        raise BadAnswer(f"commandcode returned an unreadable answer: {exc}") from exc
     if isinstance(data, dict) and data.get("error"):
-        raise llm.ModelError("commandcode call failed: " + _redact(str(data["error"]), token))
+        error = data["error"]
+        message = _redact(str(error), token)
+        status: int | None = None
+        if isinstance(error, dict):
+            for name in ("code", "status"):
+                value = error.get(name)
+                if isinstance(value, int):
+                    status = value
+                    break
+                if isinstance(value, str) and value.strip().isdigit():
+                    status = int(value.strip())
+                    break
+        if status is not None:
+            raise llm.ModelHttpError(f"commandcode call failed: {message}", status)
+        raise llm.ModelError(f"commandcode call failed: {message}")
     choices = data.get("choices") if isinstance(data, dict) else None
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        raise ModelCallError("commandcode returned no answer")
+        raise BadAnswer("model answer was empty")
     choice = choices[0]
     finish = str(choice.get("finish_reason") or "none")
     message = choice.get("message")
@@ -894,7 +971,7 @@ def commandcode_chat(
     if finish == "length":
         raise llm.ModelCutOff("model answer hit the output cap")
     if not isinstance(content, str) or not content.strip():
-        raise ModelCallError("commandcode returned an empty answer")
+        raise BadAnswer("model answer was empty")
     return content, receipt
 
 
@@ -919,6 +996,8 @@ def commandcode_complete(
                 raise
             if isinstance(exc, RungOut):
                 raise RungOut(exc.reason, message) from exc
+            if isinstance(exc, llm.BadAnswer):
+                raise BadAnswer(message) from exc
             if isinstance(exc, llm.ModelHttpError):
                 raise llm.ModelHttpError(message, exc.status) from exc
             if isinstance(exc, llm.ModelCutOff):

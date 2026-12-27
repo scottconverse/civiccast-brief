@@ -70,11 +70,23 @@ def _roster_body(path: Path | None) -> str:
 
 
 def _writers(args: argparse.Namespace) -> tuple[str, Complete | None, Complete | None]:
-    """The recap and judge writers. ``--model`` is an Ollama model for both; without it a
-    ``--city`` run takes the city's picks (models.json) for the roster's body."""
-    if args.model or not args.city:
-        return args.model or llm.DEFAULT_MODEL, None, None
+    """The recap and judge writers. ``--model`` is an Ollama model tried first, then the rest of
+    the ladder; without it a ``--city`` run takes the city's picks (models.json) for the roster's
+    body, and a run without ``--city`` uses the ladder."""
     body = _roster_body(args.roster)
+    if args.model:
+        pick = f"ollama:{args.model}"
+        return (
+            args.model,
+            _logged(models.ladder_complete("recap", body, pick=pick)),
+            _logged(models.ladder_complete("judge", body, pick=pick)),
+        )
+    if not args.city:
+        return (
+            llm.DEFAULT_MODEL,
+            _logged(models.ladder_complete("recap", body)),
+            _logged(models.ladder_complete("judge", body)),
+        )
     settings = models.load_settings(args.city)
     picks = f"recap={settings.pick('recap', body)} judge={settings.pick('judge', body)}"
     return (
@@ -133,6 +145,10 @@ def _run(args: argparse.Namespace) -> int:
         # The next run keeps the windows that are done.
         print(f"run failed: {exc}", file=sys.stderr)
         return INCOMPLETE_RECAP_EXIT
+    except models.AllModelsOut as exc:
+        # A recap whose every rung timed out keeps exit 5, so a later run reuses finished windows.
+        print(f"run failed: {exc}", file=sys.stderr)
+        return INCOMPLETE_RECAP_EXIT if exc.all_timeout else 1
     except (
         capture_mod.CaptureError,
         granicus_mod.GranicusError,
@@ -214,8 +230,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_cmd.add_argument(
         "--model",
-        help="an Ollama model for the recap and the judge (default: the --city picks in "
-        f"models.json, or {llm.DEFAULT_MODEL})",
+        help="an Ollama model for the recap and the judge, tried first, then the rest of the "
+        f"ladder (default: the --city picks in models.json, or the ladder starting at {llm.DEFAULT_MODEL})",
     )
     run_cmd.add_argument(
         "--reuse-draft",

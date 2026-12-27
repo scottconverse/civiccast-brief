@@ -33,8 +33,8 @@ It keeps its window open for as long as the desk runs: closing that window stops
 
 ## Install
 
-`install.ps1` sets up everything below except Chrome, Ollama and the voice engine, for the
-signed-in user, with no administrator rights.
+`install.ps1` sets up everything below except Chrome, Ollama (the first writing rung) and the
+voice engine, for the signed-in user, with no administrator rights.
 
 Download and run the signed `CivicCastBrief-Setup-1.2.0.exe` from
 [the release](https://github.com/scottconverse/civiccast-brief/releases/tag/v1.2.0), then open
@@ -74,9 +74,9 @@ Brief, so nothing is installed for them. Add `-Diarize` for speaker diarization 
 | Python 3.12 and `uv` | everything | `uv sync` installs the project. |
 | `ffmpeg` on PATH | audio, Granicus audio | |
 | The `browser` extra (Playwright) | cities read in Chrome: Laserfiche WebLink and some city sites | `install.ps1` installs it. With a manual setup run `uv sync --extra browser`. Chrome itself must be installed. |
-| Ollama at `127.0.0.1:11434` with the writer model | recap, script | The default model is `deepseek-v4.1-flash:1214-cloud`. It runs in Ollama's cloud: sign in once with `ollama signin`, or its calls are refused. It is the first rung of the model ladder. Pass `--model` to use another. |
+| Ollama at `127.0.0.1:11434` with the writer model | first writing rung (recap, script) | The default model is `deepseek-v4.1-flash:1214-cloud`. It runs in Ollama's cloud: sign in once with `ollama signin`, or its calls are refused. It is the first rung of the model ladder; without it the ladder goes on to Command Code and Claude. Pass `--model` to try another model first. |
 | Command Code key file (optional) | the second DeepSeek rung | The key file is `%USERPROFILE%\.local\share\opencode\commandcode.key`, one line; `CIVICCAST_COMMANDCODE_KEY_FILE` can name another file. Without a key file that rung is skipped. |
-| Claude Code, signed in to a Claude subscription | the third rung and the weekly story (`article skill`) | The report-local-news skill runs the `claude` CLI, version 2.1.259 or later. `article skill --model` picks the CLI model or alias (default `claude-opus-5-6`). |
+| Claude Code, signed in to a Claude subscription | the third rung and the weekly story (`article skill`) | The report-local-news skill runs the `claude` CLI, version 2.1.259 or later. `article skill --model` picks the CLI model or alias, tried first, then the rest of the ladder (without it the ladder starts at Ollama). |
 | yt-dlp, installed by CivicCast Brief | YouTube capture | The installer sets it up. By hand, run `python -m civiccast_brief tools --test-video <URL>` once, with any public YouTube meeting video that has captions. It installs yt-dlp into `~/.civiccast-brief/record/runtimes/yt-dlp` and makes it active only after it fetches that video's captions. Not needed for a Granicus city. |
 | The `diarize` extra and cached pyannote model | `--diarize` only | Prepare the model cache from the Windows account that runs the weekly job. Without diarization the run can still name speakers from the roll call and records. See [Speaker model cache](../ops/README.md#speaker-model-cache). |
 | A voice engine | audio | Gemini TTS (a Google API key in `GEMINI_API_KEY` or Credential Manager `CivicCastBrief/gemini-api`), LFM3 through `llama-tts` on the PC, or Dia2 or Chatterbox on a separate Windows PC with an NVIDIA GPU, reached over ssh. The live weekly runs use Gemini first and LFM3 as the fallback; the plain `audio` command defaults to Dia2. Dia2 setup: [voice-bakeoff.md](voice-bakeoff.md#dia2-setup). |
@@ -287,12 +287,13 @@ this order:
 3. Claude: `claude-opus-5-6` for the story (tasks article and roundup) and every task of City
    Council; `claude-sonnet-5-6` for recap, judge and script of every other body.
 
-A rung is out when it has a usage limit or its credits are spent (429, 402 or the known
-phrases), is signed out (401 or 403), has no key, cannot be reached, answers with a 5xx, or times
-out; the step goes to the next rung. A cut-off answer or an empty or bad answer is not a missing
-rung and still fails as before. A rung out on a usage limit is skipped for a while (Claude until
-its reset time, at most 6 hours, or an hour when it names none; the DeepSeek providers for 15
-minutes), then tried again. A rung that timed out once is skipped for the rest of the process.
+A rung is out when its call fails for any reason: a usage limit or its credits are spent (429,
+402 or the known phrases), is signed out (401, 403 or the known phrases), has no key, cannot be
+reached or has another transport error, answers with any HTTP error status (including 404), or
+times out. The only things that do not go to the next rung are an answer cut off at the output cap
+and a call that succeeded with an empty or bad answer. A rung out on a usage limit is skipped for
+a while (Claude until its reset time, at most 6 hours, or an hour when it names none; the DeepSeek
+providers for 15 minutes), then tried again. A rung that timed out once is skipped for 30 minutes.
 Each step down logs one line with `fallback_from` and `reason`, and the receipt names the provider
 and model that really answered. After a sign-out, the next step tries Claude again; run
 `claude auth login` to sign back in. When every rung is out, the one error names each rung and its

@@ -104,21 +104,43 @@ def test_a_model_that_fails_leaves_the_dated_title_and_no_crash(
     def chat(prompt, **_options):
         raise failure("the model did not answer")
 
+    def claude(model, **_options):
+        def complete(_prompt):
+            raise failure("the model did not answer")
+
+        return complete
+
+    monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(tmp_path / "missing.key"))
     monkeypatch.setattr(llm, "chat", chat)
+    monkeypatch.setattr(models, "claude_complete", claude)
+    models.reset_usage_limit()
     recap = tmp_path / "recap.json"
     recap.write_text(json.dumps(recap_to_dict(RECAP)), encoding="utf-8")
     assert main(["title", "--recap", str(recap), "--model", "ollama:any-model"]) == 1
-    assert "title failed: the model did not answer" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "title failed:" in err and "the model did not answer" in err
     assert not (tmp_path / "title.json").exists()
+    models.reset_usage_limit()
 
 
 def test_article_write_reports_a_model_that_did_not_answer(tmp_path, monkeypatch, capsys) -> None:
     def chat(prompt, **_options):
         raise llm.ModelTimeout("the model did not answer")
 
+    def claude(model, **_options):
+        def complete(_prompt):
+            raise llm.ModelTimeout("the model did not answer")
+
+        return complete
+
+    monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(tmp_path / "missing.key"))
     monkeypatch.setattr(llm, "chat", chat)
+    monkeypatch.setattr(models, "claude_complete", claude)
+    models.reset_usage_limit()
     recap = tmp_path / "recap.json"
     recap.write_text(json.dumps(recap_to_dict(RECAP)), encoding="utf-8")
     argv = ["write", "--recap", str(recap), "--out", str(tmp_path / "article")]
     assert main([*argv, "--model", "ollama:any-model"]) == 1
-    assert "write failed: the model did not answer" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "write failed:" in err and "the model did not answer" in err
+    models.reset_usage_limit()

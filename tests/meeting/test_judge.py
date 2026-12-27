@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from civiccast_brief import models
 from civiccast_brief.meeting import judge as J
 from civiccast_brief.meeting.transcript import Segment
 from civiccast_brief.meeting.verify import TranscriptIndex
@@ -337,3 +338,19 @@ def test_code_veto_rejects_the_superior_false_completion_even_if_model_supports_
     assert [row.kept for row in judgments] == [False, False, True, True, True]
     assert judgments[0].reason == "the nearby transcript says the bid process is still pending"
     assert judgments[1].reason == "the quote asks whether the outcome happened"
+
+
+def test_all_models_out_ends_the_meeting_and_drops_no_claim():
+    calls = []
+
+    def complete(prompt):
+        calls.append(prompt)
+        raise models.AllModelsOut("no model answered: ollama:model reason=timeout")
+
+    claims = [
+        claim(n, "A motion was made to adopt the minutes.", "I move we adopt the minutes.")
+        for n in range(1, 4)
+    ]
+    with pytest.raises(models.AllModelsOut):
+        J.judge(claims, complete)
+    assert len(calls) == 1

@@ -55,7 +55,7 @@ single-city desk and opens on that city's **Items** page.
 
 Every model step tries a ladder: Ollama DeepSeek, then Command Code DeepSeek, then Claude (Opus 5.6
 for stories and City Council, Sonnet 5.6 for the rest). A rung that is out goes to the next; a
-usage limit skips a rung for a while and a timeout skips it for the rest of the process.
+usage limit skips a rung for a while and a timeout skips it for 30 minutes.
 
 The weekly run keeps to a time budget: `--time-budget-hours` (6 by default, `0` for none) stops it
 starting new meetings once that time has passed, and the meetings it does not reach wait for the
@@ -76,9 +76,9 @@ powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/sco
 It installs the program and the tools it runs, then says what is still missing (Chrome, Ollama).
 Then press Windows+R, enter `%LOCALAPPDATA%\CivicCastBrief\app\desk.cmd` (from your own copy of the
 code, double-click its `desk.cmd`), and follow [Set up a city](docs/set-up-a-city.md). You need Google Chrome; Ollama, signed in to an
-Ollama account, for the first writing model; optionally a Command Code key file for the second
+Ollama account, is the first writing rung; optionally a Command Code key file for the second
 DeepSeek rung; and Claude Code, signed in to a Claude subscription, for the last rung and the weekly
-story writer. The audio runs on Gemini TTS (a Google API key) or LFM3 through llama.cpp on
+story writer. The ladder tries the next rung when one is out. The audio runs on Gemini TTS (a Google API key) or LFM3 through llama.cpp on
 the PC; an NVIDIA GPU is needed only for the optional Dia2 and Chatterbox engines.
 
 ## Documentation

@@ -7,6 +7,7 @@ DeepSeek v4.1 flash, thinking at low effort, a 32000-token output cap.
 
 from __future__ import annotations
 
+import http.client
 import json
 import socket
 import time
@@ -27,6 +28,10 @@ TOTAL_TIMEOUT_S = 1800
 
 class ModelError(RuntimeError):
     """The model call failed or returned nothing usable."""
+
+
+class BadAnswer(ModelError):
+    """The call succeeded but its content was empty or unusable; not a missing rung."""
 
 
 class ModelCutOff(ModelError):
@@ -108,7 +113,7 @@ def read_stream(
     if receipt.done_reason == "length":
         raise ModelCutOff("model answer hit the output cap")
     if not text.strip():
-        raise ModelError("model answer was empty")
+        raise BadAnswer("model answer was empty")
     return text, receipt
 
 
@@ -158,7 +163,7 @@ def chat(
                 f"model server unreachable at {url} (ollama, model {model}): {exc.reason}"
             ) from exc
         raise _failed(exc) from exc
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         if _is_unreachable(exc):
             raise ModelUnreachable(
                 f"model server unreachable at {url} (ollama, model {model}): {exc}"

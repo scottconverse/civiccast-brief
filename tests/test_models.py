@@ -1,3 +1,4 @@
+import http.client
 import io
 import json
 import os
@@ -200,18 +201,28 @@ def test_claude_runs_on_stdin_without_api_keys(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "out,code,match",
+    "out,code,match,steps",
     [
-        ("not json", 1, "without JSON"),
-        (json.dumps({"is_error": True, "result": "bad request 400"}), 1, "bad request 400"),
-        (json.dumps({"subtype": "success", "result": "  "}), 0, "empty answer"),
+        ("not json", 1, "without JSON", True),
+        ("not json", 0, "without JSON", False),
+        (json.dumps({"is_error": True, "result": "bad request 400"}), 1, "bad request 400", True),
+        (json.dumps({"subtype": "success", "result": "  "}), 0, "empty answer", False),
     ],
 )
-def test_claude_failures_raise(tmp_path, out, code, match):
+def test_claude_failures_raise(tmp_path, out, code, match, steps):
     write_models(tmp_path, "judge", "claude:claude-opus-5-6")
-    complete = M.complete_for(tmp_path, "judge", "City Council", runner=FakeRunner(out, code))
+    seen = []
+
+    def chat(prompt, *, model):
+        seen.append(prompt)
+        raise llm.ModelUnreachable("down")
+
+    complete = M.complete_for(
+        tmp_path, "judge", "City Council", runner=FakeRunner(out, code), chat=chat
+    )
     with pytest.raises(M.ModelCallError, match=match):
         complete("p")
+    assert (len(seen) == 1) is steps
 
 
 def test_other_bodies_go_to_ollama_deepseek(tmp_path):
@@ -296,13 +307,32 @@ def test_is_usage_limit_leaves_other_failures_alone(text):
         (llm.ModelTimeout("model call timed out"), "timeout"),
         (M.ModelCallTimeout("claude did not finish in 30 minutes"), "timeout"),
         (llm.ModelCutOff("model answer hit the output cap"), ""),
-        (M.ModelCallError("claude -p returned an empty answer"), ""),
-        (M.ModelCallError("bad request 400"), ""),
+        (M.BadAnswer("claude -p returned an empty answer"), ""),
+        (llm.BadAnswer("model answer was empty"), ""),
+        (M.ModelCallError("bad request 400"), "error"),
+        (llm.ModelHttpError("HTTP 404 Not Found", 404), "error"),
+        (
+            llm.ModelError("request rejected (429) · too many requests"),
+            "usage_limit",
+        ),
+        (llm.ModelError('API Error: 429 {"type":"rate_limit"}'), "usage_limit"),
+        (llm.ModelError("402 Insufficient credits"), "usage_limit"),
+        (llm.ModelError("Credit balance is too low"), "usage_limit"),
+        (llm.ModelError("Repeated 529 Overloaded"), "server_error"),
+        (llm.ModelError("Connection error."), "unreachable"),
+        (llm.ModelError("(ConnectionRefused)"), "unreachable"),
+        (llm.ModelError("upstream error: 503"), "server_error"),
+        (http.client.IncompleteRead(b"abc"), "error"),
     ],
 )
 def test_out_reason_classifies_only_a_rung_that_is_out(exc, reason):
     assert M.out_reason(exc) == reason
-    assert M.out_reason_text(str(exc)) in ("", reason) if str(exc) else True
+
+
+def test_out_reason_text_returns_a_reason_or_error_for_failure_text():
+    assert M.out_reason_text("") == ""
+    assert M.out_reason_text("bad request 400") == "error"
+    assert M.out_reason_text("HTTP 404 Not Found") == "error"
 
 
 def test_a_429_millisecond_error_envelope_is_not_a_usage_limit(tmp_path):
@@ -321,9 +351,13 @@ def test_a_429_millisecond_error_envelope_is_not_a_usage_limit(tmp_path):
     complete = M.complete_for(
         tmp_path, "judge", "City Council", runner=runner, chat=deepseek_chat(seen)
     )
-    with pytest.raises(M.ModelCallError, match="bad request 400"):
-        complete("p")
-    assert seen == []
+    text, receipt = complete("p")
+    assert text == "deepseek text"
+    assert receipt.provider == "ollama"
+    assert "fallback_from=claude:claude-opus-5-6 reason=error" in receipt.detail
+    assert "reason=usage_limit" not in receipt.detail
+    assert seen == [("p", llm.DEFAULT_MODEL)]
+    assert not M.claude_skipped()
 
 
 def test_deepseek_child_env_points_at_ollama_and_leaves_environ_alone(monkeypatch):
@@ -764,7 +798,9 @@ def test_after_a_usage_limit_deepseek_skips_fifteen_minutes_then_tries_again(tmp
     assert ollama_seen == ["one", "three"]
 
 
-def test_a_timeout_skips_that_rung_for_the_rest_of_the_process(tmp_path, monkeypatch):
+def test_a_timeout_skips_that_rung_for_thirty_minutes_then_tries_again(tmp_path, monkeypatch):
+    now = 1_000_000.0
+    monkeypatch.setattr(M.time, "time", lambda: now)
     with_key(tmp_path, monkeypatch, "test-key")
     ollama_seen = []
     command_seen = []
@@ -782,6 +818,13 @@ def test_a_timeout_skips_that_rung_for_the_rest_of_the_process(tmp_path, monkeyp
     assert len(ollama_seen) == 1
     assert len(command_seen) == 2
     assert M.skipped_reason("ollama") == "timeout"
+    now += M.TIMEOUT_SKIP_S - 1
+    assert M.skipped_reason("ollama") == "timeout"
+    now += 2
+    assert M.skipped_reason("ollama") == ""
+    complete("three")
+    assert len(ollama_seen) == 2
+    assert len(command_seen) == 3
 
 
 def test_after_a_usage_limit_later_calls_skip_claude_until_reset(tmp_path):
@@ -876,3 +919,218 @@ def test_reset_deadline_just_reset_means_try_again_soon():
 def test_reset_deadline_caps_the_skip_window_at_six_hours():
     now = _local(2026, 12, 10, 10, 0)
     assert M._reset_deadline("resets 11:59pm", now=now) == now + 6 * 3600
+
+
+@pytest.mark.parametrize(
+    ("message", "reason"),
+    [
+        ("Request rejected (429) · Too many requests", "usage_limit"),
+        ('API Error: 429 {"type":"rate_limit"}', "usage_limit"),
+        ("402 Insufficient credits", "usage_limit"),
+        ("Credit balance is too low", "usage_limit"),
+        ("Repeated 529 Overloaded", "server_error"),
+        ("Connection error.", "unreachable"),
+        ("(ConnectionRefused)", "unreachable"),
+        ("upstream error: 503", "server_error"),
+        ("HTTP 404 Not Found", "error"),
+        ("bad request 400", "error"),
+    ],
+)
+def test_a_failed_call_steps_down_whatever_its_message(tmp_path, monkeypatch, message, reason):
+    with_key(tmp_path, monkeypatch, "test-key")
+    seen = []
+
+    def chat(prompt, *, model):
+        raise llm.ModelError(message)
+
+    complete = M.complete_for(
+        tmp_path,
+        "recap",
+        "Library Board",
+        chat=chat,
+        commandcode=commandcode_chat(seen),
+    )
+    answer, receipt = complete("p")
+    assert answer == "commandcode text"
+    assert receipt.provider == "commandcode"
+    assert f"fallback_from=ollama:deepseek-v4.1-flash:1214-cloud reason={reason}" in receipt.detail
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (
+            (
+                lambda request, timeout=None: (_ for _ in ()).throw(
+                    urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, io.BytesIO(b""))
+                )
+            ),
+            "error",
+        ),
+        (
+            (
+                lambda request, timeout=None: (_ for _ in ()).throw(
+                    http.client.IncompleteRead(b"abc")
+                )
+            ),
+            "error",
+        ),
+    ],
+)
+def test_commandcode_http_404_and_incompleteread_step_down(tmp_path, monkeypatch, error, reason):
+    with_key(tmp_path, monkeypatch, "test-key")
+    monkeypatch.setattr(M.urllib.request, "urlopen", error)
+
+    def chat(prompt, *, model):
+        raise llm.ModelUnreachable("down")
+
+    runner = FakeRunner(ok_json("the claude answer", "claude-opus-5-6"))
+    complete = M.complete_for(tmp_path, "recap", "Library Hall", chat=chat, runner=runner)
+    text, receipt = complete("p")
+    assert text == "the claude answer"
+    assert receipt.provider == "claude"
+    assert f"fallback_from=commandcode:{M.COMMANDCODE_MODEL} reason={reason}" in receipt.detail
+
+
+def test_ollama_incompleteread_steps_down(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
+    seen = []
+
+    def chat(prompt, *, model):
+        raise http.client.IncompleteRead(b"part")
+
+    complete = M.complete_for(
+        tmp_path, "recap", "Library Board", chat=chat, commandcode=commandcode_chat(seen)
+    )
+    text, receipt = complete("p")
+    assert text == "commandcode text"
+    assert "reason=error" in receipt.detail
+
+
+def test_a_200_body_with_an_error_object_steps_down_and_reads_its_status(tmp_path, monkeypatch):
+    _, key = with_key(tmp_path, monkeypatch, "secret-key")
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {"error": {"code": 429, "message": "you have reached your monthly usage limit"}}
+            ).encode("utf-8")
+
+    monkeypatch.setattr(M.urllib.request, "urlopen", lambda request, timeout=None: Response())
+
+    def chat(prompt, *, model):
+        raise llm.ModelUnreachable("down")
+
+    runner = FakeRunner(ok_json("claude answer", "claude-opus-5-6"))
+    complete = M.complete_for(tmp_path, "recap", "Library Board", chat=chat, runner=runner)
+    text, receipt = complete("p")
+    assert text == "claude answer"
+    assert f"fallback_from=commandcode:{M.COMMANDCODE_MODEL} reason=usage_limit" in receipt.detail
+    assert key not in receipt.line()
+    assert M.skipped_reason("commandcode") == "usage_limit"
+
+
+def test_a_stream_error_from_ollama_steps_down_to_commandcode(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
+    seen = []
+
+    def stream_chat(prompt, *, model):
+        raise llm.ModelError("upstream error: 503")
+
+    complete = M.complete_for(
+        tmp_path, "recap", "City Council", chat=stream_chat, commandcode=commandcode_chat(seen)
+    )
+    text, receipt = complete("p")
+    assert text == "commandcode text"
+    assert "reason=server_error" in receipt.detail
+
+
+def test_a_limit_message_only_on_stderr_steps_down_from_claude(tmp_path):
+    write_models(tmp_path, "recap", "claude:claude-opus-5-6")
+    runner = FakeRunner("", code=1, err=LIVE_LIMIT)
+    seen = []
+    complete = M.complete_for(
+        tmp_path, "recap", "City Council", runner=runner, chat=deepseek_chat(seen)
+    )
+    text, receipt = complete("p")
+    assert text == "deepseek text"
+    assert receipt.provider == "ollama"
+    assert "fallback_from=claude:claude-opus-5-6 reason=usage_limit" in receipt.detail
+    assert M.claude_skipped()
+
+
+def test_limit_words_in_a_successful_answer_are_never_judged(tmp_path):
+    write_models(tmp_path, "recap", "claude:claude-opus-5-6")
+    prose = "The fee is 429 Too Many Requests; credit balance is too low."
+    seen = []
+    complete = M.complete_for(
+        tmp_path,
+        "recap",
+        "City Council",
+        runner=FakeRunner(ok_json(prose)),
+        chat=deepseek_chat(seen),
+    )
+    text, receipt = complete("p")
+    assert text == prose
+    assert receipt.provider == "claude"
+    assert seen == []
+
+
+def test_an_empty_commandcode_answer_is_the_same_bad_answer_as_ollama(tmp_path, monkeypatch):
+    _, _key = with_key(tmp_path, monkeypatch, "secret-key")
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {"choices": [{"message": {"content": "  "}, "finish_reason": "stop"}]}
+            ).encode("utf-8")
+
+    monkeypatch.setattr(M.urllib.request, "urlopen", lambda request, timeout=None: Response())
+    with pytest.raises(M.BadAnswer) as caught:
+        M.commandcode_chat("PROMPT")
+    assert str(caught.value) == "model answer was empty"
+    assert M.out_reason(caught.value) == ""
+
+
+def test_a_commandcode_key_file_with_a_bom_works(tmp_path, monkeypatch):
+    path = tmp_path / "commandcode.key"
+    path.write_bytes(b"\xef\xbb\xbfbom-key-secret\n")
+    monkeypatch.setenv(M.COMMANDCODE_KEY_FILE_ENV, str(path))
+    assert M.commandcode_key() == "bom-key-secret"
+    env = M.commandcode_child_env()
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "bom-key-secret"
+
+
+def test_retired_claude_55_picks_are_read_as_56(tmp_path):
+    assert M.split_pick("claude:claude-opus-5-5") == ("claude", "claude-opus-5-6")
+    assert M.split_pick("claude:claude-sonnet-5-5") == ("claude", "claude-sonnet-5-6")
+    assert M.split_pick("claude:claude-haiku-5-5") == ("claude", "claude-haiku-5-5")
+    (tmp_path / "models.json").write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "tasks": {
+                    "recap": {
+                        "default": "claude:claude-sonnet-5-5",
+                        "bodies": {"City Council": "claude:claude-opus-5-5"},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = M.load_settings(tmp_path)
+    assert settings.pick("recap", "City Council") == "claude:claude-opus-5-6"
+    assert settings.configured_pick("recap", "Library Board") == "claude:claude-sonnet-5-6"

@@ -8,12 +8,14 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   (`commandcode:deepseek/deepseek-v4.1-flash`, key file under the user profile or
   `CIVICCAST_COMMANDCODE_KEY_FILE`), then Claude. Claude is `claude-opus-5-6` for the story
   (article, roundup) and City Council, and `claude-sonnet-5-6` for the rest. A rung that is out
-  (usage limit or credits spent, 401/403, no key, unreachable, 5xx, timeout) goes to the next; a
-  cut-off or empty answer still fails as before. A usage limit skips a rung for a while, and a
-  timeout skips it for the rest of the process. With no `models.json` the ladder is the pick; a pick
-  in the file is tried first then the rest of the ladder. The story agent uses the same ladder, and
-  the status page counts Command Code as DeepSeek. Ollama HTTP 429 bodies are kept so its usage
-  limit is recognized.
+  (any failed call: usage limit or credits spent, 401/403, no key, unreachable, any HTTP error
+  status, timeout) goes to the next; only a cut-off answer or a call that succeeded with an empty
+  or bad answer does not step down. A usage limit skips a rung for a while, and a timeout skips it
+  for 30 minutes. With no `models.json` the ladder is the pick; a pick in the file is tried first
+  then the rest of the ladder, and an explicit `--model` tries that model first then the rest. The
+  story agent uses the same ladder, and the status page counts Command Code as DeepSeek. Ollama
+  HTTP 429 bodies are kept so its usage limit is recognized. Command Code keys with a BOM work,
+  and retired Claude 5.5 picks are read as 5.6.
 - Podcast audio is off. The weekly run writes and publishes the stories; `weekly run --audio` makes a
   podcast episode of each meeting as well, as before. Episodes already on the site stay there, and
   Publish on an episode still works. A meeting that is done gets no episode later when audio is turned on.

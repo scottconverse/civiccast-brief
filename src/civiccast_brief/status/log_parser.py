@@ -47,6 +47,8 @@ _FALLBACK_MODEL = re.compile(
     r"\bmodel\s+([^\s,)]+)\s+fallback_from=(?:claude|ollama|commandcode):([^\s,)]+)",
     re.IGNORECASE,
 )
+_SKILL_RUN = re.compile(r"\bskill run\b", re.IGNORECASE)
+_SKILL_MODEL = re.compile(r"\bmodel(?:\s*=\s*|\s+)([^\s,)]+)")
 _FALLBACK_SECONDS = re.compile(r"\((\d+(?:\.\d+)?)s,")
 
 
@@ -264,6 +266,26 @@ def _fallback_provider(message: str, model: str) -> str:
 
 
 def _parse_fallback_call(message: str, at: datetime, source: str) -> ModelCall | None:
+    if _SKILL_RUN.search(message):
+        match = _SKILL_MODEL.search(message)
+        if match is None:
+            return None
+        model = match[1]
+        seconds_match = _FALLBACK_SECONDS.search(message)
+        seconds = float(seconds_match[1]) if seconds_match else 0.0
+        provider = _field(message, "provider").lower() or _fallback_provider(message, model)
+        fallback = "fallback_from=" in message.lower() or "fallback" in message.lower()
+        return ModelCall(
+            at=at,
+            provider=provider,
+            model=model,
+            task="article",
+            seconds=max(0.0, seconds),
+            tokens_in=0,
+            tokens_out=0,
+            fallback=fallback,
+            source=source,
+        )
     match = _FALLBACK_MODEL.search(message)
     if match is None:
         return None

@@ -589,12 +589,13 @@ Every model step tries a ladder: first Ollama DeepSeek (`deepseek-v4.1-flash:121
 `%USERPROFILE%\.local\share\opencode\commandcode.key` or the file named by
 `CIVICCAST_COMMANDCODE_KEY_FILE`), then Claude (`claude -p` on a Claude subscription): Opus 5.6
 for the story (article, roundup) and every task of City Council, Sonnet 5.6 for recap, judge and
-script of every other body. If a rung is out (usage limit or credits spent, 429 or 402, signed out
-or 401/403, no key, unreachable, 5xx or timeout), the step goes to the next; a cut-off or empty
-answer still fails as before. A rung out on a usage limit is skipped for a while (Claude until its
-reset time, at most 6 hours, or an hour; the DeepSeek providers for 15 minutes). A rung that timed
-out once is skipped for the rest of the process. When every rung is out, one error names each rung
-and its reason.
+script of every other body. If a rung is out (a failed call for any reason: usage limit or credits
+spent, 429 or 402, signed out or 401/403, no key, unreachable or another transport error, any HTTP
+error status including 404, or timeout), the step goes to the next; a cut-off answer or a call
+that succeeded with an empty or bad answer does not step down. A rung out on a usage limit is
+skipped for a while (Claude until its reset time, at most 6 hours, or an hour; the DeepSeek
+providers for 15 minutes). A rung that timed out is skipped for 30 minutes. When every rung is
+out, one error names each rung and its reason.
 
 A pick is `provider:model` (`ollama`, `commandcode` or `claude`). `claude:<model>` runs `claude -p`
 on a Claude subscription (signed in with `claude` or `claude setup-token`); the program removes any
@@ -604,8 +605,9 @@ Ollama's cloud; the meeting text goes there. The five tasks are `recap`, `judge`
 tried first, then the rest of the ladder.
 
 A meeting's story is written by the report-local-news skill, which runs the `claude` CLI in its
-own folder; `article skill --model` picks the CLI model or alias (default `claude-opus-5-6`). The
-skill uses the same ladder: the CLI at Ollama, the CLI at Command Code, then Claude. The Claude
+own folder; `article skill --model` picks the CLI model or alias, tried first, then the rest of the
+ladder (without it the ladder starts at Ollama). The skill uses the same ladder: the CLI at
+Ollama, the CLI at Command Code, then Claude. The Claude
 sign-in token goes only to the Claude run and the Command Code key only to the Command Code run.
 The writer can read and write only in that folder, runs the skill's check script and the commands
 the CLI counts as read-only (some describe the PC, such as `whoami` or `tasklist`; `git` is

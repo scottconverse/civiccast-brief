@@ -47,7 +47,7 @@ def run(
     fallback_runner=None,
     commandcode_runner=None,
     ollama_runner=None,
-    model="claude-opus-5-6",
+    model="",
 ):
     return skill.run_skill(
         folder=folder,
@@ -215,7 +215,8 @@ def test_all_out_names_every_rung_and_reason(tmp_path, monkeypatch):
     assert claude_calls == ["claude-opus-5-6"]
 
 
-def test_a_non_out_failure_does_not_run_the_next_rung(tmp_path):
+def test_a_failed_call_with_a_plain_message_steps_down_to_the_next_rung(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
     ollama_calls, command_calls, claude_calls = [], [], []
     result = run(
         tmp_path / "run",
@@ -224,12 +225,15 @@ def test_a_non_out_failure_does_not_run_the_next_rung(tmp_path):
         runner=writes_story(claude_calls),
     )
 
-    assert not result.ok
-    assert "bad request 400" in result.error
-    assert command_calls == [] and claude_calls == []
+    assert result.ok
+    assert result.provider == "commandcode"
+    assert result.fallback_reason == "error"
+    assert command_calls == [models.COMMANDCODE_MODEL]
+    assert claude_calls == []
 
 
-def test_a_429_millisecond_failure_does_not_run_the_next_rung(tmp_path):
+def test_a_429_millisecond_failure_steps_down_without_a_usage_skip(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
     out = json.dumps(
         {
             "type": "result",
@@ -239,28 +243,32 @@ def test_a_429_millisecond_failure_does_not_run_the_next_rung(tmp_path):
             "duration_ms": 429,
         }
     )
-    ollama_calls, command_calls, claude_calls = [], [], []
+    ollama_calls, command_calls = [], []
     result = run(
         tmp_path / "run",
         ollama_runner=returns_failure(ollama_calls, out),
         commandcode_runner=writes_story(command_calls),
-        runner=writes_story(claude_calls),
     )
 
-    assert not result.ok
-    assert "bad request 400" in result.error
-    assert command_calls == [] and claude_calls == []
+    assert result.ok
+    assert result.provider == "commandcode"
+    assert result.fallback_reason == "error"
+    assert command_calls == [models.COMMANDCODE_MODEL]
+    assert models.skipped_reason("ollama") == ""
 
 
 def test_a_deepseek_story_that_writes_no_story_keeps_its_reason(tmp_path, monkeypatch):
     with_key(tmp_path, monkeypatch, "test-key")
     ollama_calls, command_calls = [], []
+
+    def gave_up(prompt, folder, model, timeout_s):
+        command_calls.append(model)
+        return 0, json.dumps({"result": "deepseek gave up"}), ""
+
     result = run(
         tmp_path / "run",
         ollama_runner=returns_failure(ollama_calls, failure_envelope()),
-        commandcode_runner=returns_failure(
-            command_calls, json.dumps({"result": "deepseek gave up"})
-        ),
+        commandcode_runner=gave_up,
     )
 
     assert not result.ok
@@ -299,3 +307,76 @@ def test_a_seen_usage_limit_skips_ollama_on_the_next_agent_run(tmp_path, monkeyp
     assert command_calls == [models.COMMANDCODE_MODEL]
     assert result.provider == "commandcode"
     assert result.fallback_reason == "usage_limit"
+
+
+@pytest.mark.parametrize(
+    ("code", "out"),
+    [
+        (1, OK_ENVELOPE),
+        (0, failure_envelope(LIVE_LIMIT)),
+    ],
+)
+def test_a_failed_cli_call_that_left_a_story_deletes_it_and_steps_down(
+    tmp_path, monkeypatch, code, out
+):
+    with_key(tmp_path, monkeypatch, "test-key")
+    ollama_calls, command_calls = [], []
+
+    def partial(prompt, folder, model, timeout_s):
+        ollama_calls.append(model)
+        (folder / "story.txt").write_text("a partial story", encoding="utf-8")
+        return code, out, ""
+
+    def good(prompt, folder, model, timeout_s):
+        command_calls.append(model)
+        assert not (folder / "story.txt").exists()
+        (folder / "story.txt").write_text(STORY, encoding="utf-8")
+        return 0, OK_ENVELOPE, ""
+
+    result = run(
+        tmp_path / "run",
+        ollama_runner=partial,
+        commandcode_runner=good,
+    )
+
+    assert result.ok and result.story is not None
+    assert result.story.headline == "The council adopts the fire code"
+    assert ollama_calls == [llm.DEFAULT_MODEL]
+    assert command_calls == [models.COMMANDCODE_MODEL]
+    assert result.provider == "commandcode"
+    assert result.fallback_reason in ("usage_limit", "error")
+
+
+def test_an_explicit_model_is_tried_first_then_the_rest_of_the_ladder(tmp_path):
+    ollama_calls, command_calls, claude_calls = [], [], []
+    result = run(
+        tmp_path / "run",
+        model="claude-opus-5-5",
+        ollama_runner=writes_story(ollama_calls),
+        commandcode_runner=writes_story(command_calls),
+        runner=writes_story(claude_calls),
+    )
+
+    assert result.ok and result.story is not None
+    assert ollama_calls == [] and command_calls == []
+    assert claude_calls == ["claude-opus-5-6"]
+    assert (result.provider, result.model) == ("claude", "claude-opus-5-6")
+
+
+def test_an_explicit_model_that_fails_goes_to_the_rest_of_the_ladder(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
+    ollama_calls, command_calls, claude_calls = [], [], []
+    result = run(
+        tmp_path / "run",
+        model="claude-opus-5-6",
+        runner=returns_failure(claude_calls, failure_envelope("bad request 400")),
+        ollama_runner=writes_story(ollama_calls),
+        commandcode_runner=writes_story(command_calls),
+    )
+
+    assert result.ok and result.story is not None
+    assert claude_calls == ["claude-opus-5-6"]
+    assert ollama_calls == [llm.DEFAULT_MODEL]
+    assert command_calls == []
+    assert result.provider == "ollama"
+    assert result.fallback_reason == "error"

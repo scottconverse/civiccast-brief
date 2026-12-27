@@ -20,7 +20,7 @@ Supported entry points include city setup and checks.
 
 Use [Set up a city](set-up-a-city.md) for the desk Find page and model picks.
 
-A bounded weekly run uses `--time-budget-hours` with default 6 and `0` for none. The run stops starting new meetings after the budget and leaves unreached meetings for the next run. On one PC weekly runs take turns for Claude. Every model step tries a ladder: Ollama DeepSeek, then Command Code DeepSeek, then Claude (Opus 5.6 for stories and City Council, Sonnet 5.6 for the rest). If a rung is out it goes to the next; a usage limit skips a rung for a while and a timeout for the rest of the process. With `models.json`, a pick in the file is tried first, then the rest of the ladder.
+A bounded weekly run uses `--time-budget-hours` with default 6 and `0` for none. The run stops starting new meetings after the budget and leaves unreached meetings for the next run. On one PC weekly runs take turns for Claude. Every model step tries a ladder: Ollama DeepSeek, then Command Code DeepSeek, then Claude (Opus 5.6 for stories and City Council, Sonnet 5.6 for the rest). If a rung is out it goes to the next; a usage limit skips a rung for a while and a timeout skips it for 30 minutes. With `models.json`, a pick in the file is tried first, then the rest of the ladder. An explicit `--model` tries that model first, then the rest of the ladder.
 
 `python -m civiccast_brief.weekly run --city cities/yourcity --work runs/weekly --db desk.db --first 2026-12-01 --last 2026-12-01 --transcribe-youtube ABCDEFGHIJK --review-only`
 

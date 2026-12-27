@@ -96,13 +96,7 @@ LENGTH_NOTE = (
 
 def _complete(args: argparse.Namespace, body: str, task: str = "article") -> Callable[[str], str]:
     if args.model:
-        provider, model = models.split_pick(args.model)
-        if provider == "claude":
-            inner = models.claude_complete(model, task=task, body=body)
-        elif provider == "commandcode":
-            inner = models.commandcode_complete(model, task=task, body=body)
-        else:
-            inner = models.ollama_complete(model, task=task, body=body)
+        inner = models.ladder_complete(task, body, pick=args.model)
     else:
         inner = models.complete_for(args.city, task, body)
 
@@ -1289,7 +1283,10 @@ def main(argv: list[str] | None = None) -> int:
     skill_write.add_argument("--work", type=Path, help="the skill run folder")
     skill_write.add_argument("--today", help="today's date, as the desk says it")
     skill_write.add_argument(
-        "--model", default=None, help="the claude CLI model or alias (default: claude-opus-5-6)"
+        "--model",
+        default=None,
+        help="the claude CLI model or alias, tried first, then the rest of the ladder "
+        "(default: the ladder starting at Ollama)",
     )
     skill_write.add_argument(
         "--brief",

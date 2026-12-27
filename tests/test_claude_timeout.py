@@ -197,3 +197,37 @@ def test_the_meeting_step_asks_to_keep_the_finished_windows_after_a_hang(monkeyp
     monkeypatch.setattr(meeting_cli, "run", hung)
     argv = ["run", "video", "--out", str(tmp_path)]
     assert meeting_cli.main(argv) == meeting_cli.INCOMPLETE_RECAP_EXIT
+
+
+def test_an_all_timeout_recap_still_asks_to_keep_the_finished_windows(monkeypatch, tmp_path):
+    from civiccast_brief import models as M
+
+    failures = (
+        M.RungFailure(M.Rung("ollama", "m"), "timeout", "timed out"),
+        M.RungFailure(M.Rung("commandcode", "m"), "timeout", "timed out"),
+        M.RungFailure(M.Rung("claude", "m"), "timeout", "timed out"),
+    )
+
+    def timed_out(*args, **kwargs):
+        raise M.AllModelsOut("no model answered", failures)
+
+    monkeypatch.setattr(meeting_cli, "run", timed_out)
+    argv = ["run", "video", "--out", str(tmp_path)]
+    assert meeting_cli.main(argv) == meeting_cli.INCOMPLETE_RECAP_EXIT
+
+
+def test_all_models_out_that_is_not_all_timeout_fails_the_run(monkeypatch, tmp_path):
+    from civiccast_brief import models as M
+
+    failures = (
+        M.RungFailure(M.Rung("ollama", "m"), "usage_limit", "limit"),
+        M.RungFailure(M.Rung("commandcode", "m"), "no_key", "no key"),
+        M.RungFailure(M.Rung("claude", "m"), "signed_out", "signed out"),
+    )
+
+    def out(*args, **kwargs):
+        raise M.AllModelsOut("no model answered", failures)
+
+    monkeypatch.setattr(meeting_cli, "run", out)
+    argv = ["run", "video", "--out", str(tmp_path)]
+    assert meeting_cli.main(argv) == 1

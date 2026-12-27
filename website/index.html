@@ -265,7 +265,7 @@
         <div class="arch-scroll">
         <svg viewBox="0 0 1100 420" role="img" aria-labelledby="arch-t arch-d">
           <title id="arch-t">CivicCast Brief architecture</title>
-          <desc id="arch-d">Public records (meeting video and captions, agenda, packet and minutes, member lists) feed the weekly run. The weekly run makes a transcript with speakers, a recap, and a story and podcast script, using a writing model through claude -p or Ollama. Code and a separate model check test each line, and items go to the editor desk. Published items get audio from Gemini TTS or a local voice engine, a static site and feed, and are deployed to Cloudflare Pages and R2 or any folder, where readers and podcast apps reach them.</desc>
+          <desc id="arch-d">Public records (meeting video and captions, agenda, packet and minutes, member lists) feed the weekly run. The weekly run makes a transcript with speakers, a recap, and a story and podcast script, using the writing model ladder: Ollama, then Command Code, then claude -p. Code and a separate model check test each line, and items go to the editor desk. Published items get audio from Gemini TTS or a local voice engine, a static site and feed, and are deployed to Cloudflare Pages and R2 or any folder, where readers and podcast apps reach them.</desc>
           <defs>
             <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
             <marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-k" d="M0 0L10 5L0 10z"/></marker>
@@ -362,7 +362,7 @@
           <b>You need</b>
           <ul>
             <li>Windows 11 and Google Chrome</li>
-            <li>Ollama, signed in to an Ollama account, for the first writing model and the model check, which run in Ollama's cloud</li>
+            <li>Ollama, signed in to an Ollama account, for the first writing rung; the ladder uses Command Code or Claude if it is not available</li>
             <li>Optionally a Command Code key file, for the second DeepSeek rung</li>
             <li>Claude Code, signed in to a Claude subscription, version 2.1.259 or later, for the last rung, the weekly stories and City Council</li>
             <li>A Gemini API key, or the local LFM3 model, for audio; Gemini sends the script to Google</li>

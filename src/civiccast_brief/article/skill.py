@@ -926,6 +926,19 @@ def _failure_reason(out: str, err: str) -> str:
         return (err or out).strip()[-300:]
 
 
+def _call_failed(code: int, out: str) -> bool:
+    """Whether the CLI call itself failed: a non-zero exit or an error envelope."""
+    if code != 0:
+        return True
+    try:
+        envelope = json.loads(out)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(envelope, dict):
+        return False
+    return bool(envelope.get("is_error")) or envelope.get("subtype") not in (None, "success")
+
+
 def _lay_out(directory: Path, folder: Path) -> None:
     """Put the skill's own files in the run folder, in place of an earlier run's."""
     scripts = folder / "scripts"
@@ -1030,17 +1043,15 @@ def run_skill(
     try:
         pick = (
             models.load_settings(city).configured_pick("article", body)
-            if city is not None
+            if city is not None and not model
             else None
         )
     except models.ModelSettingsError as exc:
         return SkillRun(False, folder, error=f"the model picks could not be read: {exc}")
-    rungs = models.ladder("article", body, pick)
     if model:
-        rungs = tuple(
-            models.Rung(rung.provider, model if rung.provider == "claude" else rung.model)
-            for rung in rungs
-        )
+        rungs = models.ladder("article", body, f"claude:{models.normalize_model(model)}")
+    else:
+        rungs = models.ladder("article", body, pick)
     started = time.monotonic()
 
     def attempt(rung: models.Rung) -> _AgentAttempt:
@@ -1053,12 +1064,14 @@ def run_skill(
                 detail = models._redact(str(exc), models.commandcode_key())
                 raise models.RungOut(reason, detail) from exc
             raise
+        if _call_failed(code, out):
+            story_path.unlink(missing_ok=True)
+            failure = error_text(out, err)
+            reason = models.out_reason_text(failure) or "error"
+            detail = models._redact(failure or f"the CLI exited {code}", models.commandcode_key())
+            raise models.RungOut(reason, detail)
         if _story_written(story_path):
             return _AgentAttempt(code, out, err)
-        failure = error_text(out, err)
-        reason = models.out_reason_text(failure)
-        if reason:
-            raise models.RungOut(reason, models._redact(failure, models.commandcode_key()))
         failure_reason = models._redact(_failure_reason(out, err), models.commandcode_key())
         return _AgentAttempt(code, out, err, failure_reason)
 
