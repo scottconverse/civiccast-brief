@@ -103,20 +103,44 @@ def _rules(out: Path) -> list[str]:
     return file.read_text("utf-8").splitlines() if file.is_file() else []
 
 
-def test_a_page_the_site_no_longer_has_goes_to_the_home_page(tmp_path: Path) -> None:
+def test_a_page_the_site_no_longer_has_goes_to_the_story_or_the_home_page(tmp_path: Path) -> None:
     episodes = _episodes(tmp_path)
     out = tmp_path / "site"
     here = ["/episodes/2026-10-20-example-council/", f"/stories/{STORY_ID}/", "/boards/"]
     # The episode was killed; the story of the same meeting is still on the site.
-    past = [f"/episodes/{STORY_ID}/", "/boards/old/", *here]
-    build_site(episodes, out, BASE_URL, now=NOW, past_pages=past)
+    killed = [f"/episodes/{STORY_ID}/", f"/episodes/{STORY_ID}/transcript/"]
+    past = [*killed, "/episodes/renamed/", "/episodes/no-story/", "/boards/old/", *here]
+    renamed = {"renamed": STORY_ID, "no-story": "a-story-not-on-the-site"}
+    build_site(episodes, out, BASE_URL, now=NOW, past_pages=past, story_of=renamed)
     assert _rules(out) == [
-        f"/episodes/{STORY_ID}/ / 302",
+        f"/episodes/{STORY_ID}/ /stories/{STORY_ID}/ 302",
+        f"/episodes/{STORY_ID}/transcript/ /stories/{STORY_ID}/ 302",
+        f"/episodes/renamed/ /stories/{STORY_ID}/ 302",
+        "/episodes/no-story/ / 302",
         "/boards/old/ / 302",
     ]
     assert (out / "stories" / STORY_ID / "index.html").is_file()
     build_site(episodes, out, BASE_URL, now=NOW, past_pages=here)
     assert _rules(out) == []
+
+
+def test_an_episode_and_its_story_never_forward_to_each_other(tmp_path: Path) -> None:
+    """The episode is killed and comes back: one build has only one of the two rules."""
+    name = "2026-10-20-example-council"
+    episodes = _episodes(tmp_path, story_id=name)
+    out = tmp_path / "site"
+    past = [f"/episodes/{name}/", f"/stories/{name}/"]
+    file = episodes / f"ep-{name}.json"
+    episode = file.read_text("utf-8")
+    there = [f"/stories/{name}/ /episodes/{name}/ 301"]
+    for text, rules in (
+        (episode, there),
+        ("", [f"/episodes/{name}/ /stories/{name}/ 302"]),
+        (episode, there),
+    ):
+        file.write_text(text, "utf-8") if text else file.unlink()
+        build_site(episodes, out, BASE_URL, now=NOW, past_pages=past)
+        assert _rules(out) == rules
 
 
 def test_a_past_page_of_a_site_under_a_path_goes_to_that_site_s_home(tmp_path: Path) -> None:

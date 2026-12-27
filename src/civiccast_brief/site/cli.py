@@ -63,7 +63,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--past-pages",
         type=Path,
         help='JSON list of the paths of the pages the site ever had ("/episodes/<id>/"), the most '
-        "wanted rule first; one that is not in this build redirects to the home page",
+        "wanted rule first; one that is not in this build redirects to the home page, or an "
+        "episode's to its story",
+    )
+    build.add_argument(
+        "--episode-stories",
+        type=Path,
+        help="JSON object: the story id for each episode id that is not the same",
     )
     home = commands.add_parser("home", help="write the civiccastbrief.org home page")
     home.add_argument(
@@ -135,6 +141,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             publisher_db=args.publisher_db,
             allow_empty=args.allow_empty,
             past_pages=json.loads(args.past_pages.read_text("utf-8")) if args.past_pages else (),
+            story_of=json.loads(args.episode_stories.read_text("utf-8"))
+            if args.episode_stories
+            else None,
         )
     except InputError as exc:
         if isinstance(exc, NoPageLeft):
