@@ -166,6 +166,7 @@ def stage(
                 script=script_content,
                 passed=passed,
                 report=note,
+                story_hash=source.story_hash,
             )
     elif redo and db.is_file() and _item_exists(db, meeting_id, "episode"):
         with ReviewStore(db) as store:
@@ -180,6 +181,7 @@ def stage(
                 recap=recap_content,
                 script=script_content,
                 auto_publish=auto_publish,
+                story_hash=source.story_hash,
             )
     else:
         item = stage_item(
@@ -195,6 +197,7 @@ def stage(
             recap=recap_content,
             script=script_content,
             auto_publish=auto_publish,
+            story_hash=source.story_hash,
         )
     if require_published and item.status != "published":
         raise EpisodeError(f"episode {item.id} ({meeting_id}) needs script repair:\n{note}")

@@ -167,7 +167,10 @@ class City:
         if argv[0] == "names":
             return 0
         item = json.loads(
-            (Path(argv[argv.index("--item") + 1]) / "item.json").read_text(encoding="utf-8")
+            (
+                Path(argv[argv.index("--article" if argv[0] == "story" else "--item") + 1])
+                / "item.json"
+            ).read_text(encoding="utf-8")
         )
         if item["meeting_id"] in self.broken:
             return 1
@@ -914,3 +917,110 @@ def test_a_takedown_counts_as_done_only_after_a_deploy_that_worked(city):
     city.wrangler.fail = set()
     assert city.publish() == 0
     assert not withdrawing()
+
+
+# ----- An episode whose script was made from the story ------------------------------------------
+
+
+@pytest.fixture
+def story(city):
+    """The council's published story, which the script of its episode was made from."""
+    item = city.store.add_item(
+        kind="article",
+        meeting_id="council",
+        title="council",
+        meeting_date="2026-12-01",
+        article={"headline": "Trees", "sections": [{"paragraphs": [{"text": "a", "cites": []}]}]},
+        checks_passed=True,
+        auto_publish=True,
+    )
+    _made_from(city, item)
+    return item
+
+
+def _made_from(city, item) -> None:
+    city.store.replace_staged(
+        "council", kind="episode", passed=True, report="", script="[S1] hi\n",
+        story_hash=item.content_hash,
+    )  # fmt: skip
+
+
+def _story_becomes(city, item, how: str) -> None:
+    if how == "edited":
+        article = {**item.article, "headline": "More trees"}
+        city.store.update_content(item.id, article=article, republish=True, site=ALWAYS)
+    elif how == "in review":
+        city.store.update_content(item.id, article={**item.article, "headline": "More trees"})
+    else:
+        city.press(how, item)
+
+
+def _council_page(city) -> bool:
+    return (city.site.episodes / "2026-12-01-longmont-council.json").is_file()
+
+
+def _no_alarm(city) -> None:
+    from civiccast_brief.review import plain
+    from civiccast_brief.weekly import on_site
+
+    site = on_site.read(W.State(city.work / W.STATE_NAME).data, city.logs)
+    for item_id, change in city.store.site_changes().items():
+        line = plain.site_line(change, city.store.get_item(item_id), site, going="")
+        assert line is None or line.state != "failed", line
+
+
+def test_an_episode_leaves_the_site_with_its_killed_story(city, story):
+    assert city.publish() == 0
+    assert _council_page(city) and city.keys() <= set(city.wrangler.media)
+    _story_becomes(city, story, "kill")
+    assert city.publish() == 0
+    assert not _council_page(city)
+    assert not city.keys() & set(city.wrangler.media)
+    city.press("publish")  # pressing Publish on the episode does not bring it back, or fail
+    assert city.publish() == 0
+    assert not _council_page(city)
+    assert city.change()[:2] == ("on", "done")
+    _no_alarm(city)
+
+
+@pytest.mark.parametrize("how", ["hold", "in review", "edited"])
+def test_an_episode_on_the_site_stays_when_its_story_waits_or_was_edited(city, story, how):
+    assert city.publish() == 0
+    _story_becomes(city, story, how)
+    # A new script of the old story: it would be built and voiced without the gate.
+    city.store.replace_staged(
+        "council", kind="episode", passed=True, report="", script="[S1] hello\n",
+        story_hash=story.content_hash,
+    )  # fmt: skip
+    city.press("publish")
+    before = (city.site.episodes / "2026-12-01-longmont-council.json").read_bytes()
+    city.said.clear()
+    assert city.publish() == 0
+    assert (city.site.episodes / "2026-12-01-longmont-council.json").read_bytes() == before
+    assert city.audio_starts == []
+    [said] = [line for line in city.said if line.startswith("council: its story")]
+    assert ("--redo council --audio" in said) == (how == "edited")
+    assert city.change()[1] == "done"
+    _no_alarm(city)
+
+
+@pytest.mark.parametrize("how", ["kill", "hold", "in review", "edited"])
+def test_an_episode_whose_story_changed_first_is_neither_voiced_nor_built(city, story, how):
+    shutil.rmtree(city.work / "council" / "audio")
+    _story_becomes(city, story, how)
+    city.press("publish")
+    assert city.publish() == 0
+    assert city.audio_starts == [] and not _council_page(city)
+    _no_alarm(city)
+    # Made again from the story there now, it goes on.
+    if how == "edited":
+        _made_from(city, city.store.get_item(story.id))
+        assert city.publish() == 0
+        assert _council_page(city)
+
+
+def test_an_episode_made_from_a_recap_does_not_follow_the_story(city, story):
+    city.store.replace_staged("council", kind="episode", passed=True, report="", script="[S1] hi\n")
+    _story_becomes(city, story, "edited")
+    assert city.publish() == 0
+    assert _council_page(city)

@@ -570,3 +570,31 @@ def test_an_export_drops_the_evidence_of_an_earlier_text(published, tmp_path) ->
         [item] = store.list_items()
     _write_item(saved.parent.parent, saved.parent.name, item)
     assert not saved.exists() and not saved.with_name("story-check.json").exists()
+
+
+@pytest.mark.parametrize("killed", [False, True])
+def test_a_story_draft_whose_script_file_is_gone_is_never_redrafted_from_the_recap(
+    work, tmp_path, killed
+):
+    """A failed rewrite after a story edit leaves no script.json in the run folder."""
+    db = tmp_path / "desk.db"
+    story_item = stage_story(db, tmp_path)
+    item = desk.stage_item(
+        *(db,), kind="episode", meeting_id=RECAP.video_id, title="t", meeting_date="2026-10-20",
+        body="City Council", checks_passed=True, recap="R", script="[S1] Old.\n",
+        story_hash="the story before the edit",
+    )  # fmt: skip
+    new = {"text": "A speaker asked the council to keep the pool open.", "claim_ids": ["p01-1"]}
+    answer = json.dumps({"speaker": "S1", **new})
+    prompts, complete_for = stand_in([answer, answer])
+    writer = desk_writer(work, complete_for=complete_for, db=db)
+    store = ReviewStore(db)
+    if killed:
+        store.kill(story_item.id)
+        with pytest.raises(ReviewError, match="killed"):
+            desk.redraft(store, item.id, "Shorter.", writer)
+        assert prompts == []
+        return
+    desk.redraft(store, item.id, "Shorter.", writer)
+    assert "Sunset pool" in prompts[0][2] and "8513" not in prompts[0][2]
+    assert store.script_story(item.id) == store.get_item(story_item.id).content_hash

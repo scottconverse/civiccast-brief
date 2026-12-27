@@ -33,7 +33,7 @@ from civiccast_brief.article.writer import (
     write_article,
 )
 from civiccast_brief.meeting import transcript as transcript_mod
-from civiccast_brief.review.store import DeskItem, ReviewError
+from civiccast_brief.review.store import DeskItem, ReviewError, ReviewStore
 from civiccast_brief.script.checker import states_a_fact
 from civiccast_brief.script.recap import Recap, load_recap, recap_to_dict
 from civiccast_brief.script.spoken import (
@@ -138,12 +138,9 @@ def desk_writer(
 def _script_source(
     work: Path, folder: Path, recap: Recap, item: DeskItem, db: Path | None
 ) -> Recap:
-    """The facts a new script may use: the desk's story when the run's script was written from it,
-    else the recap."""
-    try:
-        if not from_a_story(load_script(folder / "script.json")):
-            return recap
-    except (OSError, ValueError):
+    """The facts a new script may use: the desk's story when the draft was written from one, else
+    the recap. The desk knows it also when a failed rewrite left no script in the folder."""
+    if not _made_from_a_story(folder, item, db):
         return recap
     # A redo may have made the story in a later folder than the episode.
     story_folder, _ = find_folder(work, replace(item, kind="article"))
@@ -151,6 +148,17 @@ def _script_source(
         return load_story(recap, story_folder / "article.json", db)
     except StoryError as exc:
         raise ReviewError(str(exc)) from exc
+
+
+def _made_from_a_story(folder: Path, item: DeskItem, db: Path | None) -> bool:
+    if db is not None and Path(db).is_file():
+        with ReviewStore(db) as store:
+            if store.script_story(item.id):
+                return True
+    try:
+        return from_a_story(load_script(folder / "script.json"))
+    except (OSError, ValueError):
+        return False
 
 
 def _story_parts(records: Records, draft: _Draft) -> list[tuple[ground.Block, tuple[int, ...]]]:
@@ -246,6 +254,7 @@ def _script(check: SpokenCheck, item: DeskItem, note: str, pick: CompleteFor):
         raise ReviewError("the new script states no fact from the meeting; nothing was changed")
     return {
         "script": render_txt(lines),
+        "story_hash": recap.story_hash,
         "checks_passed": report.passed,
         "checks_note": report.render(),
     }

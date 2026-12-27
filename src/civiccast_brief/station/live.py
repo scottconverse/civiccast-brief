@@ -308,6 +308,8 @@ def _problem(
         return ""
     if text == item.content_hash:
         return ""
+    if item.kind == "episode" and item.meeting_id in state.data.get("not_built", []):
+        return ""  # its story is killed, waits or was changed; the output says which
     return _line_about(item, report) or "it was left out of the site"
 
 

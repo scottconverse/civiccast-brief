@@ -83,6 +83,7 @@ from civiccast_brief.review.store import (
     ReviewStore,
     first_failure,
     is_untouched_automatic_stage,
+    published_by_person,
 )
 from civiccast_brief.script.cli import UNCHECKED_EXIT
 from civiccast_brief.script.spoken import MEETINGS_NAME
@@ -143,6 +144,7 @@ PUBLISH_KEYS = (
     "story_from",
     "stories_from",
     "media_off",
+    "not_built",
     "handed_over",
     "handed_items",
     "on_site",
@@ -642,6 +644,15 @@ EPISODE_STORIES_NAME = "episode-stories.json"
 NO_FACTS_LINE = "NOTE: the recap has no facts from the meeting; the story is from the record alone"
 #: Said of a meeting that is done with no podcast, because its story is not published.
 NO_PODCAST_LINE = "NOTE: no podcast: the story is {} on the desk, not published"
+#: Why a published episode made from a story is not built.
+STORY_KILLED_LINE = "its story is killed on the desk, so the episode is not on the site"
+STORY_WAITS_LINE = (
+    "its story is {} on the desk, so the episode is not built; one on the site stays as it is"
+)
+STORY_CHANGED_LINE = (
+    "its story was changed after the podcast was made, so the episode is not built; one on the "
+    "site stays as it is. weekly run --redo {} --audio makes a new one"
+)
 #: In a meeting's folder while its saved script waits to be checked: what was tried by then.
 SCRIPT_WAITS = "script-unchecked.txt"
 WRITTEN, REWRITTEN = "written", "rewritten"
@@ -764,7 +775,7 @@ def _failed_stage(item: DeskItem, settings: Settings) -> bool:
         return False
     with ReviewStore(settings.db) as store:
         return is_untouched_automatic_stage(
-            [(entry.action, entry.note) for entry in store.history(item.id)]
+            [(entry.action, entry.note) for entry in store.history(item.id)], item.kind
         )
 
 
@@ -790,17 +801,22 @@ def _stage_episode(
     script_json: Path,
     body: str = "",
     story: Path | None = None,
+    story_hash: str = "",
 ) -> None:
     prior = _on_desk(settings, folder, "episode")
     redo = bool(settings.redo)
-    if prior is not None and not redo and not _failed_stage(prior, settings):
+    # An episode a stopped run staged from the story before an edit is not this one.
+    old = story is not None and prior is not None and _of_old_story(settings, prior, story_hash)
+    if prior is not None and not redo and not old and not _failed_stage(prior, settings):
         return
     roster = _sitting_roster(settings.city, body, folder)
     roster_arg = ["--roster", str(roster)] if roster is not None else []
     story_arg = ["--story", str(story)] if story is not None else []
     # A failed draft of another script (one made from the recap, or from the story before an edit)
     # is replaced: a recheck takes only the same text.
-    other = story is not None and prior is not None and not _same_script(prior, script_json)
+    other = old or (
+        story is not None and prior is not None and not _same_script(prior, script_json)
+    )
     retry = ["--recheck"] if prior is not None and not redo and not other else []
     replacing = ["--redo"] if redo or other else []
     _call(
@@ -823,24 +839,45 @@ def _stage_episode(
     )
 
 
+def _of_old_story(settings: Settings, episode: DeskItem, story_hash: str) -> bool:
+    """Whether the run staged this episode from another text of the story and nobody touched it
+    since. One a person changed, published or stopped is theirs: ``publish`` does not build it."""
+    with ReviewStore(settings.db) as store:
+        made_from = store.script_story(episode.id)
+        actions = {entry.action for entry in store.history(episode.id)}
+    return (
+        made_from not in ("", story_hash)
+        and actions <= {"staged", "rechecked", "redone", "published"}
+        and not published_by_person(episode.published_by)
+    )
+
+
 def _same_script(item: DeskItem, script_json: Path) -> bool:
     return item.script == render_txt(load_script(script_json))
+
+
+def _no_podcast(story: DeskItem | None) -> list[str]:
+    """Why this story gets no podcast, or nothing for a published one: a person decides about it,
+    or decided against it."""
+    if story is not None and story.status == "published":
+        return []
+    return [NO_PODCAST_LINE.format("missing" if story is None else story.status)]
 
 
 def _podcast(
     steps: Steps, settings: Settings, folder: Path, entry: dict[str, Any], failures: list[str]
 ) -> None:
     """Write the script from the meeting's story as it is on the desk now, and stage the episode.
-    A story that is not published gets none: a person decides about it, or decided against it."""
+    A story that is not published gets none."""
     done: list[str] = entry["done"]
     entry.pop("no_podcast", None)
     if "episode" in done:
         return
     story = _on_desk(settings, folder, "article")
-    if story is None or story.status != "published":
-        status = "missing" if story is None else story.status
-        entry["no_podcast"] = [NO_PODCAST_LINE.format(status)]
+    if why := _no_podcast(story):
+        entry["no_podcast"] = why
         return
+    assert story is not None
     if entry.get("script_story") != story.content_hash:
         # No script yet, or one of another text: an earlier version's made from the recap, or one
         # from before an editor changed the story.
@@ -852,6 +889,9 @@ def _podcast(
     story_json = folder / "article.json"
 
     def script() -> None:
+        # Audio here speaks a script of an earlier try, whose episode was published already.
+        if (folder / "audio").is_dir():
+            shutil.rmtree(folder / "audio")
         # The meeting's own roster lets a bare first name in the claims print in full.
         txt, js = _script(steps, settings, folder, entry["body"], story_json)
         entry.update(script_txt=str(txt), script_json=str(js))
@@ -860,8 +900,8 @@ def _podcast(
         now = _on_desk(settings, folder, "article")
         if now is None or (now.status, now.content_hash) != ("published", entry["script_story"]):
             raise StepFailed("the story was changed on the desk after its script was written")
-        script_json = Path(entry["script_json"])
-        _stage_episode(steps, settings, folder, script_json, entry["body"], story_json)
+        script_json, made_from = Path(entry["script_json"]), entry["script_story"]
+        _stage_episode(steps, settings, folder, script_json, entry["body"], story_json, made_from)
 
     _try_step(done, "script", script, failures)
     if "script" in done:
@@ -1163,6 +1203,10 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
             done.append("article")
         if not settings.audio:
             entry["no_facts"] = [NO_FACTS_LINE]
+            return
+        if why := _no_podcast(_on_desk(settings, folder, "article")):
+            # There will be no podcast to wait for, so the recap need not run again.
+            entry.update(no_facts=[NO_FACTS_LINE], no_podcast=why)
             return
         raise StepFailed(
             "the recap has no facts from the meeting; no podcast yet, recap retried next run"
@@ -2184,6 +2228,36 @@ def _keep_built(
     return log + _rebase_media(built_file, site.media, site.media_base_url)
 
 
+def _story_gate(
+    settings: Settings, items: list[tuple[Path, dict[str, Any]]]
+) -> tuple[frozenset[str], dict[str, str]]:
+    """The published episodes whose own story is killed, and why each other one is not built now:
+    its story waits for a person, or is not the text its script was made from. A script made from
+    a recap (a roundup's, or an older one) has no story to compare."""
+    killed: set[str] = set()
+    waits: dict[str, str] = {}
+    if not Path(settings.db).is_file():
+        return frozenset(), waits
+    with ReviewStore(settings.db) as store:
+        for _path, meta in items:
+            meeting_id = str(meta.get("meeting_id"))
+            episode = store.item_for(meeting_id, "episode")
+            if meta.get("kind") != "episode" or episode is None:
+                continue
+            made_from = store.script_story(episode.id)
+            if not made_from:
+                continue
+            story = store.item_for(meeting_id, "article")
+            status = "missing" if story is None else story.status
+            if status == "killed":
+                killed.add(meeting_id)
+            elif story is None or status != "published":
+                waits[meeting_id] = STORY_WAITS_LINE.format(status)
+            elif story.content_hash != made_from:
+                waits[meeting_id] = STORY_CHANGED_LINE.format(meeting_id)
+    return frozenset(killed), waits
+
+
 def publish(
     steps: Steps, settings: Settings, state: State, published: str
 ) -> list[tuple[str, bool]]:
@@ -2202,6 +2276,16 @@ def publish(
     elif export_code:
         raise StepFailed("review export failed")
     items = _exported(exported)
+    killed, waits = _story_gate(settings, items)
+    # An episode goes with its story: it leaves the site as one killed itself does.
+    items = [
+        (path, meta)
+        for path, meta in items
+        if meta.get("kind") != "episode" or str(meta.get("meeting_id")) not in killed
+    ]
+    log += [(f"{meeting_id}: {STORY_KILLED_LINE}", False) for meeting_id in sorted(killed)]
+    #: Published episodes that are not built on purpose, so the desk does not call them missing.
+    state.data["not_built"] = sorted({*killed, *waits})
     published_stories = [
         (path, meta)
         for path, meta in items
@@ -2257,7 +2341,7 @@ def publish(
         state,
         items,
         keep_media=settings.media_after_deploy,
-        withdrawn=settings.withdrawn,
+        withdrawn=settings.withdrawn | killed,
     )
     log += _drop_unpublished_stories(site, state, set(stories))
     # The city's voices, when the run was given a voices.json: they fill in engine flags not
@@ -2277,6 +2361,13 @@ def publish(
         if meta.get("kind") != "episode":
             continue
         built_file = site.episodes / f"{built.get(meeting_id)}.json"
+        if meeting_id in waits:
+            log.append((f"{meeting_id}: {waits[meeting_id]}", False))
+            if built_file.is_file():
+                log += _keep_built(
+                    steps, site, built_file, episode_runs.get(meeting_id), meeting_id
+                )
+            continue
         same_text = (
             meeting_id in built
             and built_from.get(meeting_id) == meta.get("content_hash")

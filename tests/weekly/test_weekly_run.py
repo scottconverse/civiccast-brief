@@ -13,6 +13,7 @@ import pytest
 
 from civiccast_brief.meeting.capture import CAPTIONS_NOT_YET_REASON
 from civiccast_brief.review.store import ReviewStore
+from civiccast_brief.script.writer import load_script, render_txt
 from civiccast_brief.sources import MeetingCorrection
 from civiccast_brief.weekly.find import NO_VIDEO, Agenda, Found
 from civiccast_brief.weekly.run import (
@@ -3246,3 +3247,105 @@ def test_an_old_failed_episode_is_replaced_and_a_killed_one_is_left(tmp_path, ki
     else:
         [stage] = stages
         assert "--redo" in stage and "--recheck" not in stage
+
+
+class EpisodeOnDesk(Fake):
+    """Stages the episode on the real desk, as the real step does. ``after`` ends the run there."""
+
+    def __init__(self, passed=True, after=None, **kw):
+        super().__init__(**kw)
+        self.passed, self.after = passed, after
+
+    def episode(self, argv):
+        if argv[0] != "stage" or "--story" not in argv:
+            return super().episode(argv)
+        self.calls.append(("episode", list(argv)))
+        script = render_txt(load_script(Path(_opt(argv, "--script"))))
+        with ReviewStore(_opt(argv, "--db")) as store:
+            made = {
+                "script": script,
+                "story_hash": store.item_for(COUNCIL_MEETING.video, "article").content_hash,
+            }
+            key = COUNCIL_MEETING.video
+            if "--recheck" in argv:
+                store.recheck_staged(key, kind="episode", passed=self.passed, report="r", **made)
+            elif "--redo" in argv:
+                store.replace_staged(key, kind="episode", passed=self.passed, report="r", **made)
+            else:
+                store.add_item(
+                    meeting_id=key, title="t", meeting_date="2026-11-03",
+                    checks_passed=self.passed, auto_publish=True, **made,
+                )  # fmt: skip
+        if self.after:
+            raise RuntimeError(self.after)
+        return 0 if self.passed else 1
+
+
+def _episode_and_story(settings):
+    """The desk's episode, the story its script was made from, and the story there now."""
+    with ReviewStore(settings.db) as store:
+        episode = store.item_for(COUNCIL_MEETING.video, "episode")
+        story = store.item_for(COUNCIL_MEETING.video, "article")
+        return episode, store.script_story(episode.id), story.content_hash
+
+
+def test_a_run_stopped_after_staging_makes_the_episode_again_when_the_story_was_edited(tmp_path):
+    settings = _settings(tmp_path)
+    stopped = EpisodeOnDesk(after="the run stopped here")
+    assert run_week(settings, [COUNCIL_MEETING], LAST, stopped.steps()).failed == 1
+    [entry] = _saved(settings)["meetings"].values()
+    audio = Path(entry["folder"]) / "audio"
+    audio.mkdir()  # the desk published the episode meanwhile
+    _edit_story(settings, "Edited")
+    _, made_from, story = _episode_and_story(settings)
+    assert made_from != story
+
+    rerun = EpisodeOnDesk()
+    assert run_week(settings, [COUNCIL_MEETING], LAST, rerun.steps()).failed == 0
+    assert _podcast(rerun) == [("script", "write"), ("episode", "stage")]
+    episode, made_from, story = _episode_and_story(settings)
+    assert (episode.status, made_from) == ("published", story)
+    assert not audio.exists()  # it speaks the old script
+
+
+@pytest.mark.parametrize("press", ["hold", "kill"])
+def test_an_episode_a_person_stopped_is_not_made_again_after_a_story_edit(tmp_path, press):
+    settings = _settings(tmp_path)
+    stopped = EpisodeOnDesk(after="the run stopped here")
+    run_week(settings, [COUNCIL_MEETING], LAST, stopped.steps())
+    _edit_story(settings, "Edited")
+    with ReviewStore(settings.db) as store:
+        getattr(store, press)(store.item_for(COUNCIL_MEETING.video, "episode").id)
+    before, _, _ = _episode_and_story(settings)
+    rerun = EpisodeOnDesk()
+    assert run_week(settings, [COUNCIL_MEETING], LAST, rerun.steps()).failed == 0
+    assert ("episode", "stage") not in rerun.names()
+    assert _episode_and_story(settings)[0] == before
+
+
+def test_a_failed_draft_whose_replacement_failed_too_is_tried_again_and_not_called_done(tmp_path):
+    settings = _settings(tmp_path)
+    for text in ("First", "Edited"):  # the edit makes the second run replace the draft
+        failing = EpisodeOnDesk(passed=False)
+        assert run_week(settings, [COUNCIL_MEETING], LAST, failing.steps()).failed == 1, text
+        _edit_story(settings, "Edited")
+    assert "--redo" in failing.calls[-1][1]
+    rerun = EpisodeOnDesk()
+    assert run_week(settings, [COUNCIL_MEETING], LAST, rerun.steps()).failed == 0
+    assert "--recheck" in rerun.calls[-1][1]
+    assert _episode_and_story(settings)[0].status == "published"
+
+
+@pytest.mark.parametrize("stop", ["hold", "kill"])
+def test_a_stopped_story_ends_the_retries_of_a_recap_with_no_facts(tmp_path, stop):
+    settings = _settings(tmp_path)
+    assert run_week(settings, [COUNCIL_MEETING], LAST, Fake(claims=0).steps()).failed == 1
+    with ReviewStore(settings.db) as store:
+        getattr(store, stop)(store.item_for(COUNCIL_MEETING.video, "article").id)
+    report = run_week(settings, [COUNCIL_MEETING], LAST, Fake(claims=0).steps())
+    assert report.failed == 0, report.lines
+    status = {"hold": "held", "kill": "killed"}[stop]
+    assert any(NO_PODCAST_LINE.format(status) in line for line in report.lines)
+    rerun = Fake(claims=0)
+    assert run_week(settings, [COUNCIL_MEETING], LAST, rerun.steps()).failed == 0
+    assert rerun.calls == []
