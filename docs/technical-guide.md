@@ -32,7 +32,7 @@ After the code checks, a separate model check reads every printed line of a stor
 
 A story with a fault is written once more with the exact faults named. What still fails is cut, and what is left is read again. A fault in the headline, the line under it or the first paragraph holds the story. When the model does not answer, the item is "could not be checked", and a later run tries again. `script write`, `script check` and `script repair` exit 4 in that case. The code is in `article/ground.py` and the `script` package.
 
-With `--story article.json`, `script write`, `check` and `repair` use the finished story as the only source of facts, not the recap's claims (`script/story.py`). The script tells that one story at its length or shorter. A line that states no news from the story fails, except the intro, the sign-off, a question the next line answers and at most two short reactions. `repair` cuts such lines and adds none. Give `episode stage` the same `--story`. Without the option, and for a roundup, the recap's claims are the source.
+With `--story article.json`, `script write`, `check` and `repair` use the finished story as the only source of facts, not the recap's claims (`script/story.py`). The script tells that one story at its length or shorter. A line that states no news from the story fails, except the intro, the sign-off, a question the next line answers and at most two short reactions. A line that gives someone's word without saying whose it is fails too. `repair` cuts such lines and adds none. A story that did not pass its checks is refused, and with `--db` also one the desk held or killed. Give `episode stage` the same `--story`. Without the option, and for a roundup, the recap's claims are the source.
 
 ## From a desk press to the site
 

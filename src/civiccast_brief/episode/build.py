@@ -143,7 +143,7 @@ def stage(
         roster = recorded[0] if recorded else None
     else:
         roster = load_roster(roster_path)
-    source = load_story(recap, story) if story else recap
+    source = load_story(recap, story, db) if story else recap
     report = check_script(source, script, roster=roster)
     passed, note = report.passed, report.render()
     # An episode that tells nothing about the meeting waits for the editor.

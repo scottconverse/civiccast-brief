@@ -1303,20 +1303,25 @@ def _check_structure(
 
 
 _DROPPABLE = frozenset(
-    {"uncited", "number", "name", "digits", "unknown_claim", "tally", "padding", "show_talk"}
+    {"uncited", "number", "name", "digits", "unknown_claim", "tally"}
+    | {"padding", "show_talk", "attribution"}
 )
 
-#: A host speaking of themselves. In a line that cites the story only the story's own "I" may stand.
-_SELF_RE = re.compile(r"(?<!-)\bI\b(?!-)|\b(?:[Mm][ey]|[Mm]yself)\b")
-#: In a line that cites nothing, the other host and the listener are no news either.
-_HOSTS_RE = re.compile(r"\b(?:we|us|our|ours|you|your|yours|let's)\b", re.IGNORECASE)
-#: Work on the show. The first group is never news unless the cited story part has the word; the
-#: rest can be ("a bus line"), so they count only where no part is cited.
-_SHOW_WORK_RE = re.compile(r"\b(script|pacing|chapter)", re.IGNORECASE)
-_SHOW_WORDS_RE = re.compile(
-    r"\b(script|pac(?:e|ing)\b|chapter|paus(?:e|es|ing)\b|lines?\b|notes?\b|ready\b|draft|wording\b)",
+#: The hosts speaking of themselves or to each other. Only words of the cited story may stand.
+_HOSTS_RE = re.compile(
+    r"(?<!-)\bI\b(?!-)|\b(?:[Mm][ey]|[Mm]yself|[Ww]e|[Uu]s|[Oo]urs?|[Ll]et's|Pat|Alex|[Tt]hanks)\b"
+    r"|\b(?:[Gg]ood|[Gg]reat) (?:question|point)\b"
+)
+#: "You can comment until May" is news with a story part cited, and talk to the other host without.
+_YOU_RE = re.compile(r"\byou\b", re.IGNORECASE)
+_YOURS_RE = re.compile(r"\byours?\b", re.IGNORECASE)
+#: Work on the show. A question may ask which bus lines change or whether the money is ready.
+_SHOW_WORK_RE = re.compile(
+    r"\b(?:script|pac(?:e|ing)\b|chapter|paus(?:e|es|ing)\b|notes?\b|draft|wording\b"
+    r"|(?:this|the|last|final|next) line\b)",
     re.IGNORECASE,
 )
+_SHOW_WORDS_RE = re.compile(rf"{_SHOW_WORK_RE.pattern}|\b(?:lines?|ready)\b", re.IGNORECASE)
 MAX_REACTION_WORDS = 5
 
 
@@ -1327,23 +1332,67 @@ def _telling(text: str) -> set[str]:
     return {word[:4] for word in words - _COMMON_OPENERS - NUMBER_WORDS} | number_atoms(text)
 
 
-def _show_talk(text: str, source: str, *, cited: bool) -> str:
-    """The word that makes a line talk about the hosts or the show, or ""."""
-    patterns = (_SELF_RE, _SHOW_WORK_RE) if cited else (_SELF_RE, _HOSTS_RE, _SHOW_WORDS_RE)
-    text, source = _normalise(text), _normalise(source)
+def _show_talk(text: str, source: str, *, cited: bool, asks: bool) -> str:
+    """The words that make a line talk about the hosts or the show, or "". Words the cited story
+    part has too ("a pause on permits") are news."""
+    patterns = [_HOSTS_RE, _SHOW_WORK_RE if asks else _SHOW_WORDS_RE]
+    if not cited:
+        patterns += [_YOU_RE] if asks else [_YOU_RE, _YOURS_RE]
+    source = _normalise(source).lower()
     for pattern in patterns:
-        held = {match.group(0).lower() for match in pattern.finditer(source)}
-        for match in pattern.finditer(text):
-            if match.group(0).lower() not in held:
+        for match in pattern.finditer(_normalise(text)):
+            word = match.group(0).lower()
+            held = rf"\b{re.escape(word)}\b"
+            if pattern is patterns[1]:
+                # "pause" is held by the story's "paused", "lines" by its "line".
+                held = rf"\b{word.split()[-1].removesuffix('ing').removesuffix('s')}"
+            if not re.search(held, source):
                 return match.group(0)
     return ""
+
+
+#: A sentence that gives someone's word or opinion, not a plain fact.
+_SAYS_RE = re.compile(
+    r"\b(?:said|says|told|argued|warned|worried|hoped|urged|suggested|complained|claimed|believes?"
+    r"|believed|thinks|thought)\b",
+    re.IGNORECASE,
+)
+#: What shows that a spoken line gives someone's word. Wide, so that a rewording passes.
+_CREDITED_RE = re.compile(
+    rf"{_SAYS_RE.pattern}|\b(?:according to|say|saying|tells?|tell(?:ing)?|argu(?:es?|ing)"
+    r"|warn(?:s|ing)?|worr(?:y|ies)|fears?|feared|hop(?:es?|ing)|urg(?:es|ing)|suggest(?:s|ing)"
+    r"|think|feels?|felt|wants?|wanted|wish(?:es|ed)|ask(?:s|ed|ing)?|call(?:s|ed) (?:it|for|the)"
+    r"|propos(?:es|ed|ing)|describ(?:es|ed)|explain(?:s|ed)|add(?:s|ed)|noted|mention(?:s|ed)"
+    r"|report(?:s|ed)|recommend(?:s|ed)|expect(?:s|ed)|agree[sd]|disagree[sd]|object(?:s|ed)"
+    r"|oppos(?:es|ed)|push(?:es|ed)|point(?:s|ed) (?:out|to)|rais(?:es|ed)|view|opinion|words)\b",
+    re.IGNORECASE,
+)
+
+
+def _uncredited(place: int, lines: list[ScriptLine], cited: list[str]) -> bool:
+    """Whether a line gives someone's word as a plain fact: the cited sentence nearest to it is what
+    somebody said, and neither it, nor the line before it on the same sentence, nor the question it
+    answers says so. A line after it comes too late for a listener."""
+    line, before = lines[place], lines[place - 1]
+    shared = [len(_telling(line.text) & _telling(text)) for text in cited]
+    nearest = [text for text, count in zip(cited, shared, strict=True) if count == max(shared)]
+    if not nearest or not all(map(_SAYS_RE.search, nearest)):
+        return False
+    same = not before.is_chapter and bool(set(before.claim_ids) & set(line.claim_ids))
+    near = [line.text, before.text] if same or _asks(before) else [line.text]
+    return not any(map(_CREDITED_RE.search, near))
+
+
+def _asks(line: ScriptLine) -> bool:
+    return not line.is_chapter and line.text.rstrip().endswith("?")
 
 
 def _padding(recap: Recap, lines: list[ScriptLine]) -> dict[int, tuple[str, str]]:
     """The filler in a finished story's script: place (from 0) -> (code, why).
 
     Each line between the intro and the sign-off tells news: it cites a part of the story and shares
-    a telling word or number with it, so an id alone does not carry a remark in. A line that cites
+    a telling word or number with it, answers a question, or gives a vote's outcome the part has
+    ("It passed."). So an id alone does not carry a remark in. What somebody said names them. A line that cites
     nothing is a question the next line answers, or one of a very few short reactions. Nobody speaks
     of the hosts or the show. Superior, Dec 2026: "So am I.", "The pacing stays clean."."""
     known = {claim.id: claim for claim in recap.claims}
@@ -1365,14 +1414,19 @@ def _padding(recap: Recap, lines: list[ScriptLine]) -> dict[int, tuple[str, str]
             continue
         asks = not cited and text.endswith("?")
         answered = asks and not lines[place + 1].is_chapter and bool(source[place + 1])
-        if word := _show_talk(text, source[place + 1] if answered else cited, cited=bool(cited)):
+        near = source[place + 1] if answered else cited
+        if word := _show_talk(text, near, cited=bool(cited), asks=asks):
             out[place] = (
                 "show_talk",
                 f"{word!r} is talk about the hosts or the show; say only what the story says",
             )
         elif cited:
-            if not _telling(text) & _telling(cited):
+            outcome = _VOTE_SENTENCE_RE.search(text) and _VOTE_SENTENCE_RE.search(cited)
+            if not (_telling(text) & _telling(cited) or outcome or _asks(lines[place - 1])):
                 out[place] = ("padding", "says nothing from the story part it cites; leave it out")
+            elif _uncredited(place, lines, [known[i].text for i in line.claim_ids if i in known]):
+                why = "the story gives this as someone's word; say who said it"
+                out[place] = ("attribution", why)
         elif asks:
             if not answered:
                 out[place] = ("padding", "a question the next line does not answer; leave it out")
@@ -1405,6 +1459,10 @@ def drop_empty_chapters(lines: list[ScriptLine]) -> tuple[list[ScriptLine], list
     return kept, dropped
 
 
+#: Titles that are true of any part of a meeting, for a story chapter that has no other.
+PLAIN_TITLES = ("Also at the meeting", "More from the meeting")
+
+
 def _claim_title(
     recap: Recap, lines: list[ScriptLine], index: int, roster: Roster | None
 ) -> ScriptLine | None:
@@ -1413,19 +1471,23 @@ def _claim_title(
 
     Dropping the mark would put its lines under the title of the chapter before it."""
     mark = lines[index]
+    used = {line.text for line in lines if line.is_chapter} if recap.story_words else {mark.text}
     spoken = [*lines[:index], ScriptLine(mark.speaker, mark.text), *lines[index + 1 :]]
     claims = chapter_claims(recap, spoken, index)
-    for claim in claims:
-        topic = claim.topic.strip()
+    topics = [(claim.topic.strip(), claim.id) for claim in claims]
+    if recap.story_words and claims:
+        # A story's section can have no heading, and one heading can cover several subjects.
+        topics += [(title, claims[0].id) for title in PLAIN_TITLES]
+    for topic, claim_id in topics:
         if not topic or len(topic) > MAX_TITLE_CHARS:
             continue
         title = topic[0].upper() + topic[1:]
-        if title == mark.text:
+        if title in used:
             continue
         issues: list[Issue] = []
         _check_title(index + 1, title, claims, recap, issues, roster)
         if not issues:
-            return ScriptLine(mark.speaker, title, (claim.id,))
+            return ScriptLine(mark.speaker, title, (claim_id,))
     return None
 
 
@@ -1469,21 +1531,54 @@ def cut_lines(
     ``retitle=False``."""
     # Spoken lines first: a title is judged by, and replaced from, the lines that stay. Each
     # title is then settled once, so the repair always ends.
-    spoken = {index for index in bad if not lines[index].is_chapter}
+    spoken = _with_pairs(recap, lines, {i for i in bad if not lines[i].is_chapter})
     dropped = [line for index, line in enumerate(lines) if index in spoken]
     stay = [index for index in range(len(lines)) if index not in spoken]
     kept = [lines[index] for index in stay]
     bad_titles = {place for place, index in enumerate(stay) if index in bad}
-    titles = {
-        index: _claim_title(recap, kept, index, roster) if retitle else None
-        for index in bad_titles | _bad_lines(recap, kept, roster)
-        if kept[index].is_chapter
-    }
-    dropped += [kept[index] for index in sorted(titles)]
-    kept = [line for index, old in enumerate(kept) if (line := titles.get(index, old)) is not None]
+    marks: list[ScriptLine | None] = list(kept)
+    for index in sorted(bad_titles | _bad_lines(recap, kept, roster)):
+        if kept[index].is_chapter:
+            dropped.append(kept[index])
+            marks[index] = _claim_title(recap, kept, index, roster) if retitle else None
+            kept[index] = marks[index] or kept[index]  # The next title is not this one again.
+    kept = [line for line in marks if line is not None]
     while (orphan := _pointless(recap, kept)) is not None:
-        dropped.append(kept.pop(orphan))
+        gone = _with_pairs(recap, kept, {orphan})
+        dropped += [kept[index] for index in sorted(gone)]
+        kept = [line for index, line in enumerate(kept) if index not in gone]
     return kept, dropped
+
+
+#: How a line opens that leans on the one before it.
+_LEANS_RE = re.compile(
+    r"(?:yes|no|not|it|its|he|she|they|his|her|their|that|this|those|these|because|only|about"
+    r"|so|and|but|both|neither|none|all|nobody|nearly|almost)\b",
+    re.IGNORECASE,
+)
+
+
+def _stands_alone(text: str) -> bool:
+    """Whether an answer still says something when its question is gone."""
+    return len(_WORD_RE.findall(text)) > MAX_REACTION_WORDS and not _LEANS_RE.match(text)
+
+
+def _with_pairs(recap: Recap, lines: list[ScriptLine], places: set[int]) -> set[int]:
+    """``places`` with the other half of each question and answer, in a story's script. A question
+    left alone is answered by some other line, and an answer left alone ("Forty thousand dollars.")
+    says nothing. A whole sentence of news needs no question, so it stays. The intro and the
+    sign-off are no half."""
+    out, todo = set(places), list(places)
+    while recap.story_words and todo:
+        place = todo.pop()
+        pairs = [place - 1] if _asks(lines[place - 1]) else []
+        after = lines[place + 1] if _asks(lines[place]) else None
+        if after and after.claim_ids and not after.is_chapter and not _stands_alone(after.text):
+            pairs.append(place + 1)
+        new = {pair for pair in pairs if 0 < pair < len(lines) - 1} - out
+        out |= new
+        todo += new
+    return out
 
 
 def _pointless(recap: Recap, lines: list[ScriptLine]) -> int | None:

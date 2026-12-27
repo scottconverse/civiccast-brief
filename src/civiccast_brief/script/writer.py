@@ -102,10 +102,10 @@ STORY_HEAD = (
 
 Hosts: Pat (speaker S1) opens and leads. Alex (speaker S2) shares the telling and closes. Together they tell ONE story to a neighbor who was not there. Keep every line under 45 words.
 
-FACTS: the story at the end is the only source. It is given in parts, each with an id. Every fact, number, name, vote, date and outcome in the script must come from the parts the line cites. Add no facts, causes, reasons, background, opinion or outside context. Say who spoke the way the story does. An opinion, a forecast or a complaint names its speaker in the same line. Keep "may", "proposed" and "is listed as": never turn a plan into something done.
+FACTS: the story at the end is the only source. It is given sentence by sentence, each with an id: "p03-2" is the second sentence of the third paragraph. A line cites every sentence it takes a fact or a name from. Every fact, number, name, vote, date and outcome in the script must come from the sentences the line cites, and stay with the person or thing it belongs to. Add no facts, causes, reasons, background, opinion or outside context. Say who spoke the way the story does. An opinion, a forecast or a complaint names its speaker in the same line. Keep "may", "proposed" and "is listed as": never turn a plan into something done.
 
 """
-    + _FORMAT.replace('"c0', '"p0')
+    + re.sub(r'"c(\d\d)"', r'"p\1-1"', _FORMAT)
     + """
 
 STRUCTURE, in this order:
@@ -123,7 +123,7 @@ CHAPTER lines: one where the story turns to each of those other subjects. A titl
 TELL IT, DO NOT LIST IT:
 - Do not read the story out part by part. Put the facts that belong together in one line, in your own plain words, and leave the small ones out.
 - Each line follows from the one before. Say the link when the story backs it ("Not everyone wanted to wait.", "That matters for equal access.", "Before then, staff will"). One host starts a point and the other carries it on with the next fact. Change speaker with every line.
-- Never read out a row of remarks ("one speaker said", "another said"). Say what the disagreement or the question was, then who stood where. When one person makes several points in a row, name them once and put the points together; do not end line after line with "the superintendent said".
+- Never read out a row of remarks ("one speaker said", "another said"). Say what the disagreement or the question was, then who stood where. When one person makes several points in a row, name them once and put the points together in one line. Vary how you name the speaker, and where: "The superintendent wants", "In that board member's view", "She warned" only if the story says she. Do not end line after line with "the superintendent said". But every line that gives someone's word or opinion says whose it is.
 - A listener cannot look back. Name the thing each time a new line needs it; never "those things", "the item" or "a speaker" when the listener cannot tell what or who is meant. Say a person's full name and role at first mention, if the story gives them.
 - Say each fact once.
 
@@ -187,7 +187,7 @@ def build_prompt(
             "A previous draft failed the no-new-claims check. Fix every problem below and output "
             "the whole script again in the same format:\n" + feedback.strip()
         )
-    label = "The story, part by part" if story else "Claims"
+    label = "The story, sentence by sentence" if story else "Claims"
     parts.append(
         f"{label} (the only facts you may use):\n"
         + json.dumps(claims, indent=1, ensure_ascii=False)

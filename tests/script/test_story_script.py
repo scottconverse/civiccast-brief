@@ -1,15 +1,19 @@
 """A script written from the finished story: the story's facts, its length, and no filler."""
 
 import json
+from dataclasses import replace
 
 import pytest
 
+from civiccast_brief.article import ground
 from civiccast_brief.article.writer import article_from_dict
 from civiccast_brief.episode import build
+from civiccast_brief.review.desk import stage_item
+from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.script import cli
 from civiccast_brief.script.checker import check_script, drop_unsupported
 from civiccast_brief.script.recap import Claim, Recap, save_recap
-from civiccast_brief.script.story import StoryError, story_recap
+from civiccast_brief.script.story import StoryError, load_story, story_recap
 from civiccast_brief.script.writer import (
     CHAPTER,
     ROUNDUP_ID,
@@ -69,14 +73,14 @@ INTRO = ScriptLine(
     "meeting of December fifteenth, twenty twenty-six.",
 )
 NEWS = ScriptLine(
-    "S2", "The board may take up student screen time on January twelfth, months early.", ("p01",)
+    "S2", "The board may take up student screen time on January twelfth, months early.", ("p01-1",)
 )
-SLOW = ScriptLine("S1", "Board member Dana Ortiz said, let's slow down.", ("p02",))
+SLOW = ScriptLine("S1", "Board member Dana Ortiz said, let's slow down.", ("p02-1",))
 ASK = ScriptLine("S2", "What would a survey cost?")
-COST = ScriptLine("S1", "Forty thousand dollars.", ("p02",))
+COST = ScriptLine("S1", "Forty thousand dollars.", ("p02-2",))
 RIGHT = ScriptLine("S2", "That's a lot.")
-ROUTES = ScriptLine(CHAPTER, "Bus routes", ("p03",))
-BUSES = ScriptLine("S1", "The board approved two new bus routes, six to one.", ("p03",))
+ROUTES = ScriptLine(CHAPTER, "Bus routes", ("p03-1",))
+BUSES = ScriptLine("S1", "The board approved two new bus routes, six to one.", ("p03-1",))
 OUTRO = ScriptLine("S2", "Watch the full meeting on the city's YouTube channel.")
 GOOD = [INTRO, NEWS, SLOW, ASK, COST, RIGHT, ROUTES, BUSES, OUTRO]
 
@@ -102,10 +106,12 @@ def _with(*extra):
 
 
 def test_the_storys_parts_are_the_only_claims_in_its_order_with_their_times():
-    assert [c.id for c in RECAP.claims] == ["headline", "dek", "p01", "p02", "p03"]
-    assert RECAP.claims[2].timestamp == "0:10:00, 0:12:00"
+    assert [c.id for c in RECAP.claims] == [
+        *("headline", "dek", "p01-1", "p01-2", "p02-1", "p02-2", "p03-1")
+    ]
+    assert RECAP.claims[2].timestamp == RECAP.claims[3].timestamp == "0:10:00, 0:12:00"
     assert "January 12 work session" in RECAP.claims[2].text
-    assert (RECAP.claims[4].topic, RECAP.story_words) == ("Bus routes", 61)
+    assert (RECAP.claims[6].topic, RECAP.story_words) == ("Bus routes", 61)
 
 
 def test_the_prompt_holds_the_story_and_its_length_and_no_loose_claim():
@@ -123,7 +129,7 @@ def test_a_good_script_passes():
 @pytest.mark.parametrize("text", JUNK)
 def test_talk_about_the_hosts_or_the_script_fails_and_is_cut(text):
     # Also with a story part's id on it, which the uncited rule cannot see.
-    for ids in ((), ("p01",)):
+    for ids in ((), ("p01-2",)):
         lines = _with(ScriptLine("S1", text, ids))
         assert {line for line, _ in _codes(lines)} == {3}, ids
         kept, dropped = drop_unsupported(RECAP, lines)
@@ -131,8 +137,116 @@ def test_talk_about_the_hosts_or_the_script_fails_and_is_cut(text):
         assert [line.text for line in dropped] == [text]
 
 
+CITED_JUNK = [
+    ("Let's pause there before the board's next item.", "p01-1"),
+    ("Good question about the survey, Pat.", "p02-2"),
+    ("Our notes on the bus routes are ready.", "p03-1"),
+    ("The next line is about the bus routes.", "p03-1"),
+    ("Thanks, that was a great point about screen time.", "p01-1"),
+    ("We'll keep this simple for the board.", "p01-1"),
+]
+
+
+@pytest.mark.parametrize("text, cited", CITED_JUNK)
+def test_filler_with_a_word_of_the_story_and_its_id_fails(text, cited):
+    assert _codes(_with(ScriptLine("S1", text, (cited,)))) == {(3, "show_talk")}
+
+
+def _story(*paragraphs, heading=None):
+    parts = [{"text": text, "cites": []} for text in paragraphs]
+    data = {"headline": "News", "sections": [{"heading": heading, "paragraphs": parts}]}
+    return story_recap(MEETING, article_from_dict(data))
+
+
+def test_a_word_of_the_show_that_the_story_has_is_news():
+    recap = _story("The board paused the new bus line until its budget is ready.")
+    line = ScriptLine(
+        "S1", "The pause on the bus line lasts until the budget is ready.", ("p01-1",)
+    )
+    assert _codes([INTRO, line, OUTRO], recap) == set()
+
+
+@pytest.mark.parametrize(
+    "text", ["It passed.", "It carried.", "Only one member voted no.", "Nearly everyone voted yes."]
+)
+def test_a_short_outcome_passes(text):
+    assert _codes([INTRO, NEWS, BUSES, ScriptLine("S2", text, ("p03-1",)), OUTRO]) == set()
+
+
+def test_an_answer_passes_whatever_its_words():
+    ask = ScriptLine("S1", "Did the new routes get through?")
+    answer = ScriptLine("S2", "Yes, they did.", ("p03-1",))
+    assert _codes([INTRO, NEWS, ask, answer, OUTRO]) == set()
+
+
+@pytest.mark.parametrize(
+    "text", ["Which lines change?", "Is the money ready?", "What does this mean for your child?"]
+)
+def test_a_real_question_passes(text):
+    assert _codes([INTRO, NEWS, ScriptLine("S2", text), BUSES, OUTRO]) == set()
+
+
+@pytest.mark.parametrize(
+    "ask, answer",
+    [
+        (ASK, ScriptLine("S1", "Ninety thousand dollars.", ("p02-2",))),
+        (ScriptLine("S2", "What would you pay for a survey?"), COST),
+    ],
+)
+def test_a_question_and_its_answer_go_together(ask, answer):
+    kept, dropped = drop_unsupported(RECAP, [INTRO, NEWS, ask, answer, BUSES, OUTRO])
+    assert (kept, dropped) == ([INTRO, NEWS, BUSES, OUTRO], [ask, answer])
+
+
+def test_a_question_too_many_takes_its_answer_with_it():
+    when = ScriptLine("S2", "When could that be?")
+    answer = ScriptLine("S1", "On January twelfth.", ("p01-1",))
+    kept, dropped = drop_unsupported(RECAP, [INTRO, when, answer, ASK, COST, NEWS, OUTRO])
+    assert (kept, dropped) == ([INTRO, when, answer, NEWS, OUTRO], [ASK, COST])
+
+
+def test_someones_opinion_keeps_its_speaker():
+    recap = _story("A commenter on Zoom said they hoped new members would vote their conscience.")
+    bare = ScriptLine("S1", "New members should vote their conscience.", ("p01-1",))
+    assert _codes([INTRO, bare, OUTRO], recap) == {(2, "attribution")}
+    told = ScriptLine("S2", "A Zoom commenter had a wish for the new members.", ("p01-1",))
+    says = ScriptLine("S2", "A Zoom commenter spoke of hope, in their words.", ("p01-1",))
+    who = ScriptLine("S2", "What did one commenter ask for?")
+    assert _codes([INTRO, told, bare, OUTRO], recap) != set()
+    # Named only afterwards, the speaker comes too late.
+    assert _codes([INTRO, bare, says, OUTRO], recap) == {(2, "attribution")}
+    for beside in (says, who):
+        assert _codes([INTRO, beside, bare, OUTRO], recap) == set()
+
+
+def test_a_fact_from_the_next_sentence_needs_its_own_id():
+    recap = _story("Kelly Watt serves to 2030. Debra Bowes serves to 2028.")
+    swapped = ScriptLine("S1", "Kelly Watt serves to twenty twenty-eight.", ("p01-1",))
+    assert _codes([INTRO, swapped, OUTRO], recap) == {(2, "number")}
+
+
+def test_a_sentence_is_not_cut_at_a_short_word_and_is_after_a_quote():
+    recap = _story(
+        "Gov. Jared Polis met Dr. Lee at 124 E. Coal Creek Drive at 7 p.m. Nov. 3 in the U.S. "
+        'Post Office. He asked them to "vote their conscience." The board agreed.'
+    )
+    assert [claim.text.split()[0] for claim in recap.claims[1:]] == ["Gov.", "He", "The"]
+
+
+@pytest.mark.parametrize("heading", ["Also at the meeting", None])
+def test_replaced_titles_are_not_the_same_twice(heading):
+    recap = _story("Crews planted trees.", "The pool closes.", heading=heading)
+    trees = ScriptLine("S1", "Crews planted trees.", ("p01-1",))
+    pool = ScriptLine("S2", "The pool closes.", ("p02-1",))
+    marks = [ScriptLine(CHAPTER, "Quorbex drive"), ScriptLine(CHAPTER, "Zorvane talk")]
+    kept, _dropped = drop_unsupported(recap, [INTRO, marks[0], trees, marks[1], pool, OUTRO])
+    titles = [line.text for line in kept if line.is_chapter]
+    assert titles == ["Also at the meeting", "More from the meeting"]
+    assert _codes(kept, recap) == set()
+
+
 def test_filler_joined_to_news_fails():
-    joined = ScriptLine("S1", f"{SLOW.text} Then the next chapter.", ("p02",))
+    joined = ScriptLine("S1", f"{SLOW.text} Then the next chapter.", ("p02-1",))
     assert (3, "show_talk") in _codes([INTRO, NEWS, joined, OUTRO])
 
 
@@ -158,7 +272,7 @@ def test_a_question_needs_an_answer_and_news_around_it():
 
 def test_the_repair_goes_on_until_no_filler_is_left():
     """A cut line of news can leave more questions than the rest allows."""
-    wrong = ScriptLine("S1", "Quorbex approved nine routes.", ("p03",))
+    wrong = ScriptLine("S1", "Quorbex approved nine routes.", ("p03-1",))
     who = ScriptLine("S2", "Who asked?")
     lines = [INTRO, NEWS, BUSES, wrong, wrong, ASK, COST, who, SLOW, OUTRO]
     assert _codes(lines) == {(4, "name"), (4, "number"), (5, "name"), (5, "number")}
@@ -185,6 +299,7 @@ def test_no_story_means_no_script(recap):
 def folder(tmp_path):
     save_recap(MEETING, tmp_path / "recap.json")
     (tmp_path / "article.json").write_text(json.dumps(STORY), "utf-8")
+    (tmp_path / "item.json").write_text('{"status": "published"}', "utf-8")
     return tmp_path
 
 
@@ -237,3 +352,38 @@ def test_the_desk_stage_checks_the_script_against_the_story(folder, monkeypatch)
     for story in (None, folder / "article.json"):
         build.stage(folder / "desk.db", folder, folder / "script.json", story=story)
     assert seen == [False, True]
+
+
+def test_a_story_that_did_not_pass_is_refused(folder):
+    story, item = folder / "article.json", folder / "item.json"
+    item.write_text('{"status": "held"}', "utf-8")
+    with pytest.raises(StoryError, match="held"):
+        load_story(MEETING, story)
+    item.unlink()
+    with pytest.raises(StoryError, match="nothing beside it"):
+        load_story(MEETING, story)
+    article = article_from_dict(STORY)
+    lines = [
+        ground.Line("x", s, ground.SUPPORTED, "p", context=c) for s, c in ground._printed(article)
+    ]
+    ground.StoryCheck(tuple(lines)).save(folder / ground.CHECK_NAME)
+    assert load_story(MEETING, story).story_words
+    lines[-1] = replace(lines[-1], verdict="wrong", problem="no such vote")
+    ground.StoryCheck(tuple(lines)).save(folder / ground.CHECK_NAME)
+    with pytest.raises(StoryError, match="no such vote"):
+        load_story(MEETING, story)
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_the_desk_has_the_last_word_on_a_story(folder, passed):
+    db = folder / "desk.db"
+    item = stage_item(
+        *(db,), kind="article", meeting_id="v", title="t", meeting_date=MEETING.meeting_date,
+        body=MEETING.body, checks_passed=passed, checks_note="", article=STORY,
+    )  # fmt: skip
+    if passed:
+        assert load_story(MEETING, folder / "article.json", db).story_words
+        with ReviewStore(db) as store:
+            store.kill(item.id)
+    with pytest.raises(StoryError):
+        load_story(MEETING, folder / "article.json", db)

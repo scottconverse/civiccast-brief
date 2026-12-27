@@ -64,7 +64,7 @@ UNCHECKED_EXIT = 4
 def _source(args: argparse.Namespace) -> Recap:
     """The facts the script may use: the finished story's with ``--story``, else the recap's."""
     recap = load_recap(args.recap)
-    return load_story(recap, args.story) if args.story else recap
+    return load_story(recap, args.story, args.db) if args.story else recap
 
 
 def _spoken_check(args: argparse.Namespace, recap: Recap, script: Path) -> SpokenCheck:
@@ -338,6 +338,9 @@ def main(argv: list[str] | None = None) -> int:
             "--story",
             type=Path,
             help="the finished story (article.json): the only facts the script may use",
+        )
+        command.add_argument(
+            "--db", type=Path, help="review database: a --story the desk held or killed is refused"
         )
 
     roundup = commands.add_parser("roundup", help="combine meeting recaps into one roundup recap")
