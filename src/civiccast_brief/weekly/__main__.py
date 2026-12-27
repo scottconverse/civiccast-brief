@@ -44,6 +44,7 @@ from civiccast_brief.weekly.find import (
     match_body,
 )
 from civiccast_brief.weekly.run import (
+    ROUNDUPS_NEED_AUDIO,
     STATE_NAME,
     Report,
     Settings,
@@ -51,6 +52,7 @@ from civiccast_brief.weekly.run import (
     State,
     StateError,
     Steps,
+    finish_without_podcast,
     locked_publish,
     owed_meetings,
     run_week,
@@ -191,6 +193,9 @@ def _site(args: argparse.Namespace, slug: str) -> Site | None:
 
 
 def _run(args: argparse.Namespace, listers: Listers | None = None) -> int:
+    if args.roundups and not args.audio:
+        print(f"error: {ROUNDUPS_NEED_AUDIO}", file=sys.stderr)
+        return 1
     # This is the batch weekly run: its Claude calls take turns. Child processes inherit it.
     os.environ[TURNS_ENV] = "1"
     try:
@@ -227,6 +232,7 @@ def _run(args: argparse.Namespace, listers: Listers | None = None) -> int:
         redo=tuple(args.redo or ()),
         document_briefs=args.document_briefs,
         roundups=args.roundups,
+        audio=args.audio,
     )
     if listers is not None:
         return _week(
@@ -350,6 +356,7 @@ def _week(
     late: list[Found] = []
     owed: dict[str, dict[str, Any]] = {}
     if limit is None and not settings.redo and not settings.transcribe_youtube:
+        finish_without_podcast(state, settings, meetings)
         listed = {meeting.key for meeting in meetings}
         owed = {k: entry for k, entry in owed_meetings(state, last).items() if k not in listed}
         again, more = find_again(sources, owed, last, listers, state.data["meetings"])
@@ -478,7 +485,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--roundups",
         action="store_true",
-        help="also make the weekly roundup from two or more meetings (off by default)",
+        help="also make the weekly roundup from two or more meetings (off by default; needs "
+        "--audio)",
+    )
+    run.add_argument(
+        "--audio",
+        action="store_true",
+        help="also make a podcast episode of each meeting (off by default)",
     )
     _site_options(run)
     publish = commands.add_parser("publish", help="build the site from what is published now")

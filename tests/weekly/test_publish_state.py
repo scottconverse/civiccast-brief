@@ -815,3 +815,31 @@ def test_the_items_that_left_last_come_first(tmp_path):
         "/topics/trees/",
         "/boards/x/",
     ]
+
+
+# ----- episodes while the weekly run makes none ---------------------------------------------------
+
+
+def test_an_episode_is_built_from_the_run_it_was_made_in(desk):
+    """The meeting was redone without --audio: its story is from a later run than its episode."""
+    desk.meeting(EPISODE)
+    entry = desk.data["meetings"][EPISODE]
+    later = desk.work / "redo" / "later"
+    shutil.copytree(entry["folder"], later)
+    entry.update(folder=str(later), episode_folder=entry["folder"], done=["article"])
+    (desk.work / STATE_NAME).write_text(json.dumps(desk.data), encoding="utf-8")
+    desk.publish(("episode", EPISODE, "h1"), ("article", EPISODE, "s1"))
+    assert desk.run().failed == 0
+    [argv] = desk.assembled
+    assert argv[argv.index("--meeting") + 1] == entry["episode_folder"]
+    assert "--article" not in argv  # the story reaches the page through its own file
+    assert list((desk.settings.site.episodes / "stories").glob("*.json"))
+
+
+def test_a_killed_episode_s_old_names_go_with_its_story(tmp_path):
+    state, site = W.State(tmp_path / STATE_NAME), _site(tmp_path)
+    state.data["names"] = {EPISODE: ["old-name", "now"], "other": ["alone"]}
+    stories = site.episodes / "stories"
+    stories.mkdir(parents=True)
+    (stories / f"{W.slug(EPISODE)}.json").write_text('{"id": "now"}', encoding="utf-8")
+    assert W._episode_stories(site, state) == {"old-name": "now"}

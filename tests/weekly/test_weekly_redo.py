@@ -206,3 +206,28 @@ def test_a_redo_stages_with_the_redo_flag_even_when_items_are_on_the_desk(tmp_pa
     stages = [argv for step, argv in fake.calls if argv[0] == "stage"]
     assert len(stages) == 2
     assert all("--redo" in argv for argv in stages)
+
+
+def test_a_redo_without_audio_replaces_the_story_and_keeps_the_episodes_run(tmp_path):
+    with_audio = _settings(tmp_path)
+    assert run_week(with_audio, [MEETING], LAST, Fake().steps()).failed == 0
+    path = with_audio.work / STATE_NAME
+    [first] = json.loads(path.read_text(encoding="utf-8"))["meetings"].values()
+    episode = _add_episode(_desk(tmp_path))
+    article = _add_article(_desk(tmp_path))
+    settings = replace(with_audio, audio=False, roundups=False, redo=(MEETING.video,))
+
+    for _ in range(2):  # a second redo still knows where the episode was made
+        fake = Fake()
+        report = run_week(settings, [MEETING], LAST, fake.steps())
+        assert report.failed == 0, report.lines
+        assert fake.names() == [("meeting", "run"), ("article", "skill"), ("article", "stage")]
+        said = f"redo {MEETING.video}: replaced item {article.id} (article): article published"
+        assert said in report.lines
+        [entry] = json.loads(path.read_text(encoding="utf-8"))["meetings"].values()
+        assert "episode" not in entry["done"] and "script" not in entry["done"]
+        assert entry["folder"] != first["folder"]
+        assert entry["episode_folder"] == first["folder"]
+        assert entry["script_json"] == first["script_json"]
+    with ReviewStore(_desk(tmp_path)) as store:
+        assert store.get_item(episode.id).script == "old script"

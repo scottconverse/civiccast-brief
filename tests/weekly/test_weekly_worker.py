@@ -16,6 +16,7 @@ def _with_worker(settings: Settings, tmp_path: Path) -> Settings:
         db=settings.db,
         site=settings.site,
         worker=tmp_path / "worker",
+        audio=settings.audio,
     )
 
 

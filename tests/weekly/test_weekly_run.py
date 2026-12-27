@@ -181,13 +181,14 @@ def _city(tmp_path, rosters=(COUNCIL,)):
 
 
 def _settings(tmp_path, site=None, **kw):
-    """The settings of a run with ``--roundups``, so the roundup's own steps stay tested."""
+    """The settings of a run with ``--roundups`` and ``--audio``, so those steps stay tested."""
     return Settings(
         city=_city(tmp_path, **kw),
         work=tmp_path / "work",
         db=tmp_path / "desk.db",
         site=site,
         roundups=True,
+        audio=True,
     )
 
 
@@ -2986,3 +2987,79 @@ def test_the_weekly_run_lets_a_youtube_video_without_captions_be_transcribed(tmp
     fake = Fake()
     run_week(_settings(tmp_path), [COUNCIL_MEETING], LAST, fake.steps())
     assert "--transcribe-uncaptioned" in fake.calls[0][1]
+
+
+# ---- Podcasts are off unless a run asks for them (Scott, Dec 26 2026).
+
+PODCAST_STEPS = {("script", "write"), ("script", "check"), ("script", "repair")}
+
+
+def _no_audio(tmp_path, **kw):
+    return replace(_settings(tmp_path, **kw), audio=False, roundups=False)
+
+
+def _saved(settings):
+    return json.loads((settings.work / STATE_NAME).read_text(encoding="utf-8"))
+
+
+def _podcast(fake):
+    return [n for n in fake.names() if n in PODCAST_STEPS or n[0] == "episode"]
+
+
+@pytest.mark.parametrize("claims", [1, 0])
+def test_a_normal_run_makes_the_story_and_no_podcast(tmp_path, claims):
+    settings, fake = _no_audio(tmp_path), Fake(claims=claims)
+
+    report = run_week(settings, [COUNCIL_MEETING], LAST, fake.steps())
+
+    assert report.failed == 0, report.lines
+    assert _podcast(fake) == []
+    assert ("article", "stage") in fake.names()
+    [entry] = _saved(settings)["meetings"].values()
+    assert entry["status"] == "done"
+    assert "article" in entry["done"] and not {"script", "episode"} & set(entry["done"])
+    assert _saved(settings)["audio_on"] is False
+
+    # Audio turned on later makes no podcast of a meeting that is done.
+    later = Fake()
+    report = run_week(replace(settings, audio=True), [COUNCIL_MEETING], LAST, later.steps())
+    assert report.failed == 0 and later.calls == []
+    assert _saved(settings)["audio_on"] is True
+
+
+def test_a_story_that_failed_without_audio_is_tried_again_alone(tmp_path):
+    settings, fake = _no_audio(tmp_path), Fake(fail={"article": 1})
+    assert run_week(settings, [COUNCIL_MEETING], LAST, fake.steps()).failed == 1
+    report = run_week(settings, [COUNCIL_MEETING], LAST, fake.steps())
+    assert report.failed == 0, report.lines
+    assert _podcast(fake) == []
+    assert fake.names().count(("article", "skill")) == 2
+
+
+@pytest.mark.parametrize("listed", [True, False])
+@pytest.mark.parametrize("claims", [1, 0])
+def test_a_meeting_that_lacked_only_its_podcast_is_done(tmp_path, listed, claims):
+    settings = _no_audio(tmp_path)
+    first = Fake(fail={"write": 9, "repair": 9}, claims=claims)
+    with_audio = replace(settings, audio=True)
+    assert run_week(with_audio, [COUNCIL_MEETING], LAST, first.steps()).failed == 1
+    [entry] = _saved(settings)["meetings"].values()
+    assert entry["status"] == "failed" and "article" in entry["done"]
+
+    fake = Fake()
+    # A run of one meeting finds nothing to do, and settles nothing.
+    assert run_week(settings, [COUNCIL_MEETING], LAST, fake.steps(), limit=1).failed == 0
+    assert next(iter(_saved(settings)["meetings"].values()))["status"] == "failed"
+    # Long after the days to retry it are over, it is not given up on either.
+    last = LAST if listed else date(2027, 2, 1)
+    report = run_week(settings, [COUNCIL_MEETING] if listed else [], last, fake.steps())
+    assert report.failed == 0, report.lines
+    assert fake.calls == []
+    [entry] = _saved(settings)["meetings"].values()
+    assert (entry["status"], entry["error"]) == ("done", "")
+    assert not {"script", "episode"} & set(entry["done"])
+
+
+def test_a_roundup_without_audio_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="--roundups needs --audio"):
+        run_week(replace(_settings(tmp_path), audio=False), [], LAST, Fake().steps())

@@ -240,7 +240,7 @@ def test_a_redraft_uses_the_run_folder_the_weekly_state_names(tmp_path) -> None:
         (work / name).mkdir(parents=True)
         claims = (replace(RECAP.claims[0], topic=topic),)
         save_recap(replace(RECAP, claims=claims), work / name / "recap.json")
-    item = SimpleNamespace(meeting_id=RECAP.video_id)
+    item = SimpleNamespace(meeting_id=RECAP.video_id, kind="article")
     assert find_folder(work, item)[1].claims[0].topic == "Old"
 
     # A path relative to where the weekly run was started.
@@ -250,6 +250,13 @@ def test_a_redraft_uses_the_run_folder_the_weekly_state_names(tmp_path) -> None:
     folder, recap = find_folder(work, item)
     assert folder == work / "redo" / "2026-10-20-council-1"
     assert recap.claims[0].topic == "New"
+
+    # A redo without --audio made a new story only: the script is still the earlier run's.
+    entry["episode_folder"] = str(Path("runs/weekly/2026-10-20-council"))
+    (work / "weekly-state.json").write_text(json.dumps(state), encoding="utf-8")
+    assert find_folder(work, item)[1].claims[0].topic == "New"
+    item.kind = "episode"
+    assert find_folder(work, item)[1].claims[0].topic == "Old"
 
 
 # ---------------------------------------------------------------- the second reader
@@ -383,7 +390,7 @@ def published(work, tmp_path):
     from civiccast_brief.episode.build import assemble_story
     from civiccast_brief.review.export import export_published
 
-    folder = find_folder(work, SimpleNamespace(meeting_id=RECAP.video_id))[0]
+    folder = find_folder(work, SimpleNamespace(meeting_id=RECAP.video_id, kind="article"))[0]
     (folder / "transcript.json").write_text(
         json.dumps({"video_id": RECAP.video_id, "segments": []}), "utf-8"
     )
