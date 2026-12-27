@@ -426,6 +426,10 @@ python -m civiccast_brief.script write --recap runs/2026-11-03/recap.json --out 
 python -m civiccast_brief.script repair --recap runs/2026-11-03/recap.json --script runs/2026-11-03/script.json --out runs/2026-11-03/script-final.txt
 ```
 
+For a script made from the finished story, as the weekly run does it, first put the story on the desk
+(`article stage`, below). Then add `--story runs/2026-11-03/article.json --db review.db` to `write`,
+`check` and `repair`, and the same `--story` to `episode stage`.
+
 For a weekly roundup, combine the week's recaps first, then write from the combined recap:
 
 ```
@@ -663,13 +667,14 @@ For each meeting, in date order:
    `agenda.txt`;
 2. the body's roster is filled from that meeting's own records;
 3. `meeting run` makes the transcript, speakers and recap;
-4. with `--audio`, `script write` writes the script. When the check fails, it writes once more with the check
-   report, and then `script repair` drops the lines that fail;
-5. with `--audio`, the episode goes on the editor desk, published at once when its checks passed;
-6. `article skill` writes the story and `article stage` puts it on the desk, published at once when
-   its checks passed. A script that fails does not stop the story; it goes out without audio.
+4. `article skill` writes the story and `article stage` puts it on the desk, published at once when
+   its checks passed;
+5. with `--audio`, `script write` writes the script from the published story. When the check fails, it writes
+   once more with the check report, and then `script repair` drops the lines that fail. The story is
+   published also when the script fails. A story that is held, killed or waiting in review gets no podcast;
+6. with `--audio`, the episode goes on the editor desk, published at once when its checks passed.
 
-Podcasts are off: without `--audio`, steps 4 and 5 are left out and a meeting is done when its story is.
+Podcasts are off: without `--audio`, steps 5 and 6 are left out and a meeting is done when its story is.
 A done meeting is not run again, so turning `--audio` on later makes episodes for new meetings only.
 For an older one, use `--redo VIDEO_ID --audio`, which writes its story again too. Episodes already
 published stay on the site.

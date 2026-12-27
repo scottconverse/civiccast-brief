@@ -6,7 +6,12 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 - `script write`, `check` and `repair` take `--story article.json`. The podcast script is then written from
   the finished story only, at the story's own length, and filler or talk about the show fails the check.
-  `episode stage` takes the same option. The weekly run does not use it yet.
+  `episode stage` takes the same option. With `--db` the text is the desk's, an editor's changes included.
+- With `--audio`, the weekly run makes the story first and writes the podcast script from the published story,
+  not from the recap. A story that failed, or is held, killed or waiting in review, gets no podcast; for the
+  last three the meeting is done and the log says why. **Redraft** on such a script uses the story too.
+- `--redo VIDEO_ID --audio` replaces the story first. If the podcast then fails, that is reported as a failure,
+  the new story stays, and the old episode keeps its text.
 - Podcast audio is off. The weekly run writes and publishes the stories; `weekly run --audio` makes a
   podcast episode of each meeting as well, as before. Episodes already on the site stay there, and
   Publish on an episode still works. A meeting that is done gets no episode later when audio is turned on.
