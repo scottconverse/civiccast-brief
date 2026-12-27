@@ -415,7 +415,7 @@ python -m civiccast_brief.script write --recap runs/2026-11-03/recap.json --out 
 ```
 
 `write` also saves `script.json` and runs the check that the script adds no new claims. Then the
-second reader reads every line against the meeting's record; its findings are in `script-check.json`.
+second reader reads every line against the meeting's record, or against the story with `--story`; its findings are in `script-check.json`.
 Give `--city cities/yourcity` so the check has the rosters. Exit 1 means the check failed. Exit 4
 means a line could not be checked, because the checking model did not answer: run `script check`
 again later. After exit 1, write again with the report as feedback, or drop the failing lines:

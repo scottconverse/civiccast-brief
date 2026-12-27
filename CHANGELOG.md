@@ -10,6 +10,12 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 - With `--audio`, the weekly run makes the story first and writes the podcast script from the published story,
   not from the recap. A story that failed, or is held, killed or waiting in review, gets no podcast; for the
   last three the meeting is done and the log says why. **Redraft** on such a script uses the story too.
+- An episode made from a story follows it. When the story is killed, the episode leaves the site. While the
+  story is held, in review, or changed since the script was made, the episode is not voiced or built, and one
+  already on the site stays; for a changed story the output names `--redo VIDEO_ID --audio`.
+- A story script opens with a chapter for the lead news, so the lead no longer plays under the next subject's
+  title. The second reader compares such a script with the story, not with the meeting's record.
+- `--db` with a path that does not exist is an error in `script write`, `check` and `repair`.
 - `--redo VIDEO_ID --audio` replaces the story first. If the podcast then fails, that is reported as a failure,
   the new story stays, and the old episode keeps its text.
 - Podcast audio is off. The weekly run writes and publishes the stories; `weekly run --audio` makes a

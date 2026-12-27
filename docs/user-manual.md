@@ -616,14 +616,17 @@ Claude normally writes the story. When DeepSeek wrote the text, as it does for m
 default and for a story when Claude is not available, the same model checks it, in a separate call.
 
 The audio script gets the same check after its own: every spoken line and chapter title is read
-against the same record, and the findings are in `script-check.json`. `script write`, `script check`
+against the finished story it was made from (a roundup's against the meetings' records), and the
+findings are in `script-check.json`, or `script-check-<key>.json` for a story. `script write`, `script check`
 and `script repair` exit 4 when a line could not be checked; run `script check` again later. Proven
 lines are kept; `--ask-again` also reads the refused ones again. A short reaction or link made of a
 few plain words, and an intro or sign-off with only the meeting's name, date, hosts and where to
 watch, may state no fact. Every other line must be proven or it is cut; an intro or sign-off that
 fails is replaced by a plain one. **Redraft** on the desk runs these same checks on its new story or
 script. The weekly run makes the story first and the script from the published story. A story that is
-held, killed or waiting in review gets no podcast. When the script fails, the story is out without audio and the next run with
+held, killed or waiting in review gets no podcast. Kill a story and its episode leaves the site too.
+After you change a published story, its episode stays as it was until `weekly run --redo VIDEO_ID --audio`
+or **Redraft** on the episode makes a new script. When the script fails, the story is out without audio and the next run with
 `--audio` tries the script again.
 
 ### Voices
