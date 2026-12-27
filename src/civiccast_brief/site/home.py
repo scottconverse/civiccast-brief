@@ -106,16 +106,16 @@ def home_context(cities: tuple[HomeCity, ...], urls: Urls) -> dict[str, Any]:
     }
 
 
-def feed_url(city: HomeCity) -> str:
-    """The city's public podcast feed: https://<city>.civiccastbrief.org/feed.xml."""
+def sitemap_url(city: HomeCity) -> str:
+    """The city's public list of pages: https://<city>.civiccastbrief.org/sitemap.xml."""
     parsed = urlparse(city.url)
-    return f"{parsed.scheme}://{parsed.netloc}/feed.xml"
+    return f"{parsed.scheme}://{parsed.netloc}/sitemap.xml"
 
 
 def live_note(city: HomeCity, fetch: Callable[[str], str]) -> str | None:
-    """The note counted from the live feed, or None when it cannot be trusted (the caller keeps
+    """The note counted from the live sitemap, or None when it cannot be trusted (the caller keeps
     the typed note and says why on stderr)."""
-    url = feed_url(city)
+    url = sitemap_url(city)
     try:
         note = live_check.count_note(fetch(url))
     except (OSError, ValueError, ElementTree.ParseError) as exc:
@@ -138,17 +138,17 @@ def build_home(
 ) -> HomeReport:
     """Write the home page into out_dir (empty, or from an earlier build).
 
-    With ``count_live``, each live city's note is counted from its public feed; a feed that
+    With ``count_live``, each live city's note is counted from its public sitemap; one that
     cannot be read or lists no meetings keeps that city's typed note. ``fetch`` is injectable
     for tests and defaults to a 20-second HTTPS read.
     """
     urls = Urls.from_base(base_url)
     cities = load_cities(cities_file)
     if count_live:
-        read_feed = fetch if fetch is not None else live_check.default_fetch
+        read_sitemap = fetch if fetch is not None else live_check.default_fetch
         counted: list[HomeCity] = []
         for city in cities:
-            note = live_note(city, read_feed) if city.live else None
+            note = live_note(city, read_sitemap) if city.live else None
             counted.append(replace(city, note=note) if note else city)
         cities = tuple(counted)
     context = home_context(cities, urls)

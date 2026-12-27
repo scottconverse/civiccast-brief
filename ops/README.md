@@ -19,7 +19,7 @@ The desk, runs and live folders are data, not code, and are not in this reposito
 ## Scripts
 
 - `weekly-city.ps1 -City <city> -Here <working folder>` — the weekly run: find the last 14 days'
-  meetings, make the episodes, build the site, upload new media to R2 (bucket
+  meetings, write the stories, build the site, upload new media to R2 (bucket
   `civiccast-brief-media`), and deploy the site to Cloudflare Pages (`civiccast-brief-<city>`).
   It runs the week with `--diarize --audio-engine gemini --audio-fallback-engine lfm3`.
   Add `-Redo <video id>[,<video id>]` to re-run named meetings with the software's
@@ -46,10 +46,10 @@ The desk, runs and live folders are data, not code, and are not in this reposito
 
 The read-only check behind it is `python -m civiccast_brief.site live-check --cities <json file>`,
 with a list of `{"slug", "name", "folder"}`. For each city it reads the newest weekly or publish
-log in `<folder>\live\logs` and compares `<folder>\live\site\feed.xml` with
-`https://<slug>.civiccastbrief.org/feed.xml`. It reports a run older than 20 hours with no deploy
+log in `<folder>\live\logs` and compares the pages in `<folder>\live\site\sitemap.xml` with
+`https://<slug>.civiccastbrief.org/sitemap.xml`. It reports a run older than 20 hours with no deploy
 line, a run that says "nothing deployed", "upload failed" or a non-zero deploy exit code, local
-feed items the live feed lacks (with the count and up to three titles), and a live feed it cannot
+pages the live site lacks (with the count and up to three addresses), and a live sitemap it cannot
 read. A run's age comes from its log name's start time (local time), and the newest log is the one
 that started last. A run still going (started under 20 hours ago with no end line) is not a
 problem: it ends at a "deploy exit code", "nothing deployed" or "upload failed" line, or, after a

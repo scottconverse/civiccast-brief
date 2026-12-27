@@ -250,11 +250,13 @@ def test_a_partial_source_problem_is_a_line_and_the_run_still_succeeds(
     assert "partial source problem: civicplus:x: /Archive.aspx answered HTTP 403" in err
 
 
-def test_roundups_are_made_only_when_the_run_asks_for_them(tmp_path, monkeypatch):
+def test_roundups_and_podcasts_are_made_only_when_the_run_asks_for_them(
+    tmp_path, monkeypatch, capsys
+):
     seen = []
 
     def fake_run(settings, *_args, **_kwargs):
-        seen.append(settings.roundups)
+        seen.append((settings.roundups, settings.audio))
         return NS(lines=[], failed=0)
 
     monkeypatch.setattr(cli, "run_week", fake_run)
@@ -262,8 +264,13 @@ def test_roundups_are_made_only_when_the_run_asks_for_them(tmp_path, monkeypatch
     args = _args(tmp_path)
     assert cli._run(args, listers) == 0
     with_flag = ["run", "--city", str(args.city), "--work", str(args.work), "--db", str(args.db)]
-    assert cli._run(cli.build_parser().parse_args([*with_flag, "--roundups"]), listers) == 0
-    assert seen == [False, True]
+    for flags in (["--audio"], ["--audio", "--roundups"]):
+        assert cli._run(cli.build_parser().parse_args([*with_flag, *flags]), listers) == 0
+    assert seen == [(False, False), (False, True), (True, True)]
+    # A roundup's page is its episode's page.
+    assert cli._run(cli.build_parser().parse_args([*with_flag, "--roundups"]), listers) == 1
+    assert "error: --roundups needs --audio" in capsys.readouterr().err
+    assert len(seen) == 3
 
 
 # ---- A site that blocks the reader is a warning first (Louisville's Laserfiche, Dec 2026).

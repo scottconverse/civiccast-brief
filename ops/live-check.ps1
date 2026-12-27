@@ -111,7 +111,7 @@ if ($checkCode -ne 0) {
     Show-Notification $noticeTitle $noticeText
 }
 
-# 2. Build the home page into a new folder. Its notes are counted from the live feeds.
+# 2. Build the home page into a new folder. Its notes are counted from the live sitemaps.
 $BuildDir = Join-Path $HomeParent "home-build-$Stamp"
 if (Test-Path $BuildDir) { Remove-Item -Recurse -Force $BuildDir }
 Say "building the home page into $BuildDir"

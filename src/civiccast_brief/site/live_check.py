@@ -2,21 +2,22 @@
 
 ``python -m civiccast_brief.site live-check --cities cities.json`` takes a JSON list of
 ``{"slug", "name", "folder"}``. For each city it reads the newest weekly or publish log in
-``<folder>\\live\\logs`` and compares ``<folder>\\live\\site\\feed.xml`` with the live feed at
-``https://<slug>.civiccastbrief.org/feed.xml``. Nothing is written and nothing is deployed.
+``<folder>\\live\\logs`` and compares the story and episode pages in
+``<folder>\\live\\site\\sitemap.xml`` with the live ones in
+``https://<slug>.civiccastbrief.org/sitemap.xml``. Nothing is written and nothing is deployed.
 
 A log's start time comes from its name (``publish-?YYYY-MM-DD_HHMM``, local time), not its last
 write, and the newest log is the one that started last. A run still going (started under 20 hours
-ago with no end line) is not a problem, and neither is a feed difference while it runs. A run is
+ago with no end line) is not a problem, and neither is a missing page while it runs. A run is
 over when the log has a "deploy exit code", "nothing deployed" or "upload failed" line; if it has
 a "weekly run exit code" or "publish exit code" line (the wrapper writes it before it uploads and
 deploys) then a log left unwritten for 60 minutes is over too. A stitching error line is not an
 end line. A later hand deploy fixes a killed run: if the newest log has no deploy line but the
-live feed has every item of the local feed, the city is OK.
+live site has every story and episode page of the local site, the city is OK.
 
-The same feed reader gives the home page its meeting count (``site home --count-live``): one
-count per distinct meeting, never the story and the audio of one meeting twice, and never a
-weekly roundup. The first meeting counted is the "since" date.
+The same sitemap reader gives the home page its meeting count (``site home --count-live``): one
+count per distinct meeting, with audio or with a story alone, and never a weekly roundup. The
+first meeting counted is the "since" date.
 """
 
 from __future__ import annotations
@@ -39,10 +40,13 @@ from civiccast_brief.site.titles import MONTHS_SHORT
 STALE = timedelta(hours=20)
 #: A run with a wrapper exit line that has not written for this long is over.
 SILENT = timedelta(minutes=60)
-#: The seconds a feed read may take before it counts as unreadable.
+#: The seconds a live read may take before it counts as unreadable.
 TIMEOUT_S = 20
-#: A roundup's id ends in this (episode/build.py's meeting_slug), so its guid says so.
+#: A roundup's id ends in this (episode/build.py's meeting_slug), so its address says so.
 ROUNDUP_SUFFIX = "-weekly-roundup"
+#: The folders of a meeting's own page: with audio, and with a story alone.
+MEETING_FOLDERS = ("episodes", "stories")
+SITEMAP_LOC = "{http://www.sitemaps.org/schemas/sitemap/0.9}loc"
 LOG_NAME_RE = re.compile(r"^(publish-)?\d{4}-\d{2}-\d{2}_\d{4}\.log$")
 LOG_STAMP_RE = re.compile(r"^(?:publish-)?(?P<date>\d{4}-\d{2}-\d{2})_(?P<time>\d{4})\.log$")
 DEPLOY_CODE_RE = re.compile(r"deploy exit code (-?\d+)")
@@ -63,43 +67,30 @@ def default_fetch(url: str) -> str:
 
 
 @dataclass(frozen=True)
-class FeedItem:
-    title: str
-    guid: str
-
-
-@dataclass(frozen=True)
 class Meeting:
-    """One distinct meeting in a feed, with the day it met."""
+    """One distinct meeting on a site, with the day it met."""
 
     key: str
     day: date
-    title: str
 
 
-def parse_feed(text: str) -> tuple[FeedItem, ...]:
-    """The items of an RSS feed. Raises ``ElementTree.ParseError`` on bad XML."""
+def parse_sitemap(text: str) -> tuple[str, ...]:
+    """The page paths a sitemap lists. Raises ``ElementTree.ParseError`` on bad XML."""
     root = ElementTree.fromstring(text)
-    items: list[FeedItem] = []
-    for node in root.iter("item"):
-        title = (node.findtext("title") or "").strip()
-        guid = (node.findtext("guid") or node.findtext("link") or "").strip()
-        items.append(FeedItem(title=title, guid=guid))
-    return tuple(items)
+    return tuple(urlparse((node.text or "").strip()).path for node in root.iter(SITEMAP_LOC))
 
 
-def item_key(item: FeedItem) -> str:
-    """The episode id an item's guid names: ".../episodes/2026-11-03-longmont-city-council/"."""
-    path = urlparse(item.guid).path.rstrip("/")
-    return path.rsplit("/", 1)[-1] if path else item.guid.rstrip("/")
+def page_key(path: str) -> str | None:
+    """The id of the episode or story page at ``path``: ".../episodes/2026-11-03-longmont-city-council/".
+
+    ``None`` for every other page: home, boards, topics, archive, an episode's transcript.
+    """
+    parts = path.strip("/").split("/")
+    return parts[-1] if len(parts) >= 2 and parts[-2] in MEETING_FOLDERS else None
 
 
-def is_roundup(item: FeedItem) -> bool:
-    return ROUNDUP_SUFFIX in item_key(item).lower() or "weekly roundup" in item.title.lower()
-
-
-def _day(item: FeedItem) -> date | None:
-    match = MEETING_DATE_RE.match(item_key(item))
+def _day(key: str) -> date | None:
+    match = MEETING_DATE_RE.match(key)
     if match is None:
         return None
     try:
@@ -108,29 +99,41 @@ def _day(item: FeedItem) -> date | None:
         return None
 
 
-def meetings(items: tuple[FeedItem, ...]) -> tuple[Meeting, ...] | None:
+def _same_meeting(story: str, episode: str) -> bool:
+    """Whether a story-only page and an episode page are one meeting: the agenda and the video of
+    a meeting can each get a page, with one id the start of the other. A special meeting, a
+    hearing or a work session of the same day is a meeting of its own."""
+    short, long = sorted((story, episode), key=len)
+    rest = long.removeprefix(short)
+    own = ("special", "hearing", "work-session")
+    return rest.startswith("-") and not any(word in rest for word in own)
+
+
+def meetings(paths: tuple[str, ...]) -> tuple[Meeting, ...] | None:
     """One entry per distinct meeting, oldest first; roundups left out.
 
-    ``None`` when a counted item has no meeting date in its id: a "since" date could not be
+    ``None`` when a counted page has no meeting date in its id: a "since" date could not be
     trusted then, so the caller keeps what it has instead of printing a wrong count.
     """
     found: dict[str, Meeting] = {}
-    for item in items:
-        if is_roundup(item):
+    for path in paths:
+        key = page_key(path)
+        if key is None or key in found or ROUNDUP_SUFFIX in key.lower():
             continue
-        key = item_key(item)
-        if not key or key in found:
-            continue
-        day = _day(item)
+        day = _day(key)
         if day is None:
             return None
-        found[key] = Meeting(key=key, day=day, title=item.title)
+        found[key] = Meeting(key=key, day=day)
+    episodes = {key for path in paths if "/episodes/" in path and (key := page_key(path))}
+    for key in found.keys() - episodes:
+        if any(_same_meeting(key, episode) for episode in episodes):
+            del found[key]
     return tuple(sorted(found.values(), key=lambda meeting: (meeting.day, meeting.key)))
 
 
 def count_note(text: str) -> str | None:
-    """ "11 meetings since Sept. 22" from a feed, or ``None`` when no count can be trusted."""
-    found = meetings(parse_feed(text))
+    """ "11 meetings since Sept. 22" from a sitemap, or ``None`` when no count can be trusted."""
+    found = meetings(parse_sitemap(text))
     if not found:
         return None
     first = found[0].day
@@ -208,10 +211,15 @@ def newest_log(logs: Path) -> Path | None:
     return max(found, key=log_start, default=None)
 
 
-def _local_items(folder: Path) -> tuple[FeedItem, ...]:
-    path = folder / "live" / "site" / "feed.xml"
+def _meeting_pages(text: str) -> tuple[str, ...]:
+    """The story and episode pages a sitemap lists, weekly roundups with them."""
+    return tuple(path for path in parse_sitemap(text) if page_key(path) is not None)
+
+
+def _local_pages(folder: Path) -> tuple[str, ...]:
+    path = folder / "live" / "site" / "sitemap.xml"
     try:
-        return parse_feed(path.read_text(encoding="utf-8"))
+        return _meeting_pages(path.read_text(encoding="utf-8"))
     except (OSError, ElementTree.ParseError):
         return ()
 
@@ -236,7 +244,7 @@ def check_city(
     lowered = text.lower()
     age = now - log_start(log)
     silent = now - datetime.fromtimestamp(log.stat().st_mtime, tz=UTC)
-    local = _local_items(city.folder)
+    local = _local_pages(city.folder)
 
     problems: list[str] = []
     if "nothing deployed" in lowered:
@@ -257,21 +265,17 @@ def check_city(
         # Past its last write: over once the wrapper said the run ended, else still going.
         still_running = WRAPPER_EXIT_RE.search(lowered) is None
 
-    live: tuple[FeedItem, ...] | None = None
+    live: tuple[str, ...] | None = None
     live_problem: str | None = None
-    feed_url = f"https://{city.slug}.civiccastbrief.org/feed.xml"
+    sitemap_url = f"https://{city.slug}.civiccastbrief.org/sitemap.xml"
     try:
-        live = parse_feed(fetch(feed_url))
+        live = _meeting_pages(fetch(sitemap_url))
     except (OSError, ValueError, ElementTree.ParseError) as exc:
-        live_problem = f"the live feed could not be read ({feed_url}: {exc})"
+        live_problem = f"the live site's page list could not be read ({sitemap_url}: {exc})"
 
     if age > STALE and not has_deploy_line:
-        # A killed run whose items a later hand deploy already put on the site is fine.
-        hand_deployed = (
-            live is not None
-            and bool(local)
-            and {item.guid for item in local} <= {item.guid for item in live}
-        )
+        # A killed run whose pages a later hand deploy already put on the site is fine.
+        hand_deployed = live is not None and bool(local) and set(local) <= set(live)
         if not hand_deployed:
             problems.append(
                 f"the newest run ({log.name}) started {_hours(age)} ago and never reported a deploy"
@@ -280,12 +284,11 @@ def check_city(
     if live_problem is not None:
         problems.append(live_problem)
     elif live is not None and not still_running:
-        live_guids = {item.guid for item in live}
-        missing = [item for item in local if item.guid not in live_guids]
+        missing = [path for path in local if path not in live]
         if missing:
-            titles = "; ".join(item.title for item in missing[:3])
+            shown = "; ".join(missing[:3])
             problems.append(
-                f"the live feed is missing {len(missing)} item(s) the local feed has: {titles}"
+                f"the live site is missing {len(missing)} page(s) the local site has: {shown}"
             )
 
     return problems

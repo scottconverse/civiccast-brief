@@ -843,3 +843,40 @@ def test_a_site_that_blocks_the_reader_is_an_amber_problem_with_its_reason(
     )
     [other] = [problem for problem in problems if problem is not site]
     assert "part of its sources could not be read" in other.message
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_an_old_podcast_is_a_problem_only_while_podcasts_are_on(tmp_path: Path, on: bool) -> None:
+    folder = tmp_path / "weekly-superior"
+    log = "2026-12-16T06:00:00 weekly run started\n2026-12-16T07:00:01 weekly run exit code 0\n"
+    _install_log(tmp_path, "superior", "2026-12-16_0600.log", log)
+    entry = {"week": "2026-12-16", "status": "failed", "error": "script repair failed"}
+    told = {**entry, "done": ["recap", "article"]}
+    data = {"meetings": {"a": told}, "roundups": {}, "audio_on": on}
+    state = folder / "runs" / "weekly" / "weekly-state.json"
+    state.write_text(json.dumps(data), encoding="utf-8")
+    with ReviewStore(folder / "desk.db") as store:
+        for name in ("waits", "held"):
+            item = store.add_item(
+                meeting_id=name,
+                title=f"Podcast that {name}",
+                meeting_date="December 15, 2026",
+                checks_passed=False,
+                auto_publish=True,
+            )
+        store.hold_did_not_run(item.id, "a number is wrong")
+    with sqlite3.connect(folder / "desk.db") as conn:
+        conn.execute("UPDATE items SET updated_at = ?", ("2026-12-10T12:00:00+00:00",))
+    collection = collect_cities(tmp_path, now=NOW, cities=("superior",))
+    problems = build_problems(
+        cities=collection.cities,
+        tasks=_healthy_tasks("Superior"),
+        backups=_healthy_backups(),
+        machine={"disk": {}},
+        desk={"ok": True},
+        now=NOW,
+    )
+    assert len(problems) == (3 if on else 0), [problem.message for problem in problems]
+    # The items stay on the desk, and are counted there.
+    city = collection.cities[0]
+    assert city.items["held"] == 1 and city.items["review"] == 1
