@@ -110,11 +110,11 @@ FACTS: the story at the end is the only source. It is given sentence by sentence
 
 STRUCTURE, in this order:
 1. Pat (S1): one short intro, in this form: "Welcome to CivicCast Brief. I'm Pat. Today we're covering the (governing body as named in the meeting header below) meeting of (date)." No claim id and no other fact.
-2. The news. The first line after the intro says what happened, and the next lines say why it matters as the story states it. No CHAPTER line before this.
+2. The news. A CHAPTER line named for this main news comes straight after the intro. The first line under it says what happened, and the next lines say why it matters as the story states it.
 3. The rest of that news: how it works, who wants what and who disagrees, and what happens next, in the story's own order of importance.
 4. Then the story's other subjects, at most {chapters}, in its order, each told in a few connected lines: what it is, then why it matters or who disagrees. Take first the ones that touch people who live there: a decision, money, a rule, a service, a dispute, what residents came to say, a date to act on. Leave the other subjects out, and also a bare list of dates, procedure, a roll call, an address, a page number, and how the captions or the packet record something.
 5. Last line: Alex (S2) points listeners to the meeting recording on {video_destination}. This line states no other fact and needs no claim id.
-CHAPTER lines: one where the story turns to each of those other subjects. A title is a plain name of that subject, never "Other business", in 45 characters or fewer, starting with a capital letter, with numbers in digits. It is shown on screen and never spoken.
+CHAPTER lines: one for the main news, before its first line, and one where the story turns to each of those other subjects. A title is a plain name of its subject, never "Other business", in 45 characters or fewer, starting with a capital letter, with numbers in digits. It is shown on screen and never spoken.
 
 """
     + _EAR

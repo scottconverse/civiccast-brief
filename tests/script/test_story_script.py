@@ -11,7 +11,7 @@ from civiccast_brief.episode import build
 from civiccast_brief.review.desk import stage_item
 from civiccast_brief.review.store import ReviewStore
 from civiccast_brief.script import cli
-from civiccast_brief.script.checker import check_script, drop_unsupported
+from civiccast_brief.script.checker import LEAD_TITLE, check_script, drop_unsupported
 from civiccast_brief.script.recap import Claim, Recap, recap_to_dict, save_recap
 from civiccast_brief.script.story import StoryError, load_story, story_recap
 from civiccast_brief.script.writer import (
@@ -82,7 +82,9 @@ RIGHT = ScriptLine("S2", "That's a lot.")
 ROUTES = ScriptLine(CHAPTER, "Bus routes", ("p03-1",))
 BUSES = ScriptLine("S1", "The board approved two new bus routes, six to one.", ("p03-1",))
 OUTRO = ScriptLine("S2", "Watch the full meeting on the city's YouTube channel.")
-GOOD = [INTRO, NEWS, SLOW, ASK, COST, RIGHT, ROUTES, BUSES, OUTRO]
+LEAD = ScriptLine(CHAPTER, "Screen time", ("p01-1",))
+TOP = ScriptLine(CHAPTER, LEAD_TITLE, ("headline",))
+GOOD = [INTRO, LEAD, NEWS, SLOW, ASK, COST, RIGHT, ROUTES, BUSES, OUTRO]
 
 JUNK = [
     "I'm glad we're doing this.",
@@ -102,7 +104,7 @@ def _codes(lines, recap=RECAP):
 
 
 def _with(*extra):
-    return [INTRO, NEWS, *extra, SLOW, OUTRO]
+    return [INTRO, TOP, NEWS, *extra, SLOW, OUTRO]
 
 
 def test_the_storys_parts_are_the_only_claims_in_its_order_with_their_times():
@@ -131,7 +133,7 @@ def test_talk_about_the_hosts_or_the_script_fails_and_is_cut(text):
     # Also with a story part's id on it, which the uncited rule cannot see.
     for ids in ((), ("p01-2",)):
         lines = _with(ScriptLine("S1", text, ids))
-        assert {line for line, _ in _codes(lines)} == {3}, ids
+        assert {line for line, _ in _codes(lines)} == {4}, ids
         kept, dropped = drop_unsupported(RECAP, lines)
         assert kept == _with()
         assert [line.text for line in dropped] == [text]
@@ -149,7 +151,7 @@ CITED_JUNK = [
 
 @pytest.mark.parametrize("text, cited", CITED_JUNK)
 def test_filler_with_a_word_of_the_story_and_its_id_fails(text, cited):
-    assert _codes(_with(ScriptLine("S1", text, (cited,)))) == {(3, "show_talk")}
+    assert _codes(_with(ScriptLine("S1", text, (cited,)))) == {(4, "show_talk")}
 
 
 def _story(*paragraphs, heading=None):
@@ -163,27 +165,27 @@ def test_a_word_of_the_show_that_the_story_has_is_news():
     line = ScriptLine(
         "S1", "The pause on the bus line lasts until the budget is ready.", ("p01-1",)
     )
-    assert _codes([INTRO, line, OUTRO], recap) == set()
+    assert _codes([INTRO, TOP, line, OUTRO], recap) == set()
 
 
 @pytest.mark.parametrize(
     "text", ["It passed.", "It carried.", "Only one member voted no.", "Nearly everyone voted yes."]
 )
 def test_a_short_outcome_passes(text):
-    assert _codes([INTRO, NEWS, BUSES, ScriptLine("S2", text, ("p03-1",)), OUTRO]) == set()
+    assert _codes([INTRO, TOP, NEWS, BUSES, ScriptLine("S2", text, ("p03-1",)), OUTRO]) == set()
 
 
 def test_an_answer_passes_whatever_its_words():
     ask = ScriptLine("S1", "Did the new routes get through?")
     answer = ScriptLine("S2", "Yes, they did.", ("p03-1",))
-    assert _codes([INTRO, NEWS, ask, answer, OUTRO]) == set()
+    assert _codes([INTRO, TOP, NEWS, ask, answer, OUTRO]) == set()
 
 
 @pytest.mark.parametrize(
     "text", ["Which lines change?", "Is the money ready?", "What does this mean for your child?"]
 )
 def test_a_real_question_passes(text):
-    assert _codes([INTRO, NEWS, ScriptLine("S2", text), BUSES, OUTRO]) == set()
+    assert _codes([INTRO, TOP, NEWS, ScriptLine("S2", text), BUSES, OUTRO]) == set()
 
 
 @pytest.mark.parametrize(
@@ -194,35 +196,35 @@ def test_a_real_question_passes(text):
     ],
 )
 def test_a_question_and_its_answer_go_together(ask, answer):
-    kept, dropped = drop_unsupported(RECAP, [INTRO, NEWS, ask, answer, BUSES, OUTRO])
-    assert (kept, dropped) == ([INTRO, NEWS, BUSES, OUTRO], [ask, answer])
+    kept, dropped = drop_unsupported(RECAP, [INTRO, TOP, NEWS, ask, answer, BUSES, OUTRO])
+    assert (kept, dropped) == ([INTRO, TOP, NEWS, BUSES, OUTRO], [ask, answer])
 
 
 def test_a_question_too_many_takes_its_answer_with_it():
     when = ScriptLine("S2", "When could that be?")
     answer = ScriptLine("S1", "On January twelfth.", ("p01-1",))
-    kept, dropped = drop_unsupported(RECAP, [INTRO, when, answer, ASK, COST, NEWS, OUTRO])
-    assert (kept, dropped) == ([INTRO, when, answer, NEWS, OUTRO], [ASK, COST])
+    kept, dropped = drop_unsupported(RECAP, [INTRO, TOP, when, answer, ASK, COST, NEWS, OUTRO])
+    assert (kept, dropped) == ([INTRO, TOP, when, answer, NEWS, OUTRO], [ASK, COST])
 
 
 def test_someones_opinion_keeps_its_speaker():
     recap = _story("A commenter on Zoom said they hoped new members would vote their conscience.")
     bare = ScriptLine("S1", "New members should vote their conscience.", ("p01-1",))
-    assert _codes([INTRO, bare, OUTRO], recap) == {(2, "attribution")}
+    assert _codes([INTRO, TOP, bare, OUTRO], recap) == {(3, "attribution")}
     told = ScriptLine("S2", "A Zoom commenter had a wish for the new members.", ("p01-1",))
     says = ScriptLine("S2", "A Zoom commenter spoke of hope, in their words.", ("p01-1",))
     who = ScriptLine("S2", "What did one commenter ask for?")
-    assert _codes([INTRO, told, bare, OUTRO], recap) != set()
+    assert _codes([INTRO, TOP, told, bare, OUTRO], recap) != set()
     # Named only afterwards, the speaker comes too late.
-    assert _codes([INTRO, bare, says, OUTRO], recap) == {(2, "attribution")}
+    assert _codes([INTRO, TOP, bare, says, OUTRO], recap) == {(3, "attribution")}
     for beside in (says, who):
-        assert _codes([INTRO, beside, bare, OUTRO], recap) == set()
+        assert _codes([INTRO, TOP, beside, bare, OUTRO], recap) == set()
 
 
 def test_a_fact_from_the_next_sentence_needs_its_own_id():
     recap = _story("Kelly Watt serves to 2030. Debra Bowes serves to 2028.")
     swapped = ScriptLine("S1", "Kelly Watt serves to twenty twenty-eight.", ("p01-1",))
-    assert _codes([INTRO, swapped, OUTRO], recap) == {(2, "number")}
+    assert _codes([INTRO, TOP, swapped, OUTRO], recap) == {(3, "number")}
 
 
 def test_a_sentence_is_not_cut_at_a_short_word_and_is_after_a_quote():
@@ -241,13 +243,38 @@ def test_replaced_titles_are_not_the_same_twice(heading):
     marks = [ScriptLine(CHAPTER, "Quorbex drive"), ScriptLine(CHAPTER, "Zorvane talk")]
     kept, _dropped = drop_unsupported(recap, [INTRO, marks[0], trees, marks[1], pool, OUTRO])
     titles = [line.text for line in kept if line.is_chapter]
-    assert titles == ["Also at the meeting", "More from the meeting"]
+    assert titles == [LEAD_TITLE, "Also at the meeting"]
     assert _codes(kept, recap) == set()
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        [NEWS],  # the lead would play under "Bus routes", which the audio puts at 0:00
+        [NEWS, ScriptLine(CHAPTER, "Screen time", ("p02-1",))],
+        [ScriptLine(CHAPTER, "Bus routes", ("p03-1",)), NEWS],
+    ],
+)
+def test_the_lead_news_has_its_own_first_chapter(opening):
+    lines = [INTRO, *opening, SLOW, ROUTES, BUSES, OUTRO]
+    assert _codes(lines) == {(2, "lead_chapter")}
+    kept, _dropped = drop_unsupported(RECAP, lines)
+    assert kept[:3] == [INTRO, TOP, NEWS]
+    assert _codes(kept) == set()
+    recap = Recap("Superior", "Board of Education", "December 15, 2026", "v", RECAP.claims)
+    assert _codes(lines, recap) == set()  # a script from a recap is as before
+
+
+def test_a_script_that_opens_with_another_subject_is_refused():
+    lines = [INTRO, ROUTES, BUSES, LEAD, NEWS, SLOW, OUTRO]
+    assert _codes(lines) == {(2, "lead_chapter")}
+    kept, _dropped = drop_unsupported(RECAP, lines)
+    assert (2, "lead_chapter") in _codes(kept)  # no cut can put the lead first
 
 
 def test_filler_joined_to_news_fails():
     joined = ScriptLine("S1", f"{SLOW.text} Then the next chapter.", ("p02-1",))
-    assert (3, "show_talk") in _codes([INTRO, NEWS, joined, OUTRO])
+    assert (4, "show_talk") in _codes([INTRO, TOP, NEWS, joined, OUTRO])
 
 
 def test_a_recaps_script_is_checked_as_before():
@@ -258,31 +285,31 @@ def test_a_recaps_script_is_checked_as_before():
 
 
 def test_only_a_very_few_reactions_may_stay():
-    lines = [INTRO, NEWS, RIGHT, SLOW, RIGHT, COST, RIGHT, BUSES, OUTRO]
-    assert _codes(lines) == {(7, "padding")}
+    lines = [INTRO, TOP, NEWS, RIGHT, SLOW, RIGHT, COST, RIGHT, BUSES, OUTRO]
+    assert _codes(lines) == {(8, "padding")}
     kept, _dropped = drop_unsupported(RECAP, lines)
     assert _codes(kept) == set()
 
 
 def test_a_question_needs_an_answer_and_news_around_it():
-    assert _codes([INTRO, NEWS, ASK, RIGHT, SLOW, OUTRO]) == {(3, "padding")}
-    many = [INTRO, NEWS, ASK, COST, ScriptLine("S2", "Who asked?"), SLOW, OUTRO]
-    assert _codes(many) == {(5, "padding")}
+    assert _codes([INTRO, TOP, NEWS, ASK, RIGHT, SLOW, OUTRO]) == {(4, "padding")}
+    many = [INTRO, TOP, NEWS, ASK, COST, ScriptLine("S2", "Who asked?"), SLOW, OUTRO]
+    assert _codes(many) == {(6, "padding")}
 
 
 def test_the_repair_goes_on_until_no_filler_is_left():
     """A cut line of news can leave more questions than the rest allows."""
     wrong = ScriptLine("S1", "Quorbex approved nine routes.", ("p03-1",))
     who = ScriptLine("S2", "Who asked?")
-    lines = [INTRO, NEWS, BUSES, wrong, wrong, ASK, COST, who, SLOW, OUTRO]
-    assert _codes(lines) == {(4, "name"), (4, "number"), (5, "name"), (5, "number")}
+    lines = [INTRO, TOP, NEWS, BUSES, wrong, wrong, ASK, COST, who, SLOW, OUTRO]
+    assert _codes(lines) == {(5, "name"), (5, "number"), (6, "name"), (6, "number")}
     kept, dropped = drop_unsupported(RECAP, lines)
     assert dropped == [wrong, wrong, who]
     assert _codes(kept) == set()
 
 
 def test_a_script_longer_than_the_story_is_told():
-    report = check_script(RECAP, [INTRO, *[NEWS, BUSES] * 4, OUTRO])
+    report = check_script(RECAP, [INTRO, TOP, *[NEWS, BUSES] * 4, OUTRO])
     assert "too_long" in {issue.code for issue in report.issues}
 
 
@@ -303,13 +330,20 @@ def folder(tmp_path):
     return tmp_path
 
 
+def _story_on(db, passed=True):
+    return stage_item(
+        *(db,), kind="article", meeting_id="v", title="t", meeting_date=MEETING.meeting_date,
+        body=MEETING.body, checks_passed=passed, checks_note="", article=STORY,
+    )  # fmt: skip
+
+
 def _run(folder, command, *argv):
     story = ["--recap", str(folder / "recap.json"), "--story", str(folder / "article.json")]
     return cli.main([command, *story, *argv])
 
 
 def test_write_check_repair_and_stage_take_the_story(folder, monkeypatch, capsys):
-    answer = [*GOOD[:2], ScriptLine("S1", "The pacing stays clean."), *GOOD[2:]]
+    answer = [*GOOD[:3], ScriptLine("S1", "The pacing stays clean."), *GOOD[3:]]
     prompts = []
 
     def writer(_args, _recap):
@@ -344,14 +378,27 @@ def test_the_desk_stage_checks_the_script_against_the_story(folder, monkeypatch)
     monkeypatch.setattr(build, "voice_map", lambda _dir: {})
     seen = []
 
-    def stage_item(_db, **item):
+    def staged(_db, **item):
         seen.append(item["checks_passed"])
         return type("Item", (), {"id": 1, "status": "published"})
 
-    monkeypatch.setattr(build, "stage_item", stage_item)
+    db = folder / "desk.db"
+    _story_on(db)
+    monkeypatch.setattr(build, "stage_item", staged)
     for story in (None, folder / "article.json"):
-        build.stage(folder / "desk.db", folder, folder / "script.json", story=story)
+        build.stage(db, folder, folder / "script.json", story=story)
     assert seen == [False, True]
+
+
+def test_a_desk_that_is_not_there_is_an_error(folder, capsys):
+    db = folder / "typo.db"
+    with pytest.raises(StoryError, match=r"typo\.db does not exist"):
+        load_story(MEETING, folder / "article.json", db)
+    save_script(GOOD, folder / "script.txt", folder / "script.json")
+    check = ["--script", str(folder / "script.json"), "--db", str(db)]
+    assert _run(folder, "check", *check) == 1
+    assert "typo.db" in capsys.readouterr().err
+    assert not db.exists()
 
 
 def test_a_story_that_did_not_pass_is_refused(folder):
@@ -377,10 +424,7 @@ def test_a_story_that_did_not_pass_is_refused(folder):
 @pytest.mark.parametrize("passed", [True, False])
 def test_the_desk_has_the_last_word_on_a_story(folder, passed):
     db = folder / "desk.db"
-    item = stage_item(
-        *(db,), kind="article", meeting_id="v", title="t", meeting_date=MEETING.meeting_date,
-        body=MEETING.body, checks_passed=passed, checks_note="", article=STORY,
-    )  # fmt: skip
+    item = _story_on(db, passed)
     if passed:
         assert load_story(MEETING, folder / "article.json", db).story_words
         with ReviewStore(db) as store:
@@ -391,10 +435,7 @@ def test_the_desk_has_the_last_word_on_a_story(folder, passed):
 
 def test_the_script_follows_the_story_as_it_is_on_the_desk_now(folder):
     db = folder / "desk.db"
-    item = stage_item(
-        *(db,), kind="article", meeting_id="v", title="t", meeting_date=MEETING.meeting_date,
-        body=MEETING.body, checks_passed=True, checks_note="", article=STORY,
-    )  # fmt: skip
+    item = _story_on(db)
     save_script(GOOD, folder / "script.txt", folder / "script.json")
     check = ["--script", str(folder / "script.json"), "--db", str(db)]
     assert _run(folder, "check", *check) == 0

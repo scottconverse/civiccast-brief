@@ -88,7 +88,7 @@ def story_recap(recap: Recap, article: Article) -> Recap:
         for paragraph in section.paragraphs:
             number += 1
             times = dict.fromkeys(said_at[i] for i in paragraph.claim_ids if i in said_at)
-            # Every moment the paragraph cites, so the second reader is shown them all.
+            # Every moment the paragraph cites.
             said = ", ".join(times)
             body += [
                 part(f"p{number:02d}-{place}", sentence, section.heading or "", said)
@@ -97,9 +97,9 @@ def story_recap(recap: Recap, article: Article) -> Recap:
     return replace(recap, claims=(*top, *body), story_words=story_words(article))
 
 
-def _from_desk(meeting_id: str, db: Path) -> tuple[Article, tuple[Claim, ...] | None]:
-    """The story as it is on the desk now, an editor's changes and all, and the claims saved with
-    a redraft. A story the desk stopped is refused."""
+def _from_desk(meeting_id: str, db: Path) -> tuple[Article, tuple[Claim, ...] | None, str]:
+    """The story as it is on the desk now, an editor's changes and all, the claims saved with a
+    redraft, and its content hash. A story the desk stopped is refused."""
     from civiccast_brief.review.store import ReviewStore
 
     with ReviewStore(db) as store:
@@ -111,7 +111,8 @@ def _from_desk(meeting_id: str, db: Path) -> tuple[Article, tuple[Claim, ...] | 
         raise StoryError(
             f"{_NOT_PASSED}: on the desk it is {item.status}, and it did not pass or was stopped"
         )
-    return article_from_dict(item.article), evidence and recap_from_dict(evidence["recap"]).claims
+    claims = evidence and recap_from_dict(evidence["recap"]).claims
+    return article_from_dict(item.article), claims, item.content_hash
 
 
 def _refused(story: Path, article: Article) -> str:
@@ -138,18 +139,19 @@ def load_story(recap: Recap, story: Path, db: Path | None = None) -> Recap:
     """:func:`story_recap` of a saved story, with the evidence saved beside it when there is any.
     With the desk ``db`` the text is the desk's, not the file's: an editor may have changed it.
     A story that did not pass its checks, or that the desk stopped, is refused."""
-    claims = None
-    on_desk = db is not None and db.is_file()
+    claims, story_hash = None, ""
+    if db is not None and not db.is_file():
+        raise StoryError(f"{_NOT_PASSED}: the review database {db} does not exist")
     try:
-        if on_desk:
-            article, claims = _from_desk(recap.video_id, db)
+        if db is not None:
+            article, claims, story_hash = _from_desk(recap.video_id, db)
         else:
             article = load_article(story)
     except StoryError:
         raise
     except (OSError, ValueError) as exc:
         raise StoryError(f"no finished story could be read, so there is no script: {exc}") from exc
-    if not on_desk and (why := _refused(Path(story), article)):
+    if db is None and (why := _refused(Path(story), article)):
         raise StoryError(f"{_NOT_PASSED}: {why}")
     evidence = Path(story).with_name("story-recap.json")
     if claims:
@@ -158,5 +160,5 @@ def load_story(recap: Recap, story: Path, db: Path | None = None) -> Recap:
         try:
             recap = replace(recap, claims=load_recap(evidence).claims)
         except (OSError, ValueError):
-            pass  # Only the times are lost; the second reader still searches the whole record.
-    return story_recap(recap, article)
+            pass  # Only the times are lost; the script is checked against the story.
+    return replace(story_recap(recap, article), story_hash=story_hash)

@@ -73,6 +73,8 @@ class Recap:
     #: The words of the finished story its claims are (``script/story.py``); 0 for a meeting's own
     #: recap. The script then tells that one story. Never saved.
     story_words: int = 0
+    #: The desk's content hash of that story, when it was read from the desk. Never saved.
+    story_hash: str = ""
 
     def claim(self, claim_id: str) -> Claim | None:
         for claim in self.claims:

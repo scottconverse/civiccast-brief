@@ -30,6 +30,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from importlib import resources
+from itertools import takewhile
 
 from civiccast_brief.article.names import (
     ROLE_WORDS,
@@ -56,6 +57,7 @@ from civiccast_brief.script.recap import (
     video_destination,
 )
 from civiccast_brief.script.writer import (
+    CHAPTER,
     MAX_REACTIONS,
     ROUNDUP_ID,
     SPEAKERS,
@@ -1461,6 +1463,56 @@ def drop_empty_chapters(lines: list[ScriptLine]) -> tuple[list[ScriptLine], list
 
 #: Titles that are true of any part of a meeting, for a story chapter that has no other.
 PLAIN_TITLES = ("Also at the meeting", "More from the meeting")
+#: And for its first chapter, the lead news.
+LEAD_TITLE = "Top story"
+
+
+def _lead_claims(recap: Recap) -> list[Claim]:
+    """The story's lead: its headline, its dek and the paragraphs before its first other heading,
+    or the first paragraph alone when no heading tells them apart."""
+    top = [claim for claim in recap.claims if claim.id in ("headline", "dek")]
+    body = [claim for claim in recap.claims if claim not in top]
+    lead = list(takewhile(lambda claim: claim.topic == body[0].topic, body))
+    if len(lead) == len(body):
+        lead = [claim for claim in body if claim.id.startswith("p01-")]
+    return [*top, *lead]
+
+
+def _opens_with_lead(recap: Recap, lines: list[ScriptLine]) -> bool:
+    """Whether the first news after the intro is the story's lead."""
+    first = 2 if len(lines) > 1 and lines[1].is_chapter else 1
+    for line in lines[first:-1]:
+        if line.is_chapter:
+            return False
+        if line.claim_ids:
+            return not {claim.id for claim in _lead_claims(recap)}.isdisjoint(line.claim_ids)
+    return False
+
+
+def _lead_fault(recap: Recap, lines: list[ScriptLine]) -> str:
+    """Why a story's script does not open with a chapter of its lead news, or "".
+
+    The audio puts the first chapter at 0:00, so without a mark of its own the lead plays under the
+    name of the next subject."""
+    if len(lines) < 2 or not lines[1].is_chapter:
+        return "the lead news needs a CHAPTER line of its own, straight after the intro"
+    if not _opens_with_lead(recap, lines):
+        return "the first chapter must open with the story's lead news, before any other subject"
+    title = lines[1]
+    spoken = [lines[0], ScriptLine(title.speaker, title.text), *lines[2:]]
+    about = [*_lead_claims(recap), *chapter_claims(recap, spoken, 1)]
+    words = _telling(" ".join(f"{claim.topic} {claim.text}" for claim in about))
+    if title.text != LEAD_TITLE and not _telling(title.text) & words:
+        return "the first chapter's title must name the story's lead news"
+    return ""
+
+
+def _with_lead_mark(recap: Recap, lines: list[ScriptLine]) -> list[ScriptLine]:
+    """A story's script with a plain first mark where the lead news has none, or a wrong one."""
+    if not recap.story_words or not _lead_fault(recap, lines) or not _opens_with_lead(recap, lines):
+        return lines
+    mark = ScriptLine(CHAPTER, LEAD_TITLE, (_lead_claims(recap)[0].id,))
+    return [lines[0], mark, *lines[2 if lines[1].is_chapter else 1 :]]
 
 
 def _claim_title(
@@ -1475,7 +1527,10 @@ def _claim_title(
     spoken = [*lines[:index], ScriptLine(mark.speaker, mark.text), *lines[index + 1 :]]
     claims = chapter_claims(recap, spoken, index)
     topics = [(claim.topic.strip(), claim.id) for claim in claims]
-    if recap.story_words and claims:
+    if recap.story_words and index == 1:
+        topics = [topic for topic in topics if topic[0] not in PLAIN_TITLES]
+        topics += [(LEAD_TITLE, claim.id) for claim in claims[:1]]
+    elif recap.story_words and claims:
         # A story's section can have no heading, and one heading can cover several subjects.
         topics += [(title, claims[0].id) for title in PLAIN_TITLES]
     for topic, claim_id in topics:
@@ -1542,12 +1597,12 @@ def cut_lines(
             dropped.append(kept[index])
             marks[index] = _claim_title(recap, kept, index, roster) if retitle else None
             kept[index] = marks[index] or kept[index]  # The next title is not this one again.
-    kept = [line for line in marks if line is not None]
+    kept = _with_lead_mark(recap, [line for line in marks if line is not None])
     while (orphan := _pointless(recap, kept)) is not None:
         gone = _with_pairs(recap, kept, {orphan})
         dropped += [kept[index] for index in sorted(gone)]
         kept = [line for index, line in enumerate(kept) if index not in gone]
-    return kept, dropped
+    return _with_lead_mark(recap, kept), dropped
 
 
 #: How a line opens that leans on the one before it.
@@ -1639,6 +1694,8 @@ def check_script(
             claims = chapter_claims(recap, lines, number - 1)
             _check_title(number, line.text, claims, recap, report.issues, roster)
     if recap.story_words:
+        if why := _lead_fault(recap, lines):
+            report.issues.append(Issue(min(2, len(lines)), "error", "lead_chapter", why))
         for place, (code, why) in _padding(recap, lines).items():
             report.issues.append(Issue(place + 1, "error", code, why))
         # The intro and the sign-off are not the story's, so they do not count.
