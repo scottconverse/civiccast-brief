@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from civiccast_brief.article import ground
+from civiccast_brief.article.writer import article_from_dict
 from civiccast_brief.script import cli
 from civiccast_brief.script.llm import ModelUnreachable
-from civiccast_brief.script.recap import Claim, Recap, save_recap
+from civiccast_brief.script.recap import Claim, Recap, load_recap, save_recap
+from civiccast_brief.script.spoken import CHECK_NAME, Records, SpokenCheck
+from civiccast_brief.script.story import story_recap
 from civiccast_brief.script.writer import CHAPTER, ScriptLine, load_script, script_to_dict
 
 CAPTIONS = [
@@ -549,3 +553,54 @@ def test_a_roundup_whose_meetings_are_not_known_could_not_be_checked(tmp_path, m
     recap["video_id"] = "roundup"
     studio.recap.write_text(json.dumps(recap), "utf-8")
     assert studio.write(Reader(), GOOD) == cli.UNCHECKED_EXIT
+
+
+# ----- A script made from the finished story -------------------------------------------------
+
+
+def _from_story(folder: Path, text: str) -> SpokenCheck:
+    recap_file = _meeting(folder)
+    story = {"headline": "Council weighs rezoning", "sections": [
+        {"heading": "Frontier Avenue", "paragraphs": [{"text": text, "cites": ["c01"]}]}
+    ]}  # fmt: skip
+    recap = story_recap(load_recap(recap_file), article_from_dict(story))
+    return SpokenCheck(recap, Records(recap_file, recap, None, None), folder / CHECK_NAME)
+
+
+POSTPONED = "The council postponed the Frontier Avenue rezoning to January."
+
+
+def test_a_story_s_script_is_read_against_the_story_and_not_the_meeting_record(
+    tmp_path, monkeypatch
+):
+    """The captions say that the motion carried, and the story does not: the script may not."""
+    check = _from_story(tmp_path, POSTPONED)
+    later = ScriptLine("S1", "The council put off the rezoning until January.", ("p01-1",))
+    record = ScriptLine("S1", "The minutes were not available.", ("p01-1",))
+    lines = [INTRO, replace(REZONING, claim_ids=("p01-1",)), later, REZONED, record, OUTRO]
+    told = "postponed the Frontier Avenue rezoning to January"
+    reader = Reader(FACTS | {
+        REZONING.text: ("supported", told, ""),
+        later.text: ("supported", told, ""),
+        REZONED.text: ("supported", VOTE_SAID, ""),  # words of the captions only
+    })  # fmt: skip
+    monkeypatch.setattr(ground, "second_reader", lambda _body="": reader)
+    check.read(lines)
+    assert check.unbacked(lines) == {3, 4}
+    assert all(POSTPONED in str(row) for row in reader.rows())
+    assert not any("carries six to one" in prompt for prompt in reader.prompts)
+    assert all("It is the only source" in prompt for prompt in reader.prompts)
+    assert "against the story" in check.issues(lines)[0].message
+
+
+def test_a_finding_from_an_older_text_of_the_story_is_not_used(tmp_path, monkeypatch):
+    proof = "approved the Frontier Avenue rezoning on Tuesday"
+    reader = Reader(FACTS | {REZONED.text: ("supported", proof, "")})
+    monkeypatch.setattr(ground, "second_reader", lambda _body="": reader)
+    lines = [INTRO, REZONED, OUTRO]
+    first = _from_story(tmp_path, "The council approved the Frontier Avenue rezoning on Tuesday.")
+    first.read(lines)
+    assert first.unbacked(lines) == set()
+    edited = _from_story(tmp_path, POSTPONED)
+    edited.read(lines)
+    assert edited.unbacked(lines) == {1}

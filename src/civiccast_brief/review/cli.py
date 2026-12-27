@@ -143,7 +143,7 @@ def _serve(
         if work is not None and city is None:
             print("error: --work needs --city, which picks the writers' models", file=sys.stderr)
             return 1
-    writer = desk_writer(work, city) if work is not None else None
+    writer = desk_writer(work, city, db=db) if work is not None else None
     try:
         if cities is not None:
             cities.mkdir(parents=True, exist_ok=True)

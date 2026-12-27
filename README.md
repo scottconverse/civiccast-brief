@@ -34,7 +34,8 @@ captions through its existing paths.
    Automated checks flag unsupported claims, numbers and names against the meeting record. A separate
    model check, through the same model ladder, reads every line beside the captions, document pages
    and votes and must copy the words that prove it. The audio script gets the same check.
-4. Only with `--audio` (off by default): writes a two-host podcast script for Pat and Alex and
+4. Only with `--audio` (off by default): writes a two-host podcast script for Pat and Alex from
+   the published story and
    renders it with Gemini TTS, with LFM3 on the PC as the fallback; Dia2 and Chatterbox
    are also available.
 5. Builds a static city site: stories with a picture on each card, an audio player with volume and
