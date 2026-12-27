@@ -1,4 +1,4 @@
-"""The weekly run: every new meeting becomes a recap, a script, an episode and a story.
+"""The weekly run: every new meeting becomes a recap and a story, and an episode when asked for.
 
 For each meeting :mod:`find` turned up, in date order:
 
@@ -13,8 +13,11 @@ For each meeting :mod:`find` turned up, in date order:
 6. ``article skill`` (Scott's report-local-news skill run as an agent in its own folder) and
    ``article stage``, with ``documents.json`` when there is one.
 
-With ``Settings.roundups`` (``--roundups``, off by default) and two or more meetings done in the
-window, a roundup follows: ``script roundup``, a script, a written title, and its story built from
+Steps 3 and 4 are the podcast. They run only with ``Settings.audio`` (``--audio``, off by
+default); without it a meeting is done when its story is.
+
+With ``Settings.roundups`` (``--roundups``, off by default, and only with ``--audio``) and two or
+more meetings done in the window, a roundup follows: ``script roundup``, a script, a written title, and its story built from
 the new meeting stories (``article from-stories``).
 
 Then, when the site settings are given: ``review export``; for each published episode not built
@@ -40,6 +43,7 @@ import re
 import shutil
 import time
 import traceback
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
@@ -143,6 +147,9 @@ PUBLISH_KEYS = (
 )
 #: In the state: whether the last whole run made roundups. Without it they are off.
 ROUNDUPS_KEY = "roundups_on"
+#: In the state: whether the last whole run made podcasts. Without it they are off.
+AUDIO_KEY = "audio_on"
+ROUNDUPS_NEED_AUDIO = "--roundups needs --audio: a roundup's page is its podcast episode's page"
 ROUNDUP_RETRY_DAYS = 21
 ROUNDUP_MAX_ATTEMPTS = 3
 #: An unfinished meeting is tried for this long after the run that first left it unfinished, and
@@ -246,8 +253,12 @@ class Settings:
     transcribe_youtube: str | None = None
     #: Write a short brief from the documents of a meeting that has no video (off by default).
     document_briefs: bool = False
-    #: Make the weekly roundup and retry failed ones (off by default).
+    #: Make the weekly roundup and retry failed ones (off by default). It needs ``audio``: a
+    #: roundup's page is its episode's page.
     roundups: bool = False
+    #: Write each meeting's podcast script and stage its episode (off by default). An episode
+    #: already published gets its audio either way.
+    audio: bool = False
     #: Video ids to run again: each is run even when the state says it is done, and the desk
     #: items it already has have their content replaced with this run's.
     redo: tuple[str, ...] = ()
@@ -470,6 +481,32 @@ def owed_meetings(state: State, last: date) -> dict[str, dict[str, Any]]:
     return owed
 
 
+def _only_podcast_left(settings: Settings, entry: Mapping[str, Any]) -> bool:
+    """Whether an unfinished meeting has its story, and this run makes no podcast."""
+    return not settings.audio and _is_unfinished(entry) and "article" in entry.get("done", [])
+
+
+def finish_without_podcast(
+    state: State, settings: Settings, meetings: Iterable[Found] = ()
+) -> None:
+    """Without ``--audio``, a meeting that an earlier run left unfinished only because of its
+    podcast is done. One of ``meetings`` whose official record gives it another date is not: its
+    story is of the wrong day."""
+    days = {m.key: m.day.isoformat() for m in meetings if m.official_record is not None}
+    for key, entry in state.data["meetings"].items():
+        if _only_podcast_left(settings, entry) and days.get(key) in (None, entry.get("day")):
+            entry.update(status="done", error="")
+
+
+def _episode_run(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """What a redo without ``--audio`` keeps of the earlier run: the folder and the script its
+    episode was made from. The episode stays on the desk, and builds only from those."""
+    if not entry.get("script_json") and "episode" not in entry.get("done", []):
+        return {}
+    kept = {key: entry[key] for key in ("script_txt", "script_json") if key in entry}
+    return {**kept, "episode_folder": entry.get("episode_folder") or entry["folder"]}
+
+
 def _mark_owed(entry: dict[str, Any], meeting: Found, last: date) -> None:
     """Record a meeting this run means to do before its turn comes, so one the time budget, an
     ended task or a crash cuts off is still owed. An unfinished entry keeps its history, and so
@@ -597,6 +634,10 @@ GARBLED = (ValueError, RecursionError)
 LEFT_OUT_NAME = "left-out.json"
 #: Every page the site ever had, for the site build.
 PAST_PAGES_NAME = "past-pages.json"
+#: The story of each episode that once had another id, for the site build.
+EPISODE_STORIES_NAME = "episode-stories.json"
+#: Said of a meeting that is done with a story and an empty recap.
+NO_FACTS_LINE = "NOTE: the recap has no facts from the meeting; the story is from the record alone"
 #: In a meeting's folder while its saved script waits to be checked: what was tried by then.
 SCRIPT_WAITS = "script-unchecked.txt"
 WRITTEN, REWRITTEN = "written", "rewritten"
@@ -677,10 +718,15 @@ def _on_desk(settings: Settings, folder: Path, kind: str) -> DeskItem | None:
 
 
 def _redo_line(settings: Settings, meeting: Found) -> str:
-    """``redo <id>: replaced item N (episode) and M (article): <status>`` for the log."""
+    """``redo <id>: replaced item N (episode) and M (article): <status>`` for the log. Without
+    ``--audio`` only the story was replaced."""
     with ReviewStore(settings.db) as store:
         episode = store.item_for(meeting.video, "episode")
         article = store.item_for(meeting.video, "article")
+    if not settings.audio:
+        replaced = "no article item" if article is None else f"item {article.id} (article)"
+        status = "absent" if article is None else article.status
+        return f"redo {meeting.video}: replaced {replaced}: article {status}"
 
     def part(item: DeskItem | None, kind: str) -> str:
         return f"item {item.id} ({kind})" if item is not None else f"no {kind} item"
@@ -865,7 +911,9 @@ def _media_links(meeting: Found, entry: dict[str, Any]) -> tuple[str, str]:
 def _entry_lines(entry: Mapping[str, Any]) -> list[str]:
     """What a meeting's steps have to say in the report, whether it was made or failed."""
     return [
-        line for part in ("documents", "audio", "roster", "links") for line in entry.get(part, [])
+        line
+        for part in ("documents", "audio", "no_facts", "roster", "links")
+        for line in entry.get(part, [])
     ]
 
 
@@ -883,6 +931,7 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
                 "done",
                 "documents",
                 "audio",
+                "no_facts",
                 "roster",
                 "script_txt",
                 "script_json",
@@ -998,6 +1047,7 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
             argv.append("--reuse-draft")
         code = steps.meeting([*argv, *source])
         entry["audio"] = [f"AUDIO PROBLEM: {short}" for short in short_recordings(folder)]
+        entry.pop("no_facts", None)
         if code == INCOMPLETE_RECAP_EXIT:
             entry["incomplete_recap"] = retry_key
             raise StepFailed("meeting run failed: recap coverage incomplete")
@@ -1020,6 +1070,9 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
         if "article" not in done:
             entry["article"] = _article(steps, settings, folder)
             done.append("article")
+        if not settings.audio:
+            entry["no_facts"] = [NO_FACTS_LINE]
+            return
         raise StepFailed(
             "the recap has no facts from the meeting; no podcast yet, recap retried next run"
         )
@@ -1036,12 +1089,13 @@ def run_meeting(steps: Steps, settings: Settings, meeting: Found, entry: dict[st
         entry["article"] = _article(steps, settings, folder)
 
     failures: list[str] = []
-    _try_step(done, "script", script, failures)
-    if failures and settings.redo:
-        # The desk keeps the earlier run's items, both of them, until this run has a script.
-        raise StepFailed(failures[0])
-    if "script" in done:
-        _try_step(done, "episode", episode, failures)
+    if settings.audio:
+        _try_step(done, "script", script, failures)
+        if failures and settings.redo:
+            # The desk keeps the earlier run's items, both of them, until this run has a script.
+            raise StepFailed(failures[0])
+        if "script" in done:
+            _try_step(done, "episode", episode, failures)
     _try_step(done, "article", article, failures)
     if failures:
         raise StepFailed("; ".join(failures))
@@ -2075,9 +2129,20 @@ def publish(
         for path, meta in items
         if meta.get("kind") == "article" and meta.get("status") == "published"
     ]
-    articles = {meta["meeting_id"]: path for path, meta in published_stories}
     stories = {meta["meeting_id"]: meta for _, meta in published_stories}
     runs = _run_folders(state)
+    #: The same, with the folder each episode was made in (:func:`_episode_run`).
+    episode_runs = {
+        meeting_id: {**entry, "folder": entry.get("episode_folder") or entry["folder"]}
+        for meeting_id, entry in runs.items()
+    }
+    #: The story each episode is assembled with. One from a later run than its episode rests on
+    #: that run's claims, so it reaches the episode's page through its own file only.
+    articles = {
+        meta["meeting_id"]: path
+        for path, meta in published_stories
+        if "episode_folder" not in runs.get(meta["meeting_id"], {})
+    }
     built: dict[str, str] = state.data.setdefault("built", {})
     #: The desk content each built episode was built from, so a redraft is built again.
     built_from: dict[str, str | None] = state.data.setdefault("built_from", {})
@@ -2153,9 +2218,9 @@ def publish(
             or _roundup_story_changed(state, built_file, stories[meeting_id])
         )
         if unchanged and not story_wanted:
-            log += _keep_built(steps, site, built_file, runs.get(meeting_id), meeting_id)
+            log += _keep_built(steps, site, built_file, episode_runs.get(meeting_id), meeting_id)
             continue
-        entry = runs.get(meeting_id)
+        entry = episode_runs.get(meeting_id)
         if entry is None:
             if unchanged:
                 why = old_story_why if _carries_story(built_file) else missing_why
@@ -2289,6 +2354,10 @@ def publish(
     past_pages = settings.work / PAST_PAGES_NAME
     past_pages.write_text(json.dumps(_past_pages(state)), encoding="utf-8")
     argv += ["--past-pages", str(past_pages)]
+    if moved := _episode_stories(site, state):
+        episode_stories = settings.work / EPISODE_STORIES_NAME
+        episode_stories.write_text(json.dumps(moved), encoding="utf-8")
+        argv += ["--episode-stories", str(episode_stories)]
     state.save()
     try:
         _call(steps.site, [*argv, "--left-out", str(left_out)], "site build")
@@ -2330,6 +2399,19 @@ def _past_pages(state: State) -> list[str]:
     items = ("/episodes/", f"/{STORIES_DIR}/")
     newest_first = state.data["pages"][::-1]
     return sorted(newest_first, key=lambda page: not page.startswith(items))
+
+
+def _episode_stories(site: Site, state: State) -> dict[str, str]:
+    """Every name an episode had that is not the id of its meeting's story, and that id. The two
+    are the same but for an episode that was renamed. A name that two meetings of one day had is
+    left out: it may be the other one's."""
+    owners = Counter(name for names in state.data["names"].values() for name in set(names))
+    found: dict[str, str] = {}
+    for meeting_id, names in state.data["names"].items():
+        story_id = _file_id(site.episodes / STORIES_DIR / f"{slug(meeting_id)}.json")
+        if story_id:
+            found |= {name: story_id for name in names if name != story_id and owners[name] == 1}
+    return found
 
 
 def _left_out(file: Path) -> dict[str, str]:
@@ -2484,8 +2566,12 @@ def run_week(
     with a line. The roundup and the site build still run. With ``parent_check``, a run whose parent
     task has ended stops at once: the state is saved, and the roundup and the site build are
     skipped."""
+    if settings.roundups and not settings.audio:
+        raise ValueError(ROUNDUPS_NEED_AUDIO)
     steps = steps or Steps()
     state = State(settings.work / STATE_NAME)
+    if limit is None and not settings.redo:
+        finish_without_podcast(state, settings, [*late, *meetings])
     report = Report()
     started = clock()
     settled: dict[str, str] = {}
@@ -2516,6 +2602,7 @@ def run_week(
             for meeting in meetings
             if not meeting.reason
             and state.data["meetings"].get(meeting.key, {}).get("status") != "done"
+            and not _only_podcast_left(settings, state.data["meetings"].get(meeting.key, {}))
         ]
         runnable.sort(key=lambda meeting: meeting.day, reverse=True)
         selected = runnable
@@ -2529,8 +2616,15 @@ def run_week(
                 state.data["meetings"].get(meeting.key, {}).get("status") != "done"
             ):
                 _mark_owed(state.meeting(meeting.key), meeting, last)
-        # The status page reads this: an old failed roundup is no problem while off.
+        # The status page and the desk read these: an old failed roundup or podcast is no
+        # problem while off.
         state.data[ROUNDUPS_KEY] = settings.roundups
+        state.data[AUDIO_KEY] = settings.audio
+        state.save()
+    if settings.audio and not state.data.get(AUDIO_KEY):
+        # A run of one meeting with a podcast can fail too, and that is told. Only a whole run
+        # says podcasts are off.
+        state.data[AUDIO_KEY] = True
         state.save()
     counted = 0
     for meeting in selected:
@@ -2625,7 +2719,7 @@ def run_week(
             continue
         if redoing:
             # A fresh entry: everything is done again. _work puts it in the state at the end.
-            entry = {}
+            entry = {} if settings.audio else _episode_run(entry or {})
         else:
             entry = state.meeting(meeting.key)
         _begin(state, entry, meeting, last, meeting.key in late_keys)

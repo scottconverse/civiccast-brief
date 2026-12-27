@@ -1,7 +1,7 @@
 # CivicCast Brief
 
 CivicCast Brief turns public meetings into reporting residents can check. It reads registered recordings, agendas, packets and minutes when available.
-Readers get a source-linked recap, a cited article and a two-host episode with chapters, a transcript and an RSS feed. Follow a citation to the video timestamp or document page.
+Readers get a source-linked recap and a cited article. A two-host podcast episode with chapters, a transcript and an RSS feed is optional: the weekly run makes one only with `--audio`. Follow a citation to the video timestamp or document page.
 
 [Product website](https://scottconverse.github.io/civiccast-brief/) · [Live Colorado sites](https://civiccastbrief.org/) · [Download signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/CivicCastBrief-Setup-1.2.0.exe) · [User manual](docs/user-manual.md) · [Technical operations](ops/README.md)
 
@@ -36,8 +36,9 @@ captions through its existing paths.
    votes and must copy the words that prove it. The audio script gets the same
    check. Claude normally writes the story; when DeepSeek wrote the text, the same model checks it in
    a separate call.
-4. Writes a two-host podcast script for Pat and Alex and renders it with Gemini TTS, with LFM3 on
-   the PC as the fallback; Dia2 and Chatterbox are also available.
+4. Only with `--audio` (off by default): writes a two-host podcast script for Pat and Alex and
+   renders it with Gemini TTS, with LFM3 on the PC as the fallback; Dia2 and Chatterbox
+   are also available.
 5. Builds a static city site: stories with a picture on each card, an audio player with volume and
    mute, transcript pages, board, topic and monthly archive pages, search, a sitemap and a
    podcast feed.

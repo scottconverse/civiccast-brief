@@ -23,7 +23,7 @@ from civiccast_brief.status.log_parser import (
 from civiccast_brief.status.models import CITIES, city_folder_name, city_name
 from civiccast_brief.weekly import on_site
 from civiccast_brief.weekly.on_site import OnSite
-from civiccast_brief.weekly.run import ROUNDUPS_KEY
+from civiccast_brief.weekly.run import AUDIO_KEY, ROUNDUPS_KEY
 
 _LOG_NAME = re.compile(r"^(publish-)?\d{4}-\d{2}-\d{2}_\d{4}\.log$")
 _WEEKLY_LOG = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{4}\.log$")
@@ -204,6 +204,12 @@ def _roundups_on(state: dict[str, Any]) -> bool:
     return state.get(ROUNDUPS_KEY) is True
 
 
+def _audio_on(state: dict[str, Any]) -> bool:
+    """Whether the city's last whole run made podcasts. While they are off, one that failed or is
+    held from before is no problem."""
+    return state.get(AUDIO_KEY) is True
+
+
 def _state_summary(state: dict[str, Any]) -> dict[str, Any]:
     meetings = _dict(state.get("meetings"))
     roundups = _dict(state.get("roundups"))
@@ -231,6 +237,8 @@ def _state_summary(state: dict[str, Any]) -> dict[str, Any]:
             continue
         if str(entry_dict.get("status") or "") != "failed":
             continue
+        if not _audio_on(state) and "article" in _list(entry_dict.get("done")):
+            continue  # it has its story; only its podcast failed
         failed_meetings.append(
             {
                 "key": str(key),
@@ -326,7 +334,7 @@ DID_NOT_RUN_SHOWN_DAYS = 14
 
 
 def _did_not_run(
-    conn: sqlite3.Connection, now: datetime, roundups: bool
+    conn: sqlite3.Connection, now: datetime, roundups: bool, audio: bool
 ) -> tuple[list[dict[str, Any]], set[int]]:
     """Stories the weekly run holds because they still fail their checks: the ones to report,
     and every one's id. One an editor has since set aside, published or killed is neither."""
@@ -337,8 +345,8 @@ def _did_not_run(
         " (SELECT h.note FROM history h WHERE h.item_id = i.id AND h.action = 'held'"
         "  ORDER BY h.id DESC LIMIT 1) AS note"
         " FROM items i WHERE i.status = 'held' AND (? OR i.meeting_id NOT LIKE 'roundup %')"
-        " ORDER BY i.id",
-        (roundups,),
+        " AND (? OR i.kind != 'episode') ORDER BY i.id",
+        (roundups, audio),
     ):
         note = str(row["note"] or "")
         if note.startswith(DID_NOT_RUN):
@@ -414,8 +422,10 @@ def _desk_summary(
     now: datetime,
     site: OnSite = OnSite(),  # noqa: B008 - a frozen value
     roundups: bool = True,
+    audio: bool = True,
 ) -> dict[str, Any]:
-    """What the desk holds. With ``roundups`` off, a roundup item is counted and not reported."""
+    """What the desk holds. With ``roundups`` off, a roundup item is counted and not reported;
+    with ``audio`` off, so is an episode."""
     if not db_path.is_file():
         return _empty_desk()
     conn = open_sqlite_readonly(db_path)
@@ -454,15 +464,16 @@ def _desk_summary(
                 "meeting_date": _date_text(row["meeting_date"]),
                 "updated_at": str(row["updated_at"] or ""),
             }
-        did_not_run, system_held = _did_not_run(conn, now, roundups)
+        did_not_run, system_held = _did_not_run(conn, now, roundups, audio)
         if roundup_item is not None:
             roundup_item["system_held"] = roundup_item["id"] in system_held
         cutoff = now - timedelta(days=3)
         review_items: list[dict[str, Any]] = []
         for row in conn.execute(
             "SELECT id, title, kind, meeting_date, updated_at FROM items"
-            " WHERE status = 'review' AND (? OR meeting_id NOT LIKE 'roundup %')",
-            (roundups,),
+            " WHERE status = 'review' AND (? OR meeting_id NOT LIKE 'roundup %')"
+            " AND (? OR kind != 'episode')",
+            (roundups, audio),
         ):
             updated = _moment(row["updated_at"])
             if updated is not None and updated < cutoff:
@@ -740,7 +751,7 @@ def collect_cities(
             item.failed_meetings = _list(state_summary.get("failed_meetings"))
             site, recorded_deploy = _site_record(folder, state)
             try:
-                desk = _desk_summary(folder / "desk.db", current, site, roundups)
+                desk = _desk_summary(folder / "desk.db", current, site, roundups, _audio_on(state))
             except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
                 desk = _empty_desk()
                 item.desk_error = f"{type(exc).__name__}: {exc}"
