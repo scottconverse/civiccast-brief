@@ -1,6 +1,6 @@
 # CivicCast Brief
 
-CivicCast Brief turns public meetings into reporting residents can check. It reads registered recordings, agendas, packets and minutes when available.
+CivicCast Brief turns public meetings into reporting residents can check. [A Fork Commons project](https://forkcommons.org/projects/civiccast-brief.html). It reads registered recordings, agendas, packets and minutes when available.
 Readers get a source-linked recap and a cited article. A two-host podcast episode with chapters, a transcript and an RSS feed is optional: the weekly run makes one only with `--audio`. Follow a citation to the video timestamp or document page.
 
 [Product website](https://scottconverse.github.io/civiccast-brief/) · [Live Colorado sites](https://civiccastbrief.org/) · [Download signed Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/CivicCastBrief-Setup-1.2.0.exe) · [User manual](docs/user-manual.md) · [Technical operations](ops/README.md)
