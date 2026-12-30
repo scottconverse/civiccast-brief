@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import urlparse
 from xml.etree import ElementTree
 
-from civiccast_brief.site import build, images, live_check
+from civiccast_brief.site import build, images, live_check, seo
 from civiccast_brief.site.model import InputError
 from civiccast_brief.site.pages import (
     ANALYTICS_CONNECT_ORIGIN,
@@ -128,6 +128,23 @@ def live_note(city: HomeCity, fetch: Callable[[str], str]) -> str | None:
     return note
 
 
+def llms_text(cities: tuple[HomeCity, ...], urls: Urls) -> str:
+    """Plain summary of the home page for AI tools: what this is and where each live city is."""
+    listed = "".join(f"- [{city.name}, {city.state}]({city.url})\n" for city in cities if city.live)
+    return (
+        "# CivicCast Brief\n\n"
+        "> Short, cited news stories about local public meetings, some with a podcast episode. "
+        "Citations link to the moment in the meeting video or to the document page. "
+        "The software is open source "
+        "(Apache-2.0), self-hosted and Windows-first.\n\n"
+        "## Cities\n\n"
+        f"{listed or 'No cities are live yet.' + chr(10)}\n"
+        "## Software\n\n"
+        f"- [Home]({urls.absolute('/')})\n"
+        "- [Source code](https://github.com/scottconverse/civiccast-brief)\n"
+    )
+
+
 def build_home(
     cities_file: Path,
     out_dir: Path,
@@ -162,8 +179,11 @@ def build_home(
     build.write_file(out_dir, "404.html", render(env, "landing.html", missing))
     build.write_file(out_dir, build.HEADERS_PATH, HOME_HEADERS_FILE)
     build.write_file(out_dir, build.HOME_PAGE, render(env, "landing.html", context))
+    build.write_file(out_dir, build.SITEMAP_PATH, seo.sitemap_xml(urls, ["/"]))
+    build.write_file(out_dir, build.ROBOTS_PATH, seo.robots_txt(urls))
+    build.write_file(out_dir, "llms.txt", llms_text(cities, urls))
     return HomeReport(
         out_dir=out_dir,
         cities=tuple(city.name for city in context["cities"]),
-        files_written=files + 4,
+        files_written=files + 7,
     )

@@ -98,6 +98,17 @@ def test_headers_keep_no_transform_and_share_the_fonts(tmp_path: Path) -> None:
     assert "/assets/fonts/*\n  Access-Control-Allow-Origin: *\n" in headers
 
 
+def test_search_files_list_the_home_page_and_only_live_cities(tmp_path: Path) -> None:
+    out = tmp_path / "home"
+    build_home(_cities(tmp_path, [LONGMONT, OAKLAND]), out, BASE)
+    root = BASE.rstrip("/")
+    assert f"<loc>{root}/</loc>" in (out / "sitemap.xml").read_text(encoding="utf-8")
+    assert f"Sitemap: {root}/sitemap.xml" in (out / "robots.txt").read_text(encoding="utf-8")
+    llms = (out / "llms.txt").read_text(encoding="utf-8")
+    assert "- [Longmont, Colorado](https://longmont.civiccastbrief.org/)" in llms
+    assert "Oakland" not in llms
+
+
 def test_no_live_city_says_so(tmp_path: Path) -> None:
     out = tmp_path / "home"
     build_home(_cities(tmp_path, [OAKLAND]), out, BASE)
