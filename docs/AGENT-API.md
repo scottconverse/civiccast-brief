@@ -3,7 +3,7 @@
 CivicCast Brief implements the [ForkCommons Agent-Ready Standard v1.0](https://github.com/forkcommons/.github/blob/main/docs/AGENT-READY-STANDARD.md).
 
 - **Tagged release `v1.2.0`:** Level 1 (`install-manifest.json` describes verified `v1.2.0` downloads and checksums).
-- **Unreleased `main`:** Level 2 runtime discovery endpoints, `doctor --json`, and generated city `llms.txt` / `Content-Signal` headers.
+- **Unreleased `main`:** Level 2 runtime discovery endpoints, `doctor --json`, and generated city `llms.txt` / `Content-Signal` directives.
 
 ## Default Operator Policy
 

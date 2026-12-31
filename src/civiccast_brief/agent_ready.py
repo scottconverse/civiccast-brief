@@ -129,7 +129,7 @@ def sanitize_line(text: str) -> str:
 
 
 def render_content_signal(policy: AgentPolicy) -> str:
-    """Render the robots.txt Content-Signal header matching the effective policy."""
+    """Render the robots.txt Content-Signal directive matching the effective policy."""
     ai_train = "yes" if policy.ai_training_allowed else "no"
     ai_input = "yes" if policy.public_agents_enabled else "no"
     return f"Content-Signal: ai-train={ai_train}, search=yes, ai-input={ai_input}"

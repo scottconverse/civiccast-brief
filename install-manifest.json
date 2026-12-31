@@ -17,7 +17,7 @@
       "checksums_url": "https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/SHA256SUMS.txt",
       "signature_note": "Authenticode-signed Windows Setup executable published on GitHub Releases.",
       "silent_install": "CivicCastBrief-Setup-1.2.0.exe /VERYSILENT /NORESTART",
-      "headless_bootstrap": "python -m civiccast_brief setup cities/example --slug example --name \"Example\" --state CO --platform none --contact-email corrections@example.org --podcast-email podcast@example.org"
+      "headless_bootstrap": "powershell -NoProfile -Command \"& (Join-Path $env:LOCALAPPDATA 'CivicCastBrief\\app\\.venv\\Scripts\\python.exe') -m civiccast_brief setup cities/example --slug example --name Example --state CO --platform none --contact-email corrections@example.org --podcast-email podcast@example.org\""
     },
     {
       "os": "windows",
@@ -27,7 +27,7 @@
       "checksums_url": "https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/SHA256SUMS.txt",
       "signature_note": "Verify SHA-256 against SHA256SUMS.txt before execution.",
       "silent_install": "powershell -ExecutionPolicy Bypass -File install.ps1",
-      "headless_bootstrap": "python -m civiccast_brief setup cities/example --slug example --name \"Example\" --state CO --platform none --contact-email corrections@example.org --podcast-email podcast@example.org"
+      "headless_bootstrap": "powershell -NoProfile -Command \"& (Join-Path $env:LOCALAPPDATA 'CivicCastBrief\\app\\.venv\\Scripts\\python.exe') -m civiccast_brief setup cities/example --slug example --name Example --state CO --platform none --contact-email corrections@example.org --podcast-email podcast@example.org\""
     },
     {
       "os": "windows",
@@ -36,14 +36,14 @@
       "download_url": "https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/civiccast-brief-install-v1.2.0.zip",
       "checksums_url": "https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/SHA256SUMS.txt",
       "signature_note": "Verify SHA-256 against SHA256SUMS.txt; contains pinned install.ps1 and install.cmd for Windows.",
-      "silent_install": "Expand-Archive civiccast-brief-install-v1.2.0.zip -DestinationPath .\\ccb-install && .\\ccb-install\\install.cmd",
-      "headless_bootstrap": "python -m civiccast_brief setup cities/example --slug example --name \"Example\" --state CO --platform none --contact-email corrections@example.org --podcast-email podcast@example.org"
+      "silent_install": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -Path civiccast-brief-install-v1.2.0.zip -DestinationPath .\\ccb-install -Force; & .\\ccb-install\\install.ps1\"",
+      "headless_bootstrap": "powershell -NoProfile -Command \"& (Join-Path $env:LOCALAPPDATA 'CivicCastBrief\\app\\.venv\\Scripts\\python.exe') -m civiccast_brief setup cities/example --slug example --name Example --state CO --platform none --contact-email corrections@example.org --podcast-email podcast@example.org\""
     }
   ],
   "health_endpoints": [
     "/health"
   ],
-  "doctor_command": "python -m civiccast_brief doctor --json",
+  "doctor_command": "powershell -NoProfile -Command \"& (Join-Path $env:LOCALAPPDATA 'CivicCastBrief\\app\\.venv\\Scripts\\python.exe') -m civiccast_brief doctor --json\"",
   "public_endpoints": {
     "robots_txt": "/robots.txt",
     "llms_txt": "/llms.txt",
