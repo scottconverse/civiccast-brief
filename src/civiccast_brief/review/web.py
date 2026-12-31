@@ -1393,10 +1393,11 @@ def make_desk_app(
             "/voices",
             "/setup/",
             "/sign-in",
+            "/newsletter",
         ),
         public_routes=(
             ("/health", "Liveness check returning JSON status, component, and version."),
-            ("/robots.txt", "Crawler rules and Content-Signal policy header."),
+            ("/robots.txt", "Crawler rules and Content-Signal directive."),
             ("/llms.txt", "Plain-Markdown overview of public endpoints and human-only gates."),
             ("/api/public/info", "Structured runtime policy and discovery metadata."),
             ("/api/public/openapi.json", "Filtered OpenAPI schema for public GET routes only."),

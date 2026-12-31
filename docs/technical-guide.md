@@ -60,7 +60,7 @@ Resume and failure evidence lives in `weekly-state.json`, dated logs under `live
 
 ## Agent-Ready discovery and `doctor --json` (unreleased `main`)
 
-Tagged release `v1.2.0` provides Level 1 installability metadata in [install-manifest.json](../install-manifest.json). Unreleased `main` adds Level 2 read-only discovery endpoints on both the status dashboard and the editor desk plus the non-mutating diagnostic CLI:
+Tagged release `v1.2.0` provides Level 1 installability metadata in [install-manifest.json](../install-manifest.json). Unreleased `main` adds Level 2 read-only discovery endpoints (`GET`/`HEAD`) on the status dashboard and the single-city editor desk (the multi-city desk in `hub.py` keeps these paths behind `/sign-in`), plus the non-mutating diagnostic CLI:
 
 ```powershell
 python -m civiccast_brief doctor --json --skip-network

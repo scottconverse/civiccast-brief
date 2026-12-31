@@ -186,19 +186,19 @@ def create_app(
         version=__version__,
         summary=(
             "Read-only mission-control status dashboard for CivicCast Brief. "
-            "Reports machine, city run, backup, and audience health without mutating state."
+            "Exposes Level 0-2 public discovery metadata; operational machine data at /api/status "
+            "is intentionally excluded from the public OpenAPI schema."
         ),
-        allow_paths=("/health", "/llms.txt", "/api/status", "/api/public/"),
-        disallow_paths=(),
+        allow_paths=("/health", "/llms.txt", "/api/public/"),
+        disallow_paths=("/api/status",),
         public_routes=(
             ("/health", "Liveness check returning JSON status, component, and version."),
-            ("/robots.txt", "Crawler rules and Content-Signal policy header."),
+            ("/robots.txt", "Crawler rules and Content-Signal directive."),
             ("/llms.txt", "Plain-Markdown overview of public endpoints and boundaries."),
             ("/api/public/info", "Structured runtime policy and discovery metadata."),
             ("/api/public/openapi.json", "Filtered OpenAPI schema for public GET routes only."),
-            ("/api/status", "Read-only mission-control status snapshot."),
         ),
-        allowed_openapi_get_paths=("/health", "/api/status", "/api/public/info"),
+        allowed_openapi_get_paths=("/health", "/api/public/info"),
         policy=agent_policy,
     )
 

@@ -88,6 +88,7 @@ def test_status_app_public_discovery_and_openapi(tmp_path: Path) -> None:
 
     h = client.get("/health")
     assert h.status_code == 200
+    assert client.head("/health").status_code == 200
     assert h.json() == {
         "status": "ok",
         "product": "civiccast-brief",
@@ -97,22 +98,27 @@ def test_status_app_public_discovery_and_openapi(tmp_path: Path) -> None:
 
     r = client.get("/robots.txt")
     assert r.status_code == 200
+    assert client.head("/robots.txt").status_code == 200
     assert "Content-Signal: ai-train=no, search=yes, ai-input=yes" in r.text
+    assert "Disallow: /api/status" in r.text
 
     llms = client.get("/llms.txt")
     assert llms.status_code == 200
+    assert client.head("/llms.txt").status_code == 200
     assert "/api/public/openapi.json" in llms.text
-    assert "/api/status" in llms.text
+    assert "- `/api/status`" not in llms.text
 
     info = client.get("/api/public/info")
     assert info.status_code == 200
+    assert client.head("/api/public/info").status_code == 200
     assert info.json()["readiness_level"] == 2
     assert info.json()["policy"]["ai_training_allowed"] is False
 
     oa = client.get("/api/public/openapi.json")
     assert oa.status_code == 200
+    assert client.head("/api/public/openapi.json").status_code == 200
     paths = oa.json()["paths"]
-    assert set(paths.keys()) == {"/health", "/api/status", "/api/public/info"}
+    assert set(paths.keys()) == {"/health", "/api/public/info"}
     for path_item in paths.values():
         assert set(path_item.keys()) == {"get"}
 
@@ -165,6 +171,8 @@ def test_editor_desk_public_discovery_keeps_editor_routes_private(tmp_path: Path
     assert "Content-Signal: ai-train=no, search=yes, ai-input=yes" in robots.text
     assert "Disallow: /items/" in robots.text
     assert "Disallow: /settings" in robots.text
+    assert "Disallow: /newsletter" in robots.text
+    assert client.head("/health").status_code == 200
 
     assert client.get("/llms.txt").status_code == 200
     oa = client.get("/api/public/openapi.json")
@@ -207,7 +215,14 @@ def test_site_seo_content_signal_and_city_llms_txt() -> None:
     )
     robots = seo.robots_txt(urls)
     assert "Content-Signal: ai-train=no, search=yes, ai-input=yes" in robots
+    assert "Allow: /" in robots
     assert "Sitemap: https://demo.civiccastbrief.org/sitemap.xml" in robots
+
+    # Even with public_agents_enabled=False (or typo env), city sites stay indexable for search.
+    robots_off = seo.robots_txt(urls, policy=agent_ready.AgentPolicy(public_agents_enabled=False))
+    assert "Content-Signal: ai-train=no, search=yes, ai-input=no" in robots_off
+    assert "Allow: /" in robots_off
+    assert "Disallow: /" not in robots_off
 
     text = seo.city_llms_txt(city, urls, ())
     assert "# Demo CivicCast Brief" in text
@@ -222,18 +237,28 @@ def test_doctor_cli_json_and_corrupt_city(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    from civiccast_brief.city import setup as setup_city
+
     def _all_ok(**_kwargs: object) -> list[setup_check.Check]:
         return [
             setup_check.Check("ffmpeg", "ffmpeg", "required", True, "Found.", ""),
             setup_check.Check("ytdlp", "yt-dlp", "required", True, "Found.", ""),
+            # Include real unprobed claude_signin check (need="required", ok=None).
+            setup_check.probe_claude_signin(enabled=False),
             setup_check.Check("gemini", "Gemini voice", "voice", True, "Key is set.", ""),
         ]
 
     monkeypatch.setattr(setup_check, "run_checks", _all_ok)
     city = tmp_path / "city"
-    city.mkdir()
-    (city / "city.json").write_text(
-        json.dumps({"slug": "demo", "name": "Demo", "state": "CO"}), encoding="utf-8"
+    setup_city(
+        city,
+        slug="demo",
+        name="Demo",
+        state="CO",
+        body="City Council",
+        contact_email="corrections@example.org",
+        podcast_email="podcast@example.org",
+        platform="none",
     )
     code = cli_main.main(["doctor", "--json", "--skip-network", "--city", str(city)])
     assert code == 0
@@ -242,6 +267,10 @@ def test_doctor_cli_json_and_corrupt_city(
     assert payload["product"] == "civiccast-brief"
     assert payload["version"] == __version__
     assert any(c["key"] == "city_folder" and c["ok"] is True for c in payload["checks"])
+    assert any(
+        c["key"] == "claude_signin" and c["need"] == "optional" and c["ok"] is None
+        for c in payload["checks"]
+    )
 
     # Corrupt city.json fails cleanly without crashing or mutating files.
     (city / "city.json").write_text("{not valid json", encoding="utf-8")

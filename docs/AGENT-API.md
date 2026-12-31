@@ -17,18 +17,17 @@ CivicCast Brief intentionally exposes **no delegated operator agent tokens or MC
 
 ## Runtime Discovery Endpoints
 
-Both the read-only **Status Dashboard** (`python -m civiccast_brief status`) and the **Editor Desk** expose:
+Both the read-only **Status Dashboard** (`python -m civiccast_brief status`) and the **single-city Editor Desk** (`review/web.py`) expose Level 0–2 discovery endpoints. Note: the multi-city desk (`hub.py`, opened by default on a fresh install) currently keeps these paths behind `/sign-in`.
 
-| Method & Path | Purpose | Status Dashboard | Editor Desk |
+| Method & Path | Purpose | Status Dashboard | Single-City Editor Desk |
 | :--- | :--- | :--- | :--- |
-| `GET /health` | JSON liveness probe (`status`, `product`, `component`, `version`) | Public | Public |
-| `GET /robots.txt` | Crawler rules + `Content-Signal` header matching policy | Public | Public (disallows all editor paths) |
-| `GET /llms.txt` | Plain-Markdown overview, endpoints, and human-only gates | Public | Public |
-| `GET /api/public/info` | Structured JSON policy and endpoint summary | Public (`403` when disabled) | Public (`403` when disabled) |
-| `GET /api/public/openapi.json` | Filtered OpenAPI 3.1 schema containing **only public GET routes** | `/health`, `/api/status`, `/api/public/info` | `/health`, `/api/public/info` |
-| `GET /api/status` | Read-only mission-control snapshot | Public | N/A |
+| `GET/HEAD /health` | JSON liveness probe (`status`, `product`, `component`, `version`) | Public | Public |
+| `GET/HEAD /robots.txt` | Crawler rules + `Content-Signal` directive matching policy | Public (disallows `/api/status`) | Public (disallows all editor paths incl. `/newsletter`) |
+| `GET/HEAD /llms.txt` | Plain-Markdown overview, endpoints, and human-only gates | Public | Public |
+| `GET/HEAD /api/public/info` | Structured JSON policy and endpoint summary | Public (`403` when disabled) | Public (`403` when disabled) |
+| `GET/HEAD /api/public/openapi.json` | Filtered OpenAPI 3.1 schema containing **only public GET routes** | `/health`, `/api/public/info` | `/health`, `/api/public/info` |
 
-Exceeding the per-minute sliding-window rate limit returns HTTP `429 Too Many Requests` with a `Retry-After` header.
+Operational machine data at `/api/status` is **not** part of the public discovery contract and is excluded from `/api/public/openapi.json`. Exceeding the per-minute sliding-window rate limit returns HTTP `429 Too Many Requests` with a `Retry-After` header.
 
 ## Non-Mutating Diagnostic CLI (`doctor`)
 
@@ -40,12 +39,14 @@ python -m civiccast_brief doctor --json --city cities/example
 
 - **Read-only / non-mutating:** Does not create or modify any files or databases.
 - **No secrets emitted:** Credential probes report boolean presence only.
+- **Unprobed checks:** `claude_signin` (skipped unless probed) and `ollama` under `--skip-network` are reported as `need: "optional", ok: null` so they do not force exit code `1` on offline/unprobed runs.
+- **Availability:** `doctor --json` and `/health` were added on unreleased `main` after `v1.2.0`.
 - **Exit code:** `0` when all `required` checks (and optional `--city` validation) pass; `1` otherwise.
-- **Corrupt JSON handling:** Malformed or missing-field `city.json` or `sources.json` produces a clean failed check item rather than a crash.
+- **Corrupt JSON handling:** Malformed or missing-field `city.json`, `roster.json`, or `sources.json` produces a clean failed check item rather than a crash. `state` is accepted from either `city.json` or `roster.json` (matching `city.setup()` and `city.read_identity()`).
 
 ## Generated Static City Sites
 
-- `robots.txt` on generated city sites and the `civiccastbrief.org` home page emits `Content-Signal: ai-train=no, search=yes, ai-input=yes` (matching policy).
+- `robots.txt` on generated city sites and the `civiccastbrief.org` home page emits `Content-Signal: ai-train=no, search=yes, ai-input=yes` (matching policy) and always keeps `Allow: /` so search engines remain able to index published pages even if `ai-input` is disabled or misconfigured.
 - Each generated city site now includes `/llms.txt` summarizing the city title, publisher, episode/story counts, public bodies covered, sitemap URL, RSS podcast feed URL, and search index JSON URL.
 
 ## Human-Only Gates
@@ -58,7 +59,9 @@ The following actions require a signed-in human editor on the local desk and are
 
 ## Verifying Locally
 
+Using the verifier in `forkcommons/.github`:
+
 ```bash
-python tools/forkcommons-agent-check/agent_check.py verify-manifest install-manifest.json
-python tools/forkcommons-agent-check/agent_check.py verify-live http://127.0.0.1:8770 --require-level 2 --public-openapi-path /api/public/openapi.json
+python <forkcommons-.github>/tools/forkcommons-agent-check/agent_check.py verify-manifest install-manifest.json
+python <forkcommons-.github>/tools/forkcommons-agent-check/agent_check.py verify-live http://127.0.0.1:8770 --require-level 2 --public-openapi-path /api/public/openapi.json
 ```

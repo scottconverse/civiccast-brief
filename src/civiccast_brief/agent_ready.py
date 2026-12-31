@@ -364,6 +364,7 @@ def mount_public_discovery(
         return None
 
     @app.get("/health", include_in_schema=True)
+    @app.head("/health", include_in_schema=False)
     def health() -> JSONResponse:
         return JSONResponse(
             {
@@ -374,7 +375,7 @@ def mount_public_discovery(
             }
         )
 
-    @app.get("/robots.txt", include_in_schema=False)
+    @app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
     def robots_txt() -> PlainTextResponse:
         return PlainTextResponse(
             render_robots_txt(
@@ -384,7 +385,7 @@ def mount_public_discovery(
             )
         )
 
-    @app.get("/llms.txt", include_in_schema=False)
+    @app.api_route("/llms.txt", methods=["GET", "HEAD"], include_in_schema=False)
     def llms_txt(request: Request) -> Response:
         if blocked := _guard(request):
             return blocked
@@ -403,6 +404,7 @@ def mount_public_discovery(
         )
 
     @app.get("/api/public/info", include_in_schema=True)
+    @app.head("/api/public/info", include_in_schema=False)
     def public_info(request: Request) -> Response:
         if blocked := _guard(request):
             return blocked
@@ -418,7 +420,7 @@ def mount_public_discovery(
             )
         )
 
-    @app.get("/api/public/openapi.json", include_in_schema=False)
+    @app.api_route("/api/public/openapi.json", methods=["GET", "HEAD"], include_in_schema=False)
     def public_openapi(request: Request) -> Response:
         if blocked := _guard(request):
             return blocked

@@ -115,8 +115,8 @@ def sitemap_xml(urls: Urls, paths: list[str]) -> str:
 def robots_txt(urls: Urls, *, policy: AgentPolicy | None = None) -> str:
     eff = policy if policy is not None else load_policy_from_env()
     signal = render_content_signal(eff)
-    rule = "Allow: /" if eff.public_agents_enabled else "Disallow: /"
-    return f"User-agent: *\n{signal}\n{rule}\n\nSitemap: {urls.absolute('/sitemap.xml')}\n"
+    # Keep published city pages crawlable for search engines; express agent preference via ai-input.
+    return f"User-agent: *\n{signal}\nAllow: /\n\nSitemap: {urls.absolute('/sitemap.xml')}\n"
 
 
 def city_llms_txt(

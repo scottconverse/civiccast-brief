@@ -275,7 +275,7 @@ def _check_city_folder(folder: Path) -> dict[str, object]:
         }
     missing = [
         k
-        for k in ("slug", "name", "state")
+        for k in ("slug", "name")
         if not isinstance(city_data.get(k), str) or not str(city_data.get(k)).strip()
     ]
     if missing:
@@ -286,6 +286,35 @@ def _check_city_folder(folder: Path) -> dict[str, object]:
             "ok": False,
             "detail": f"city.json missing required fields: {', '.join(missing)}.",
             "fix": "Add the missing fields to city.json.",
+        }
+    # Match city.read_identity(): `state` may live in city.json or roster.json.
+    city_state = city_data.get("state")
+    roster_json = folder / "roster.json"
+    roster_state: object = None
+    if roster_json.is_file():
+        try:
+            roster_data = json.loads(roster_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return {
+                "key": "city_folder",
+                "label": "City folder",
+                "need": "required",
+                "ok": False,
+                "detail": f"Cannot parse roster.json ({type(exc).__name__}).",
+                "fix": "Fix the JSON syntax in roster.json.",
+            }
+        if isinstance(roster_data, dict):
+            roster_state = roster_data.get("state")
+    if not (isinstance(city_state, str) and city_state.strip()) and not (
+        isinstance(roster_state, str) and roster_state.strip()
+    ):
+        return {
+            "key": "city_folder",
+            "label": "City folder",
+            "need": "required",
+            "ok": False,
+            "detail": "Missing required state field in city.json or roster.json.",
+            "fix": "Run `python -m civiccast_brief setup` or add `state` to roster.json.",
         }
     sources_json = folder / "sources.json"
     if sources_json.is_file():
@@ -343,6 +372,18 @@ def _doctor(args: argparse.Namespace) -> int:
                     "ok": None,
                     "detail": "Skipped (--skip-network).",
                     "fix": "",
+                }
+            )
+            continue
+        if check.key == "claude_signin" and check.ok is None:
+            items.append(
+                {
+                    "key": check.key,
+                    "label": check.label,
+                    "need": "optional",
+                    "ok": None,
+                    "detail": check.detail,
+                    "fix": check.fix,
                 }
             )
             continue

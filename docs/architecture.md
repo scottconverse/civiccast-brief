@@ -96,7 +96,7 @@ Human review is optional and local. Recovery starts with the task state, dated l
 
 ## Agent-Ready Discovery Boundary (Unreleased `main`)
 
-Tagged release `v1.2.0` ships the Level 1 `install-manifest.json` contract. Unreleased `main` adds Level 2 read-only discovery endpoints (`GET /health`, `/robots.txt`, `/llms.txt`, `/api/public/info`, `/api/public/openapi.json`), non-mutating `doctor --json`, `Content-Signal` headers, and per-city `/llms.txt` while keeping the editor desk strictly human-only.
+Tagged release `v1.2.0` ships the Level 1 `install-manifest.json` contract. Unreleased `main` adds Level 2 read-only discovery endpoints (`GET`/`HEAD /health`, `/robots.txt`, `/llms.txt`, `/api/public/info`, `/api/public/openapi.json`) on the status dashboard (excluding operational `/api/status`) and the single-city editor desk (multi-city `hub.py` currently keeps these paths behind `/sign-in`), plus non-mutating `doctor --json`, `Content-Signal` directives in `robots.txt`, and per-city `/llms.txt`.
 
 ```mermaid
 flowchart LR
