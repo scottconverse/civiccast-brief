@@ -1,0 +1,21 @@
+# CivicCast Brief
+
+> Turns city meeting videos and official documents into source-cited recaps, news stories, optional podcast episodes, and static city websites. Self-hosted, Windows-first, Apache-2.0.
+
+- Current signed release: `1.2.0` (Agent-Ready Level 1 install manifest)
+- Unreleased `main`: Agent-Ready Level 2 runtime discovery (`doctor --json`, `/health`, `/robots.txt`, `/llms.txt`, `/api/public/info`, `/api/public/openapi.json`, generated city `llms.txt`, and `Content-Signal`)
+- Public agent read access (`ai-input`): on by default
+- AI model training crawlers (`ai-train`): off by default
+- Delegated operator agents / MCP: none (editor desk is strictly human-only)
+
+## Key Links
+
+- [Product website](https://scottconverse.github.io/civiccast-brief/)
+- [Live Colorado sites](https://civiccastbrief.org/)
+- [Source code](https://github.com/scottconverse/civiccast-brief)
+- [Install manifest (v1.2.0)](https://raw.githubusercontent.com/scottconverse/civiccast-brief/main/install-manifest.json)
+- [Agent API guide](https://github.com/scottconverse/civiccast-brief/blob/main/docs/AGENT-API.md)
+- [User manual](https://github.com/scottconverse/civiccast-brief/blob/main/docs/user-manual.md)
+- [Architecture](https://github.com/scottconverse/civiccast-brief/blob/main/docs/architecture.md)
+- [Download v1.2.0 Windows Setup](https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/CivicCastBrief-Setup-1.2.0.exe)
+- [SHA256SUMS.txt](https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/SHA256SUMS.txt)

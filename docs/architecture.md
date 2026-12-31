@@ -93,3 +93,34 @@ flowchart TD
 ```
 
 Human review is optional and local. Recovery starts with the task state, dated logs, `verify-report.json`, `script-report.txt` and the matching desk item. Keep `weekly-state.json`. When approved desk content already exists, rebuild publication with `civiccast_brief.weekly publish` or `publish-city.ps1` using the [operations instructions](../ops/README.md). Then compare the local and public feed and inspect the episode page and audio enclosure. The [status dashboard](status-dashboard.md) shows the runs, deploys, problems and backups of the run PC on one local page.
+
+## Agent-Ready Discovery Boundary (Unreleased `main`)
+
+Tagged release `v1.2.0` ships the Level 1 `install-manifest.json` contract. Unreleased `main` adds Level 2 read-only discovery endpoints (`GET /health`, `/robots.txt`, `/llms.txt`, `/api/public/info`, `/api/public/openapi.json`), non-mutating `doctor --json`, `Content-Signal` headers, and per-city `/llms.txt` while keeping the editor desk strictly human-only.
+
+```mermaid
+flowchart LR
+  agent["AI Agent or Harness"]
+  subgraph publicSurface["Level 0-2 Public Discovery"]
+    health["GET /health"]
+    robots["GET /robots.txt (Content-Signal)"]
+    llms["GET /llms.txt"]
+    pubInfo["GET /api/public/info"]
+    pubOpenApi["GET /api/public/openapi.json"]
+    staticSite["Static City Site (robots.txt + llms.txt + RSS)"]
+  end
+  subgraph humanOnly["Human-Only Editor Desk"]
+    signin["Session Auth + CSRF + Host Guard"]
+    deskActions["Publish / Hold / Kill / Settings / Sources"]
+  end
+  agent --> health
+  agent --> robots
+  agent --> llms
+  agent --> pubInfo
+  agent --> pubOpenApi
+  agent --> staticSite
+  agent -. "Blocked (302/401)" .-> signin
+  signin --> deskActions
+```
+
+See [AGENT-API.md](AGENT-API.md) for policy environment variables, rate-limit behavior, and local verification commands.

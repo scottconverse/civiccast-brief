@@ -58,10 +58,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from civiccast_brief import __version__, setup_check
 from civiccast_brief import city as city_file
 from civiccast_brief import models as model_settings
-from civiccast_brief import setup_check
 from civiccast_brief import sources as city_sources
+from civiccast_brief.agent_ready import mount_public_discovery
 from civiccast_brief.citybuild.youtube import ChannelError, resolve_channel
 from civiccast_brief.hosts import REFUSAL as HOST_REFUSAL
 from civiccast_brief.hosts import host_allowed
@@ -99,6 +100,10 @@ DEFAULT_PORT: Final = 8765
 MAX_FORM_BYTES: Final = 2 * 1024 * 1024
 #: Paths a visitor reaches before signing in.
 OPEN_PATHS: Final = frozenset({"/sign-in", "/sign-up", "/static/desk.js"})
+#: Read-only Level 0/2 discovery routes served without editor sign-in (GET/HEAD only).
+PUBLIC_DISCOVERY_PATHS: Final = frozenset(
+    {"/health", "/robots.txt", "/llms.txt", "/api/public/info", "/api/public/openapi.json"}
+)
 STATIC_FONT_NAMES: Final = frozenset(
     {
         "bricolage-grotesque-500-normal-latin-ext.woff2",
@@ -1368,6 +1373,37 @@ def make_desk_app(
     )
     app.state.desk = state
 
+    mount_public_discovery(
+        app,
+        component="desk",
+        title="CivicCast Brief Editor Desk",
+        version=__version__,
+        summary=(
+            "Human-only editorial desk for CivicCast Brief. Exposes minimal read-only "
+            "discovery metadata while keeping all publishing, draft, and configuration routes private."
+        ),
+        allow_paths=("/health", "/llms.txt", "/api/public/"),
+        disallow_paths=(
+            "/items/",
+            "/settings",
+            "/sources",
+            "/runs",
+            "/roster",
+            "/city",
+            "/voices",
+            "/setup/",
+            "/sign-in",
+        ),
+        public_routes=(
+            ("/health", "Liveness check returning JSON status, component, and version."),
+            ("/robots.txt", "Crawler rules and Content-Signal policy header."),
+            ("/llms.txt", "Plain-Markdown overview of public endpoints and human-only gates."),
+            ("/api/public/info", "Structured runtime policy and discovery metadata."),
+            ("/api/public/openapi.json", "Filtered OpenAPI schema for public GET routes only."),
+        ),
+        allowed_openapi_get_paths=("/health", "/api/public/info"),
+    )
+
     # Inside the guard, which is added after it: a refusal here gets the security headers too.
     app.add_middleware(FormLimit)
 
@@ -1383,7 +1419,9 @@ def make_desk_app(
             response = PlainTextResponse(
                 "Forbidden: cross-site request blocked.\n", status_code=403
             )
-        elif is_open_path(_route_path(request)):
+        elif is_open_path(_route_path(request)) or (
+            request.method in ("GET", "HEAD") and _route_path(request) in PUBLIC_DISCOVERY_PATHS
+        ):
             response = await call_next(request)
         else:
             user = await run_in_threadpool(accounts.user_for, request.cookies.get(SESSION_COOKIE))

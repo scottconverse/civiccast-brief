@@ -5,6 +5,12 @@ from __future__ import annotations
 import json
 from xml.sax.saxutils import escape
 
+from civiccast_brief.agent_ready import (
+    AgentPolicy,
+    load_policy_from_env,
+    render_content_signal,
+    sanitize_line,
+)
 from civiccast_brief.site.feed import FEED_PATH, artwork_path
 from civiccast_brief.site.model import City, Episode, Story
 from civiccast_brief.site.timecode import iso_duration
@@ -106,8 +112,36 @@ def sitemap_xml(urls: Urls, paths: list[str]) -> str:
     )
 
 
-def robots_txt(urls: Urls) -> str:
-    return f"User-agent: *\nAllow: /\n\nSitemap: {urls.absolute('/sitemap.xml')}\n"
+def robots_txt(urls: Urls, *, policy: AgentPolicy | None = None) -> str:
+    eff = policy if policy is not None else load_policy_from_env()
+    signal = render_content_signal(eff)
+    rule = "Allow: /" if eff.public_agents_enabled else "Disallow: /"
+    return f"User-agent: *\n{signal}\n{rule}\n\nSitemap: {urls.absolute('/sitemap.xml')}\n"
+
+
+def city_llms_txt(
+    city: City,
+    urls: Urls,
+    episodes: tuple[Episode, ...],
+    stories: tuple[Story, ...] = (),
+) -> str:
+    """Plain-Markdown summary of a generated public city site for AI tools."""
+    boards = sorted({item.board for item in (*episodes, *stories) if item.board})
+    board_lines = "".join(f"- {sanitize_line(board)}\n" for board in boards)
+    return (
+        f"# {sanitize_line(city.site_title)}\n\n"
+        f"> {sanitize_line(city.tagline or f'Cited public-meeting recaps and podcast episodes for {city.name}.')}\n\n"
+        f"- Publisher: {sanitize_line(city.publisher)}\n"
+        f"- Published episodes: {len(episodes)}\n"
+        f"- Published stories: {len(stories)}\n"
+        f"- Sitemap: {urls.absolute('/sitemap.xml')}\n"
+        f"- Podcast feed (RSS): {urls.absolute(FEED_PATH)}\n"
+        f"- Search index (JSON): {urls.absolute('/search-index.json')}\n\n"
+        "## Public Bodies Covered\n\n"
+        f"{board_lines or 'Published meeting bodies are listed on the site.' + chr(10)}\n"
+        "## Software\n\n"
+        "- Generated with CivicCast Brief (Apache-2.0): https://github.com/scottconverse/civiccast-brief\n"
+    )
 
 
 def search_index(

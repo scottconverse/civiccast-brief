@@ -293,12 +293,17 @@ def build_site(
     write_file(out_dir, ROBOTS_PATH, seo.robots_txt(urls))
     write_file(
         out_dir,
+        "/llms.txt",
+        seo.city_llms_txt(site.city, urls, site.episodes, site.stories),
+    )
+    write_file(
+        out_dir,
         SEARCH_INDEX_PATH,
         seo.search_index_json(urls, site.episodes, site.stories),
     )
     write_file(out_dir, "feed.xml", build_feed(site.city, urls, site.episodes, stamp))
     write_file(out_dir, HEADERS_PATH, HEADERS_FILE)
-    files += 5
+    files += 6
 
     publisher_files, publisher_excluded = publisher_pages.export(out_dir, site.city, stamp)
     files += publisher_files

@@ -4,6 +4,13 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+- **Agent-Ready Standard v1.0 (Level 2 on unreleased `main`; `v1.2.0` release assets are Level 1):**
+  - Added root `install-manifest.json` pinned to verified `v1.2.0` download URLs and `SHA256SUMS.txt` (`agent_readiness_level: 1`, `unreleased_main_level: 2`), validated in CI via SHA-pinned `.github/workflows/agent-manifest.yml`.
+  - Added `src/civiccast_brief/agent_ready.py` with fail-closed policy parsing (`public_agents_enabled=True`, `ai_training_allowed=False` by default), `Content-Signal`, `llms.txt`, strictly allowlisted public OpenAPI filtering, and bounded in-memory sliding-window rate limiting (`429` + `Retry-After`).
+  - Added non-mutating `python -m civiccast_brief doctor --json` (with `--skip-network` and `--city`).
+  - Added `/health`, `/robots.txt`, `/llms.txt`, `/api/public/info`, and `/api/public/openapi.json` to both the read-only status dashboard and the editor desk (all editor/publishing routes remain strictly behind human sign-in).
+  - Updated generated static city sites and home site `robots.txt` to emit `Content-Signal`, and generated per-city `/llms.txt`.
+  - Added `docs/AGENT-API.md`, `website/llms.txt`, and updated `README.md`, `docs/user-manual.md`, `docs/technical-guide.md`, `docs/architecture.md`, and `website/index.html`.
 - Every model step tries a ladder: Ollama DeepSeek, then Command Code DeepSeek
   (`commandcode:deepseek/deepseek-v4.1-flash`, key file under the user profile or
   `CIVICCAST_COMMANDCODE_KEY_FILE`), then Claude. Claude is `claude-opus-5-6` for the story

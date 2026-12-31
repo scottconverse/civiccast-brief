@@ -1,0 +1,68 @@
+{
+  "schema_version": "1.0",
+  "product": "CivicCast Brief",
+  "summary": "Turns city meeting videos and official documents into source-cited recaps, news stories, optional podcast episodes, and static city websites.",
+  "version": "1.2.0",
+  "license": "Apache-2.0",
+  "homepage": "https://scottconverse.github.io/civiccast-brief/",
+  "repository": "https://github.com/scottconverse/civiccast-brief",
+  "agent_readiness_level": 1,
+  "unreleased_main_level": 2,
+  "platforms": [
+    {
+      "os": "windows",
+      "arch": "x86_64",
+      "install_kind": "exe",
+      "download_url": "https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/CivicCastBrief-Setup-1.2.0.exe",
+      "checksums_url": "https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/SHA256SUMS.txt",
+      "signature_note": "Authenticode-signed Windows Setup executable published on GitHub Releases.",
+      "silent_install": "CivicCastBrief-Setup-1.2.0.exe /VERYSILENT /NORESTART",
+      "headless_bootstrap": "python -m civiccast_brief doctor --json --skip-network"
+    },
+    {
+      "os": "windows",
+      "arch": "x86_64",
+      "install_kind": "script",
+      "download_url": "https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/install.ps1",
+      "checksums_url": "https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/SHA256SUMS.txt",
+      "signature_note": "Verify SHA-256 against SHA256SUMS.txt before execution.",
+      "silent_install": "powershell -ExecutionPolicy Bypass -File install.ps1",
+      "headless_bootstrap": "python -m civiccast_brief setup cities/example --slug example --name \"Example\" --state CO --platform none --contact-email corrections@example.org --podcast-email podcast@example.org"
+    },
+    {
+      "os": "cross-platform",
+      "arch": "any",
+      "install_kind": "source",
+      "download_url": "https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/civiccast-brief-install-v1.2.0.zip",
+      "checksums_url": "https://github.com/scottconverse/civiccast-brief/releases/download/v1.2.0/SHA256SUMS.txt",
+      "signature_note": "Verify SHA-256 against SHA256SUMS.txt; install dependencies with uv sync.",
+      "silent_install": "uv sync",
+      "headless_bootstrap": "uv run python -m civiccast_brief doctor --json --skip-network"
+    }
+  ],
+  "health_endpoints": [
+    "/health"
+  ],
+  "doctor_command": "python -m civiccast_brief doctor --json",
+  "public_endpoints": {
+    "robots_txt": "/robots.txt",
+    "llms_txt": "/llms.txt",
+    "openapi_public": "/api/public/openapi.json",
+    "api_base": "/api/public",
+    "mcp_public": null,
+    "mcp_agent": null
+  },
+  "operator_controls": {
+    "public_agents_default": true,
+    "ai_training_default": false,
+    "delegated_agents_default": false,
+    "token_auth": "none",
+    "policy_endpoints": [],
+    "audit_endpoint": null
+  },
+  "human_only_gates": [
+    "Editorial publish, unpublish, hold, kill, redraft, and regenerate actions",
+    "City, roster, source, voice, model, and schedule configuration",
+    "Editor desk account sign-in and sign-up"
+  ]
+}

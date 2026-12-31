@@ -1114,3 +1114,17 @@ sequenceDiagram
 - **A static site.** The public site is plain files: cheap to host, fast, and nothing to attack.
 - **Windows first.** Capture, voice and the desk run on an ordinary Windows PC. A cloud server is
   optional and takes only the parts that do not need a home connection or a local voice engine.
+
+### AI agent and search access (non-technical summary)
+
+CivicCast Brief welcomes helpful search and live-assistant tools on **already published** city pages
+while keeping your editor desk private:
+
+- Published city sites include `llms.txt`, `sitemap.xml`, RSS feeds, and a `robots.txt` file with a
+  `Content-Signal` line that allows live answering (`ai-input=yes`) and keeps bulk AI model training
+  **off by default** (`ai-train=no`).
+- Automated setup tools can read `install-manifest.json` (version `1.2.0`) and run the read-only
+  check `python -m civiccast_brief doctor --json` (on unreleased `main`) without changing any files
+  or exposing saved keys.
+- No AI agent can sign into the editor desk, publish or hold a story, or change city settings.
+  See [Agent API & discovery guide](AGENT-API.md) for technical details.

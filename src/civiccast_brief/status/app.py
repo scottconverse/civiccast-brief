@@ -15,6 +15,8 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.middleware.base import RequestResponseEndpoint
 
+from civiccast_brief import __version__
+from civiccast_brief.agent_ready import AgentPolicy, mount_public_discovery
 from civiccast_brief.hosts import LOOPBACK_HOSTS, REFUSAL, host_allowed
 from civiccast_brief.status.collector import StatusCollector, StatusConfig
 
@@ -107,6 +109,7 @@ def create_app(
     start_collector: bool = True,
     collector: StatusSource | None = None,
     host: str = BIND_HOST,
+    agent_policy: AgentPolicy | None = None,
 ) -> FastAPI:
     """Build the dashboard app.
 
@@ -175,6 +178,29 @@ def create_app(
             return JSONResponse(snapshot)
         except (TypeError, ValueError):
             return JSONResponse(_fallback_snapshot(config.machine_name))
+
+    mount_public_discovery(
+        app,
+        component="status",
+        title="CivicCast Brief Status Dashboard",
+        version=__version__,
+        summary=(
+            "Read-only mission-control status dashboard for CivicCast Brief. "
+            "Reports machine, city run, backup, and audience health without mutating state."
+        ),
+        allow_paths=("/health", "/llms.txt", "/api/status", "/api/public/"),
+        disallow_paths=(),
+        public_routes=(
+            ("/health", "Liveness check returning JSON status, component, and version."),
+            ("/robots.txt", "Crawler rules and Content-Signal policy header."),
+            ("/llms.txt", "Plain-Markdown overview of public endpoints and boundaries."),
+            ("/api/public/info", "Structured runtime policy and discovery metadata."),
+            ("/api/public/openapi.json", "Filtered OpenAPI schema for public GET routes only."),
+            ("/api/status", "Read-only mission-control status snapshot."),
+        ),
+        allowed_openapi_get_paths=("/health", "/api/status", "/api/public/info"),
+        policy=agent_policy,
+    )
 
     return app
 
