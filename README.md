@@ -88,6 +88,7 @@ the PC; an NVIDIA GPU is needed only for the optional Dia2 and Chatterbox engine
 - [Set up a city](docs/set-up-a-city.md) for sources, city settings, the weekly job and hosting.
 - [Technical operations](ops/README.md) for scheduling, backups, recovery and deployment.
 - [Technical guide](docs/technical-guide.md) and [architecture](docs/architecture.md) for source capture, evidence and publication.
+- [Agent API & discovery guide](docs/AGENT-API.md) and [install manifest (`v1.2.0`)](install-manifest.json) for automated setup, `doctor --json`, and Level 2 public discovery on unreleased `main`.
 - [Status dashboard](docs/status-dashboard.md): one local page that shows the city jobs and their problems.
 - [1.0 release acceptance](docs/release-1.0-acceptance.md): the installer and live-city checks made for 1.0.0.
 - [Voice bake-off](docs/voice-bakeoff.md): how the engines were compared, and what runs today.

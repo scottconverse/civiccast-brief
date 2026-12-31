@@ -230,6 +230,195 @@ def _status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_city_folder(folder: Path) -> dict[str, object]:
+    """Validate a city folder's city.json and optional sources.json without mutating disk."""
+    import json
+
+    if not folder.exists() or not folder.is_dir():
+        return {
+            "key": "city_folder",
+            "label": "City folder",
+            "need": "required",
+            "ok": False,
+            "detail": f"City folder not found: {folder}",
+            "fix": "Pass a valid city folder created by `python -m civiccast_brief setup`.",
+        }
+    city_json = folder / "city.json"
+    if not city_json.is_file():
+        return {
+            "key": "city_folder",
+            "label": "City folder",
+            "need": "required",
+            "ok": False,
+            "detail": f"Missing city.json in {folder}.",
+            "fix": "Run `python -m civiccast_brief setup` to initialize city.json.",
+        }
+    try:
+        city_data = json.loads(city_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {
+            "key": "city_folder",
+            "label": "City folder",
+            "need": "required",
+            "ok": False,
+            "detail": f"Cannot parse city.json ({type(exc).__name__}).",
+            "fix": "Fix the JSON syntax in city.json.",
+        }
+    if not isinstance(city_data, dict):
+        return {
+            "key": "city_folder",
+            "label": "City folder",
+            "need": "required",
+            "ok": False,
+            "detail": "city.json must be a JSON object.",
+            "fix": "Restore city.json to a valid object.",
+        }
+    missing = [
+        k
+        for k in ("slug", "name")
+        if not isinstance(city_data.get(k), str) or not str(city_data.get(k)).strip()
+    ]
+    if missing:
+        return {
+            "key": "city_folder",
+            "label": "City folder",
+            "need": "required",
+            "ok": False,
+            "detail": f"city.json missing required fields: {', '.join(missing)}.",
+            "fix": "Add the missing fields to city.json.",
+        }
+    # Match city.read_identity(): `state` may live in city.json or roster.json.
+    city_state = city_data.get("state")
+    roster_json = folder / "roster.json"
+    roster_state: object = None
+    if roster_json.is_file():
+        try:
+            roster_data = json.loads(roster_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return {
+                "key": "city_folder",
+                "label": "City folder",
+                "need": "required",
+                "ok": False,
+                "detail": f"Cannot parse roster.json ({type(exc).__name__}).",
+                "fix": "Fix the JSON syntax in roster.json.",
+            }
+        if isinstance(roster_data, dict):
+            roster_state = roster_data.get("state")
+    if not (isinstance(city_state, str) and city_state.strip()) and not (
+        isinstance(roster_state, str) and roster_state.strip()
+    ):
+        return {
+            "key": "city_folder",
+            "label": "City folder",
+            "need": "required",
+            "ok": False,
+            "detail": "Missing required state field in city.json or roster.json.",
+            "fix": "Run `python -m civiccast_brief setup` or add `state` to roster.json.",
+        }
+    sources_json = folder / "sources.json"
+    if sources_json.is_file():
+        try:
+            sources_data = json.loads(sources_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return {
+                "key": "city_folder",
+                "label": "City folder",
+                "need": "required",
+                "ok": False,
+                "detail": f"Cannot parse sources.json ({type(exc).__name__}).",
+                "fix": "Fix the JSON syntax in sources.json.",
+            }
+        if not isinstance(sources_data, (list, dict)):
+            return {
+                "key": "city_folder",
+                "label": "City folder",
+                "need": "required",
+                "ok": False,
+                "detail": "sources.json must be a JSON list or object.",
+                "fix": "Fix the structure of sources.json.",
+            }
+    return {
+        "key": "city_folder",
+        "label": "City folder",
+        "need": "required",
+        "ok": True,
+        "detail": f"City folder is valid ({city_data['slug']}).",
+        "fix": "",
+    }
+
+
+def _doctor(args: argparse.Namespace) -> int:
+    """Non-mutating environment and optional city-folder check."""
+    import json
+
+    from civiccast_brief import __version__, setup_check
+
+    def _skip_get_json(_url: str, _timeout: float) -> object:
+        raise OSError("network check skipped (--skip-network)")
+
+    raw_checks = setup_check.run_checks(
+        claude_signin=False,
+        get_json=_skip_get_json if args.skip_network else setup_check._get_json,
+    )
+    items: list[dict[str, object]] = []
+    for check in raw_checks:
+        if args.skip_network and check.key == "ollama":
+            items.append(
+                {
+                    "key": check.key,
+                    "label": check.label,
+                    "need": "optional",
+                    "ok": None,
+                    "detail": "Skipped (--skip-network).",
+                    "fix": "",
+                }
+            )
+            continue
+        if check.key == "claude_signin" and check.ok is None:
+            items.append(
+                {
+                    "key": check.key,
+                    "label": check.label,
+                    "need": "optional",
+                    "ok": None,
+                    "detail": check.detail,
+                    "fix": check.fix,
+                }
+            )
+            continue
+        items.append(
+            {
+                "key": check.key,
+                "label": check.label,
+                "need": check.need,
+                "ok": check.ok,
+                "detail": check.detail,
+                "fix": check.fix,
+            }
+        )
+    if args.city is not None:
+        items.append(_check_city_folder(args.city))
+
+    ok = all(item["ok"] is True for item in items if item["need"] == "required")
+    payload = {
+        "ok": ok,
+        "product": "civiccast-brief",
+        "version": __version__,
+        "checks": items,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"CivicCast Brief {__version__} doctor: {'OK' if ok else 'ISSUES FOUND'}")
+        for item in items:
+            mark = "OK" if item["ok"] is True else ("SKIP" if item["ok"] is None else "FAIL")
+            print(f"  [{mark}] {item['label']} ({item['need']}): {item['detail']}")
+            if item["fix"]:
+                print(f"         Fix: {item['fix']}")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m civiccast_brief")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -299,6 +488,21 @@ def main(argv: list[str] | None = None) -> int:
     cmd.add_argument("--check", type=Path, help="a draft to check, one sentence after another")
     cmd.add_argument("--out", type=Path, help="write the full result here as JSON")
     cmd.set_defaults(run=_evidence)
+    cmd = commands.add_parser(
+        "doctor", help="check what this computer has without changing any files"
+    )
+    cmd.add_argument("--json", action="store_true", help="print machine-readable JSON output")
+    cmd.add_argument(
+        "--skip-network",
+        action="store_true",
+        help="skip local HTTP probe to Ollama (for offline checks)",
+    )
+    cmd.add_argument(
+        "--city",
+        type=Path,
+        help="also validate a city folder's city.json and optional sources.json",
+    )
+    cmd.set_defaults(run=_doctor)
 
     from civiccast_brief.citybuild.cli import add_commands  # pyright: ignore[reportUnknownVariableType]
 

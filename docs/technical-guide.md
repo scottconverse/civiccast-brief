@@ -57,3 +57,14 @@ Off by default. With `--document-briefs`, a meeting the sources list with docume
 `python -m civiccast_brief.weekly run --city cities/lafayette --work runs/weekly --db desk.db --days 14 --document-briefs`
 
 Resume and failure evidence lives in `weekly-state.json`, dated logs under `live/logs`, `verify-report.json`, `script-report.txt` and the matching desk item. Keep `weekly-state.json` in the work folder. For a local rebuild, supply your existing site and media paths to `civiccast_brief.weekly publish`. The `publish-city.ps1` wrapper also deploys, so use a staging copy for recovery tests. [Operations](../ops/README.md) · [Staging](staging.md) Compare local and public feed by episode link and inspect the episode page and audio enclosure. The story and episode have separate publication checks. Inspect both when comparing the restored output.
+
+## Agent-Ready discovery and `doctor --json` (unreleased `main`)
+
+Tagged release `v1.2.0` provides Level 1 installability metadata in [install-manifest.json](../install-manifest.json). Unreleased `main` adds Level 2 read-only discovery endpoints (`GET`/`HEAD`) on the status dashboard and the single-city editor desk (the multi-city desk in `hub.py` keeps these paths behind `/sign-in`), plus the non-mutating diagnostic CLI:
+
+```powershell
+python -m civiccast_brief doctor --json --skip-network
+python -m civiccast_brief doctor --json --city cities/yourcity
+```
+
+Policy defaults (`CIVICCAST_BRIEF_PUBLIC_AGENTS_ENABLED=true`, `CIVICCAST_BRIEF_AI_TRAINING_ALLOWED=false`, `CIVICCAST_BRIEF_AGENT_RATE_LIMIT_PER_MINUTE=60`) fail closed on typo'd values. Generated city sites emit `Content-Signal` in `robots.txt` and include `/llms.txt`. All editor desk mutations remain strictly behind human sign-in and are excluded from `/api/public/openapi.json`. See [Agent API & discovery guide](AGENT-API.md).
