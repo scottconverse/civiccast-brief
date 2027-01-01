@@ -579,9 +579,9 @@ def build_pages(
     home["republish"] = REPUBLISH_NOTICE
     pages.append(PageSpec("/", "home.html", home, ("/assets/front.js",)))
 
-    # A weekly roundup can lead with the same headline as the meeting's own episode.
-    # Search engines need a different title for each page, so those pages also name the meeting.
-    headlines = [episode.display_headline for episode in episodes]
+    # A weekly roundup can lead with the same headline as a meeting's own story or episode.
+    # Search engines need a different title for each page, so those episodes also name the meeting.
+    headlines = [item.display_headline for item in [*episodes, *site.stories]]
     repeated = {headline for headline in headlines if headlines.count(headline) > 1}
 
     for episode in episodes:
