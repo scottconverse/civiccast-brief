@@ -3,7 +3,7 @@
     "name": "Longmont",
     "state": "Colorado",
     "url": "https://longmont.civiccastbrief.org/",
-    "bodies": "City Council and 6 city boards",
+    "bodies": "City Council, 11 city boards and 3 school boards",
     "note": "11 meetings since Sept. 22",
     "live": true
   },
@@ -11,7 +11,7 @@
     "name": "Boulder",
     "state": "Colorado",
     "url": "https://boulder.civiccastbrief.org/",
-    "bodies": "4 city advisory boards",
+    "bodies": "City Council, 12 city boards and the school board",
     "note": "4 meetings since Oct. 28",
     "live": true
   },
@@ -19,7 +19,7 @@
     "name": "Louisville",
     "state": "Colorado",
     "url": "https://louisville.civiccastbrief.org/",
-    "bodies": "City Council",
+    "bodies": "City Council, 6 city boards and the school board",
     "note": "2 meetings since Nov. 2",
     "live": true
   },
@@ -27,7 +27,7 @@
     "name": "Lafayette",
     "state": "Colorado",
     "url": "https://lafayette.civiccastbrief.org/",
-    "bodies": "City Council",
+    "bodies": "City Council, 5 city boards and the school board",
     "note": "1 meeting since Nov. 2",
     "live": true
   },
@@ -35,7 +35,7 @@
     "name": "Lyons",
     "state": "Colorado",
     "url": "https://lyons.civiccastbrief.org/",
-    "bodies": "Board of Trustees",
+    "bodies": "Board of Trustees and 6 town boards",
     "note": "2 meetings since Nov. 2",
     "live": true
   },
@@ -43,7 +43,7 @@
     "name": "Nederland",
     "state": "Colorado",
     "url": "https://nederland.civiccastbrief.org/",
-    "bodies": "Board of Trustees and Planning Commission",
+    "bodies": "Board of Trustees, 3 town boards and the school board",
     "note": "6 meetings since Sept. 15",
     "live": true
   },
@@ -51,7 +51,7 @@
     "name": "Superior",
     "state": "Colorado",
     "url": "https://superior.civiccastbrief.org/",
-    "bodies": "Town Council",
+    "bodies": "Town Council, 2 town boards and the school board",
     "note": "3 meetings since Sept. 28",
     "live": true
   },
@@ -59,7 +59,7 @@
     "name": "Erie",
     "state": "Colorado",
     "url": "https://erie.civiccastbrief.org/",
-    "bodies": "Town Council, Planning Commission and Urban Renewal Authority",
+    "bodies": "Town Council and 3 town boards",
     "note": "11 meetings since Sept. 22",
     "live": true
   }

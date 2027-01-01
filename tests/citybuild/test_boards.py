@@ -50,7 +50,18 @@ def _city(tmp_path, web):
     return folder
 
 
-def test_city_rosters_writes_each_boards_roster_the_weekly_run_reads(tmp_path, web, capsys):
+class _FixtureDate(date):
+    """The day the member list was saved; its terms end on 2026-12-31."""
+
+    @classmethod
+    def today(cls):
+        return TODAY
+
+
+def test_city_rosters_writes_each_boards_roster_the_weekly_run_reads(
+    tmp_path, web, capsys, monkeypatch
+):
+    monkeypatch.setattr(cli, "date", _FixtureDate)
     folder = _city(tmp_path, web)
     assert roster_for(folder, "Planning and Zoning Commission") is None
     code = cli._rosters(argparse.Namespace(city=folder), fetcher=web.fetcher())
