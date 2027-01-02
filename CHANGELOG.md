@@ -4,6 +4,9 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+- Fix: the story agent on DeepSeek (Ollama, Command Code, OpenCode Go) may now write up to
+  128,000 tokens in one answer. The CLI's 32,000 default stopped a story on OpenCode Go and sent
+  it to Claude.
 - OpenCode Go is the third DeepSeek rung: Ollama DeepSeek, then Command Code DeepSeek, then
   OpenCode Go DeepSeek (`opencode:deepseek-v4.1-flash`, key file
   `%USERPROFILE%\.local\share\opencode\opencodego.key` or `CIVICCAST_OPENCODE_KEY_FILE`), then
