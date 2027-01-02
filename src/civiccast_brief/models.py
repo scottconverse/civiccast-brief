@@ -110,6 +110,9 @@ OPENCODE_SESSION_HEADER: Final = "x-opencode-session"
 API_KEY_VARS: Final = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 #: DeepSeek v4.1 Flash's real context window; the CLI would otherwise assume 200,000.
 DEEPSEEK_CONTEXT_WINDOW: Final = 1_048_576
+#: The CLI stops one answer at 32,000 tokens for a model it does not know. DeepSeek's thinking
+#: counts toward that, and a story went over it (Jan 2 2027). The model allows 384,000.
+DEEPSEEK_MAX_OUTPUT: Final = 128_000
 #: The subscription's long-lived sign-in (``claude setup-token``), when the PC uses one.
 SIGN_IN_TOKEN: Final = "CLAUDE_CODE_OAUTH_TOKEN"
 #: All the story writer's child gets of this PC's environment: what Windows and the CLI need to
@@ -464,6 +467,7 @@ def deepseek_child_env(
             "CLAUDE_CODE_SUBAGENT_MODEL": model,
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(DEEPSEEK_CONTEXT_WINDOW),
+            "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(DEEPSEEK_MAX_OUTPUT),
         }
     )
     return env
@@ -537,6 +541,7 @@ def commandcode_child_env(
             "CLAUDE_CODE_SUBAGENT_MODEL": model,
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(DEEPSEEK_CONTEXT_WINDOW),
+            "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(DEEPSEEK_MAX_OUTPUT),
         }
     )
     return env
@@ -573,6 +578,7 @@ def opencode_child_env(
             "CLAUDE_CODE_SUBAGENT_MODEL": model,
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(DEEPSEEK_CONTEXT_WINDOW),
+            "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(DEEPSEEK_MAX_OUTPUT),
             "ANTHROPIC_CUSTOM_HEADERS": (
                 f"{OPENCODE_SESSION_HEADER}: {session_id}\nUser-Agent: {OPENCODE_USER_AGENT}"
             ),

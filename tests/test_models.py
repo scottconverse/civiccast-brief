@@ -1521,3 +1521,11 @@ def test_an_opencode_error_reply_with_an_http_status_is_a_usage_limit(monkeypatc
         M.opencode_chat("PROMPT", key="test-key")
     assert caught.value.status == 402
     assert M.out_reason(caught.value) == "usage_limit"
+
+
+@pytest.mark.parametrize(
+    "builder", [M.deepseek_child_env, M.commandcode_child_env, M.opencode_child_env]
+)
+def test_deepseek_cli_may_write_a_long_story(builder):
+    assert builder({})["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == str(M.DEEPSEEK_MAX_OUTPUT)
+    assert M.DEEPSEEK_MAX_OUTPUT > 32_000
