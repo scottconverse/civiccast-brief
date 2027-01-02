@@ -44,7 +44,7 @@ _DEPLOYMENT_COMPLETE = re.compile(
 _SOURCE_PROBLEM = re.compile(r"^source problem:\s*(.+)$", re.IGNORECASE)
 _RECEIPT_MARKER = re.compile(r"\[receipt\]|ModelReceipt\(")
 _FALLBACK_MODEL = re.compile(
-    r"\bmodel\s+([^\s,)]+)\s+fallback_from=(?:claude|ollama|commandcode):([^\s,)]+)",
+    r"\bmodel\s+([^\s,)]+)\s+fallback_from=(?:claude|ollama|commandcode|opencode):([^\s,)]+)",
     re.IGNORECASE,
 )
 _SKILL_RUN = re.compile(r"\bskill run\b", re.IGNORECASE)
@@ -260,6 +260,8 @@ def _fallback_provider(message: str, model: str) -> str:
     low = model.lower()
     if "deepseek/" in low:
         return "commandcode"
+    if low == "deepseek-v4.1-flash" or low.startswith("opencode"):
+        return "opencode"
     if "deepseek" in low:
         return "ollama"
     return "claude"

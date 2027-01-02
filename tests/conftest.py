@@ -18,6 +18,18 @@ def no_real_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(credentials, "read_credential", lambda target: None)
 
 
+@pytest.fixture(autouse=True)
+def no_real_model_keys(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """No test reads a developer's real Command Code or OpenCode Go key file.
+
+    A test that wants a key sets its own fake key file, as with_key does.
+    """
+    from civiccast_brief import models
+
+    monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(tmp_path / "missing-commandcode.key"))
+    monkeypatch.setenv(models.OPENCODE_KEY_FILE_ENV, str(tmp_path / "missing-opencode.key"))
+
+
 class _NoChrome:
     """Stands in for Google Chrome: a test that reaches for the real browser is told no."""
 

@@ -291,3 +291,30 @@ def test_only_calls_with_fallback_set_count_as_fallback() -> None:
     rows = {row["provider"]: row for row in result["periods"]["today"]["models"]}
     assert rows["commandcode"]["fallback_calls"] == 1
     assert rows["ollama"]["fallback_calls"] == 0
+
+
+def test_opencode_receipts_and_skill_lines_are_read_as_deepseek() -> None:
+    summary = parse_log_lines(
+        [
+            (
+                "2026-12-27T07:05:41 [receipt] task=recap body='Library Board' "
+                "provider=opencode model=deepseek-v4.1-flash secs=8.0 "
+                "in=10 out=5 fallback_from=commandcode:deepseek/deepseek-v4.1-flash "
+                "reason=usage_limit"
+            ),
+            (
+                "2026-12-27T07:05:42 skill run 1 ok (5s, skill article, "
+                "provider=opencode model deepseek-v4.1-flash "
+                "fallback_from=commandcode:deepseek/deepseek-v4.1-flash reason=usage_limit)"
+            ),
+        ]
+    )
+
+    assert [(c.provider, c.model, c.task, c.fallback) for c in summary.model_calls] == [
+        ("opencode", "deepseek-v4.1-flash", "recap", True),
+        ("opencode", "deepseek-v4.1-flash", "article", True),
+    ]
+    share = summarize_models(summary.model_calls, now=datetime(2026, 12, 27, 9, 0).astimezone())[
+        "share"
+    ]
+    assert (share["claude"], share["deepseek"], share["fallback"]) == (0, 2, 2)

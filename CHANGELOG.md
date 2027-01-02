@@ -4,6 +4,16 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
 
 ## Unreleased
 
+- OpenCode Go is the third DeepSeek rung: Ollama DeepSeek, then Command Code DeepSeek, then
+  OpenCode Go DeepSeek (`opencode:deepseek-v4.1-flash`, key file
+  `%USERPROFILE%\.local\share\opencode\opencodego.key` or `CIVICCAST_OPENCODE_KEY_FILE`), then
+  Claude. Every model step, including the story agent, tries all three DeepSeek rungs before
+  Claude; a missing key file skips that rung with its reason. OpenCode Go sends one
+  `x-opencode-session` id per run and User-Agent `civiccast-brief`; its key is redacted like the
+  Command Code key. A failed call logged with `reason=error` now prints a short redacted detail
+  with its HTTP status and message, and an out-of-credits reply from Command Code or OpenCode Go
+  is counted as a usage limit. The Models screen, setup checks, status page and docs list the new
+  rung, and the status page counts OpenCode Go as DeepSeek.
 - **Agent-Ready Standard v1.0 (Level 2 on unreleased `main`; `v1.2.0` release assets are Level 1):**
   - Added root `install-manifest.json` pinned to verified `v1.2.0` download URLs and `SHA256SUMS.txt` (`agent_readiness_level: 1`, `unreleased_main_level: 2`), validated in CI via SHA-pinned `.github/workflows/agent-manifest.yml`.
   - Added `src/civiccast_brief/agent_ready.py` with fail-closed policy parsing (`public_agents_enabled=True`, `ai_training_allowed=False` by default), `Content-Signal`, `llms.txt`, strictly allowlisted public OpenAPI filtering, and bounded in-memory sliding-window rate limiting (`429` + `Retry-After`).
@@ -13,7 +23,8 @@ All notable changes to CivicCast Brief. Versions follow the repository's release
   - Added `docs/AGENT-API.md`, `website/llms.txt`, root `AGENTS.md`, and updated `README.md`, `docs/user-manual.md`, `docs/technical-guide.md`, `docs/architecture.md`, and `website/index.html`.
 - Every model step tries a ladder: Ollama DeepSeek, then Command Code DeepSeek
   (`commandcode:deepseek/deepseek-v4.1-flash`, key file under the user profile or
-  `CIVICCAST_COMMANDCODE_KEY_FILE`), then Claude. Claude is `claude-opus-5-6` for the story
+  `CIVICCAST_COMMANDCODE_KEY_FILE`), then OpenCode Go DeepSeek (`opencode:deepseek-v4.1-flash`),
+  then Claude. Claude is `claude-opus-5-6` for the story
   (article, roundup) and City Council, and `claude-sonnet-5-6` for the rest. A rung that is out
   (any failed call: usage limit or credits spent, 401/403, no key, unreachable, any HTTP error
   status, timeout) goes to the next; only a cut-off answer or a call that succeeded with an empty

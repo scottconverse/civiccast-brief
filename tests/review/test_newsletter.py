@@ -70,7 +70,7 @@ def test_funding_disabled_preserves_editorial_content(setup):
     funded = issue(setup, funding_enabled=True, sponsor=sponsor)
     assert plain["items"] == funded["items"]
     assert plain["intro"] == funded["intro"]
-    assert "Paid sponsorship" in render_issue(funded)["html"]
+    assert "Paid sponsorship" in render_issue(funded, now=NOW)["html"]
     disabled = issue(setup, funding_enabled=False, sponsor=sponsor)
     assert "Local Shop" not in render_issue(disabled)["html"]
     assert "proof of placement" not in render_issue(disabled)["html"]

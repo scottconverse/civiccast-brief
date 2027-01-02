@@ -47,9 +47,9 @@ reason the desk gives for a stopped story, before you publish it.
 - Google Chrome (some city sites can only be read through it). The `browser` extra
   (installed by `install.ps1`) lets the program drive it.
 - Ollama, signed in to an Ollama account, for the first writing model (it runs in Ollama's cloud,
-  so meeting text is sent there). An optional Command Code key file gives the second DeepSeek rung.
-  Claude Code signed in to a Claude subscription is the last rung and the weekly story writer (the
-  report-local-news skill runs the `claude` CLI).
+  so meeting text is sent there). Optional Command Code and OpenCode Go key files give the second
+  and third DeepSeek rungs. Claude Code signed in to a Claude subscription is the last rung and the
+  weekly story writer (the report-local-news skill runs the `claude` CLI).
 - For audio, one of:
   - a Gemini TTS API key (a Google API key kept in `GEMINI_API_KEY` or Windows Credential
     Manager), which is what the live weekly runs use first;
@@ -92,6 +92,7 @@ commands are in [part 4](#4-technical-users).
   runs in Ollama's cloud, so sign in once with `ollama signin`, then run
   `ollama pull deepseek-v4.1-flash:1214-cloud`.
 - Command Code key file (optional), for the second DeepSeek rung: `%USERPROFILE%\.local\share\opencode\commandcode.key`.
+- OpenCode Go key file (optional), for the third DeepSeek rung: `%USERPROFILE%\.local\share\opencode\opencodego.key`.
 - Claude Code, signed in to a Claude subscription, for the last rung and the weekly story writer,
   which runs the `claude` CLI.
 - A voice engine for audio: a Gemini API key, or LFM3 through `llama-tts` on the PC. Dia2 and
@@ -587,7 +588,9 @@ Every model step tries a ladder: first Ollama DeepSeek (`deepseek-v4.1-flash:121
 `127.0.0.1:11434`, which needs `ollama signin` for its cloud model), then Command Code DeepSeek
 (`deepseek/deepseek-v4.1-flash`, with the key in
 `%USERPROFILE%\.local\share\opencode\commandcode.key` or the file named by
-`CIVICCAST_COMMANDCODE_KEY_FILE`), then Claude (`claude -p` on a Claude subscription): Opus 5.6
+`CIVICCAST_COMMANDCODE_KEY_FILE`), then OpenCode Go DeepSeek (`deepseek-v4.1-flash`, with the key
+in `%USERPROFILE%\.local\share\opencode\opencodego.key` or the file named by
+`CIVICCAST_OPENCODE_KEY_FILE`), then Claude (`claude -p` on a Claude subscription): Opus 5.6
 for the story (article, roundup) and every task of City Council, Sonnet 5.6 for recap, judge and
 script of every other body. If a rung is out (a failed call for any reason: usage limit or credits
 spent, 429 or 402, signed out or 401/403, no key, unreachable or another transport error, any HTTP
@@ -597,7 +600,7 @@ skipped for a while (Claude until its reset time, at most 6 hours, or an hour; t
 providers for 15 minutes). A rung that timed out is skipped for 30 minutes. When every rung is
 out, one error names each rung and its reason.
 
-A pick is `provider:model` (`ollama`, `commandcode` or `claude`). `claude:<model>` runs `claude -p`
+A pick is `provider:model` (`ollama`, `commandcode`, `opencode` or `claude`). `claude:<model>` runs `claude -p`
 on a Claude subscription (signed in with `claude` or `claude setup-token`); the program removes any
 `ANTHROPIC_API_KEY` from that process, so no API key is used. A name that ends in `-cloud` runs in
 Ollama's cloud; the meeting text goes there. The five tasks are `recap`, `judge`, `article`,
@@ -607,8 +610,8 @@ tried first, then the rest of the ladder.
 A meeting's story is written by the report-local-news skill, which runs the `claude` CLI in its
 own folder; `article skill --model` picks the CLI model or alias, tried first, then the rest of the
 ladder (without it the ladder starts at Ollama). The skill uses the same ladder: the CLI at
-Ollama, the CLI at Command Code, then Claude. The Claude
-sign-in token goes only to the Claude run and the Command Code key only to the Command Code run.
+Ollama, the CLI at Command Code, the CLI at OpenCode Go, then Claude. The Claude sign-in token
+goes only to the Claude run, and the Command Code and OpenCode Go keys only to their own runs.
 The writer can read and write only in that folder, runs the skill's check script and the commands
 the CLI counts as read-only (some describe the PC, such as `whoami` or `tasklist`; `git` is
 refused), and has no web or MCP tools. This needs Claude Code 2.1.259 or later.
@@ -619,7 +622,7 @@ model that answered. After a sign-out, `claude auth login` fixes it and the next
 again. Details: [set-up-a-city.md, Pick the models](set-up-a-city.md#pick-the-models).
 
 A separate model check uses the same ladder for task `judge` (Ollama first, then Command Code,
-then Claude Sonnet 5.6, or Opus 5.6 for City Council) and then reads every printed line against the
+then OpenCode Go, then Claude Sonnet 5.6, or Opus 5.6 for City Council) and then reads every printed line against the
 captions, document pages and recorded votes, together with the text its section prints before it,
 and copies the words that prove it. Code checks that those words are in the record the model was
 shown; that they prove the line is the model's judgment. The findings are in `story-check.json`
@@ -829,7 +832,7 @@ the heavy jobs.
 ```mermaid
 flowchart LR
     SRC["City sources<br/>portals, channels, archives, documents"]
-    MODELS["Writing models<br/>Ollama, Command Code, claude -p"]
+    MODELS["Writing models<br/>Ollama, Command Code, OpenCode, claude -p"]
     TTS["Voice<br/>Gemini TTS, LFM3, GPU PC"]
     CF["Cloudflare<br/>Pages, R2, sign-up Worker"]
     EDITOR["Editor<br/>the desk at 127.0.0.1:8765"]

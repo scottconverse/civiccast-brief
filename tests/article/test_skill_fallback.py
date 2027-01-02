@@ -40,12 +40,20 @@ def with_key(tmp_path: Path, monkeypatch, key="test-commandcode-key"):
     return key
 
 
+def with_opencode_key(tmp_path: Path, monkeypatch, key="test-opencode-key"):
+    path = tmp_path / "opencodego.key"
+    path.write_text(key + "\n", encoding="utf-8")
+    monkeypatch.setenv(models.OPENCODE_KEY_FILE_ENV, str(path))
+    return key
+
+
 def run(
     folder: Path,
     *,
     runner=None,
     fallback_runner=None,
     commandcode_runner=None,
+    opencode_runner=None,
     ollama_runner=None,
     model="",
 ):
@@ -63,6 +71,7 @@ def run(
         runner=runner,
         fallback_runner=fallback_runner,
         commandcode_runner=commandcode_runner,
+        opencode_runner=opencode_runner,
         ollama_runner=ollama_runner,
     )
 
@@ -71,6 +80,7 @@ def run(
 def _fresh_ladder(tmp_path, monkeypatch):
     models.reset_usage_limit()
     monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(tmp_path / "missing.key"))
+    monkeypatch.setenv(models.OPENCODE_KEY_FILE_ENV, str(tmp_path / "missing-opencode.key"))
     yield
     models.reset_usage_limit()
 
@@ -142,8 +152,8 @@ def test_commandcode_out_goes_to_claude_with_opus(tmp_path, monkeypatch):
     assert result.ok and result.story is not None
     assert claude_calls == ["claude-opus-5-6"]
     assert (result.provider, result.model) == ("claude", "claude-opus-5-6")
-    assert result.fallback_reason == "signed_out"
-    assert result.fallback_from == f"commandcode:{models.COMMANDCODE_MODEL}"
+    assert result.fallback_reason == "no_key"
+    assert result.fallback_from == f"opencode:{models.OPENCODE_MODEL}"
 
 
 @pytest.mark.parametrize(
@@ -189,7 +199,7 @@ def test_a_missing_commandcode_key_goes_straight_to_claude(tmp_path, capsys):
     assert claude_calls == ["claude-opus-5-6"]
     assert (result.provider, result.model) == ("claude", "claude-opus-5-6")
     assert result.fallback_reason == "no_key"
-    assert result.fallback_from == f"commandcode:{models.COMMANDCODE_MODEL}"
+    assert result.fallback_from == f"opencode:{models.OPENCODE_MODEL}"
     assert "no key file" in capsys.readouterr().err
 
 
@@ -391,6 +401,104 @@ def test_the_claude_sign_in_token_never_appears_in_a_failed_writer_error(
     assert "***" in result.error
     log = capsys.readouterr().err
     assert sign_in not in log and shaped not in log
+
+
+def test_opencode_answers_when_ollama_and_commandcode_are_out(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "test-key")
+    with_opencode_key(tmp_path, monkeypatch, "opencode-key")
+    ollama_calls, command_calls, opencode_calls, claude_calls = [], [], [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, failure_envelope()),
+        commandcode_runner=returns_failure(command_calls, failure_envelope()),
+        opencode_runner=writes_story(opencode_calls),
+        runner=returns_failure(claude_calls, failure_envelope()),
+    )
+
+    assert result.ok and result.story is not None
+    assert ollama_calls == [llm.DEFAULT_MODEL]
+    assert command_calls == [models.COMMANDCODE_MODEL]
+    assert opencode_calls == [models.OPENCODE_MODEL]
+    assert claude_calls == []
+    assert (result.provider, result.model) == ("opencode", models.OPENCODE_MODEL)
+    assert result.fallback_reason == "usage_limit"
+    assert result.fallback_from == f"commandcode:{models.COMMANDCODE_MODEL}"
+
+
+def test_all_three_deepseek_rungs_are_tried_before_claude(tmp_path, monkeypatch, capsys):
+    with_key(tmp_path, monkeypatch, "test-key")
+    with_opencode_key(tmp_path, monkeypatch, "opencode-key")
+    order = []
+
+    def runner_for(name, out):
+        def agent(prompt, folder, model, timeout_s):
+            order.append((name, model))
+            if name == "claude":
+                (folder / "story.txt").write_text(STORY, encoding="utf-8")
+                return 0, OK_ENVELOPE, ""
+            return 1, out, ""
+
+        return agent
+
+    result = run(
+        tmp_path / "run",
+        ollama_runner=runner_for("ollama", failure_envelope()),
+        commandcode_runner=runner_for("commandcode", failure_envelope()),
+        opencode_runner=runner_for("opencode", failure_envelope("HTTP 500 error")),
+        runner=runner_for("claude", failure_envelope()),
+    )
+
+    assert result.ok and result.provider == "claude"
+    assert order == [
+        ("ollama", llm.DEFAULT_MODEL),
+        ("commandcode", models.COMMANDCODE_MODEL),
+        ("opencode", models.OPENCODE_MODEL),
+        ("claude", "claude-opus-5-6"),
+    ]
+    assert result.fallback_from == f"opencode:{models.OPENCODE_MODEL}"
+    assert result.fallback_reason == "server_error"
+    assert "reason=server_error" in capsys.readouterr().err
+
+
+def test_a_missing_opencode_key_skips_that_rung_and_goes_to_claude(tmp_path, monkeypatch, capsys):
+    with_key(tmp_path, monkeypatch, "test-key")
+    ollama_calls, command_calls, opencode_calls, claude_calls = [], [], [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, failure_envelope()),
+        commandcode_runner=returns_failure(command_calls, failure_envelope()),
+        opencode_runner=writes_story(opencode_calls),
+        runner=writes_story(claude_calls),
+    )
+
+    assert result.ok
+    assert opencode_calls == []
+    assert claude_calls == ["claude-opus-5-6"]
+    assert (result.provider, result.model) == ("claude", "claude-opus-5-6")
+    assert result.fallback_reason == "no_key"
+    assert result.fallback_from == f"opencode:{models.OPENCODE_MODEL}"
+    log = capsys.readouterr().err
+    assert "opencode has no key file" in log
+    assert f"fallback_from=opencode:{models.OPENCODE_MODEL} reason=no_key" in log
+
+
+def test_the_opencode_key_never_appears_in_a_story_log_or_error(tmp_path, monkeypatch, capsys):
+    key = with_opencode_key(tmp_path, monkeypatch, "opencode-secret-key-0123456789")
+    ollama_calls, command_calls, opencode_calls, claude_calls = [], [], [], []
+    result = run(
+        tmp_path / "run",
+        ollama_runner=returns_failure(ollama_calls, failure_envelope()),
+        commandcode_runner=returns_failure(command_calls, failure_envelope()),
+        opencode_runner=returns_failure(
+            opencode_calls, failure_envelope(f"bad request 400 with {key}")
+        ),
+        runner=returns_failure(claude_calls, failure_envelope(SIGNED_OUT)),
+    )
+
+    assert not result.ok
+    assert key not in result.error
+    assert key not in capsys.readouterr().err
+    assert opencode_calls == [models.OPENCODE_MODEL]
 
 
 def test_an_explicit_model_that_fails_goes_to_the_rest_of_the_ladder(tmp_path, monkeypatch):
