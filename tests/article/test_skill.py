@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import uuid
 
 import pytest
 
@@ -203,7 +204,7 @@ def test_the_writer_may_run_the_check_script_only_and_not_change_it() -> None:
 
 
 def _started(monkeypatch, agent, tmp_path) -> tuple[list[str], dict[str, str]]:
-    """The arguments and environment one of the three agents gives its child."""
+    """The arguments and environment one of the four agents gives its child."""
     seen: list = []
 
     def run(args, prompt, env, work_dir, timeout_s):
@@ -215,7 +216,12 @@ def _started(monkeypatch, agent, tmp_path) -> tuple[list[str], dict[str, str]]:
     return seen[0], seen[1]
 
 
-AGENTS = [skill.claude_agent, skill.claude_agent_deepseek, skill.claude_agent_commandcode]
+AGENTS = [
+    skill.claude_agent,
+    skill.claude_agent_deepseek,
+    skill.claude_agent_commandcode,
+    skill.claude_agent_opencode,
+]
 
 
 @pytest.mark.parametrize("agent", AGENTS)
@@ -223,12 +229,18 @@ def test_both_writers_get_no_mcp_server_and_none_of_this_pc_s_secrets(monkeypatc
     key_file = tmp_path / "commandcode.key"
     key_file.write_text("cc-key\n", encoding="utf-8")
     monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(key_file))
+    opencode_key_file = tmp_path / "opencodego.key"
+    opencode_key_file.write_text("oc-key\n", encoding="utf-8")
+    monkeypatch.setenv(models.OPENCODE_KEY_FILE_ENV, str(opencode_key_file))
     for name in ("AWS_SECRET_ACCESS_KEY", "GEMINI_API_KEY", "GH_TOKEN", "PYTHONPATH", "NEW_THING"):
         monkeypatch.setenv(name, "secret-value")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "secret-value")
     command, env = _started(monkeypatch, agent, tmp_path)
     assert "secret-value" not in env.values()
     assert "cc-key" not in " ".join(command)
+    assert "oc-key" not in " ".join(command)
+    if agent is not skill.claude_agent_opencode:
+        assert "oc-key" not in env.values()
     assert "--strict-mcp-config" in command
     assert json.loads(command[command.index("--mcp-config") + 1]) == {"mcpServers": {}}
     assert env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
@@ -241,16 +253,21 @@ def test_only_the_claude_writer_gets_the_sign_in_token_and_only_commandcode_gets
     key_file = tmp_path / "commandcode.key"
     key_file.write_text("cc-key\n", encoding="utf-8")
     monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(key_file))
+    opencode_key_file = tmp_path / "opencodego.key"
+    opencode_key_file.write_text("oc-key\n", encoding="utf-8")
+    monkeypatch.setenv(models.OPENCODE_KEY_FILE_ENV, str(opencode_key_file))
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sign-in")
     command, env = _started(monkeypatch, skill.claude_agent, tmp_path)
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "sign-in"
     assert "cc-key" not in env.values() and "cc-key" not in " ".join(command)
+    assert "oc-key" not in env.values() and "oc-key" not in " ".join(command)
     command, env = _started(monkeypatch, skill.claude_agent_deepseek, tmp_path)
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
     assert env["ANTHROPIC_BASE_URL"] == llm.DEFAULT_BASE_URL
     assert env["ANTHROPIC_AUTH_TOKEN"] == "ollama"
     assert env["ANTHROPIC_MODEL"] == "a-model"
     assert "cc-key" not in env.values() and "cc-key" not in " ".join(command)
+    assert "oc-key" not in env.values()
     command, env = _started(monkeypatch, skill.claude_agent_commandcode, tmp_path)
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
     assert env["ANTHROPIC_BASE_URL"] == models.COMMANDCODE_ANTHROPIC_BASE_URL
@@ -262,12 +279,39 @@ def test_only_the_claude_writer_gets_the_sign_in_token_and_only_commandcode_gets
     assert env["ANTHROPIC_SMALL_FAST_MODEL"] == "a-model"
     assert env["CLAUDE_CODE_SUBAGENT_MODEL"] == "a-model"
     assert "cc-key" not in " ".join(command)
+    assert "oc-key" not in env.values()
+    command, env = _started(monkeypatch, skill.claude_agent_opencode, tmp_path)
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
+    assert env["ANTHROPIC_BASE_URL"] == models.OPENCODE_ANTHROPIC_BASE_URL
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "oc-key"
+    assert env["ANTHROPIC_API_KEY"] == ""
+    assert env["ANTHROPIC_MODEL"] == "a-model"
+    assert env["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "a-model"
+    assert env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "a-model"
+    assert env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "a-model"
+    assert env["ANTHROPIC_SMALL_FAST_MODEL"] == "a-model"
+    assert env["CLAUDE_CODE_SUBAGENT_MODEL"] == "a-model"
+    headers = env["ANTHROPIC_CUSTOM_HEADERS"]
+    assert f"{models.OPENCODE_SESSION_HEADER}:" in headers
+    assert "User-Agent: civiccast-brief" in headers
+    session = headers.split(f"{models.OPENCODE_SESSION_HEADER}:", 1)[1].strip().splitlines()[0]
+    uuid.UUID(session)
+    assert "cc-key" not in env.values()
+    assert "oc-key" not in " ".join(command)
 
 
 def test_commandcode_agent_without_a_key_is_out_without_running(tmp_path, monkeypatch):
     monkeypatch.setenv(models.COMMANDCODE_KEY_FILE_ENV, str(tmp_path / "missing.key"))
     with pytest.raises(models.RungOut) as caught:
         skill.claude_agent_commandcode("PROMPT", tmp_path, "a-model", 60)
+    assert caught.value.reason == "no_key"
+
+
+def test_opencode_agent_without_a_key_is_out_without_running(tmp_path, monkeypatch):
+    monkeypatch.setenv(models.OPENCODE_KEY_FILE_ENV, str(tmp_path / "missing.key"))
+    monkeypatch.setattr(skill, "run_claude", lambda *a, **k: pytest.fail("must not run"))
+    with pytest.raises(models.RungOut) as caught:
+        skill.claude_agent_opencode("PROMPT", tmp_path, "a-model", 60)
     assert caught.value.reason == "no_key"
 
 

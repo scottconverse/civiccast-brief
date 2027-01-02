@@ -74,9 +74,10 @@ Brief, so nothing is installed for them. Add `-Diarize` for speaker diarization 
 | Python 3.12 and `uv` | everything | `uv sync` installs the project. |
 | `ffmpeg` on PATH | audio, Granicus audio | |
 | The `browser` extra (Playwright) | cities read in Chrome: Laserfiche WebLink and some city sites | `install.ps1` installs it. With a manual setup run `uv sync --extra browser`. Chrome itself must be installed. |
-| Ollama at `127.0.0.1:11434` with the writer model | first writing rung (recap, script) | The default model is `deepseek-v4.1-flash:1214-cloud`. It runs in Ollama's cloud: sign in once with `ollama signin`, or its calls are refused. It is the first rung of the model ladder; without it the ladder goes on to Command Code and Claude. Pass `--model` to try another model first. |
+| Ollama at `127.0.0.1:11434` with the writer model | first writing rung (recap, script) | The default model is `deepseek-v4.1-flash:1214-cloud`. It runs in Ollama's cloud: sign in once with `ollama signin`, or its calls are refused. It is the first rung of the model ladder; without it the ladder goes on to Command Code, OpenCode Go and Claude. Pass `--model` to try another model first. |
 | Command Code key file (optional) | the second DeepSeek rung | The key file is `%USERPROFILE%\.local\share\opencode\commandcode.key`, one line; `CIVICCAST_COMMANDCODE_KEY_FILE` can name another file. Without a key file that rung is skipped. |
-| Claude Code, signed in to a Claude subscription | the third rung and the weekly story (`article skill`) | The report-local-news skill runs the `claude` CLI, version 2.1.259 or later. `article skill --model` picks the CLI model or alias, tried first, then the rest of the ladder (without it the ladder starts at Ollama). |
+| OpenCode Go key file (optional) | the third DeepSeek rung | The key file is `%USERPROFILE%\.local\share\opencode\opencodego.key`, one line; `CIVICCAST_OPENCODE_KEY_FILE` can name another file. Without a key file that rung is skipped. |
+| Claude Code, signed in to a Claude subscription | the last rung and the weekly story (`article skill`) | The report-local-news skill runs the `claude` CLI, version 2.1.259 or later. `article skill --model` picks the CLI model or alias, tried first, then the rest of the ladder (without it the ladder starts at Ollama). |
 | yt-dlp, installed by CivicCast Brief | YouTube capture | The installer sets it up. By hand, run `python -m civiccast_brief tools --test-video <URL>` once, with any public YouTube meeting video that has captions. It installs yt-dlp into `~/.civiccast-brief/record/runtimes/yt-dlp` and makes it active only after it fetches that video's captions. Not needed for a Granicus city. |
 | The `diarize` extra and cached pyannote model | `--diarize` only | Prepare the model cache from the Windows account that runs the weekly job. Without diarization the run can still name speakers from the roll call and records. See [Speaker model cache](../ops/README.md#speaker-model-cache). |
 | A voice engine | audio | Gemini TTS (a Google API key in `GEMINI_API_KEY` or Credential Manager `CivicCastBrief/gemini-api`), LFM3 through `llama-tts` on the PC, or Dia2 or Chatterbox on a separate Windows PC with an NVIDIA GPU, reached over ssh. The live weekly runs use Gemini first and LFM3 as the fallback; the plain `audio` command defaults to Dia2. Dia2 setup: [voice-bakeoff.md](voice-bakeoff.md#dia2-setup). |
@@ -284,7 +285,10 @@ this order:
 2. Command Code, `deepseek/deepseek-v4.1-flash` (its key file is
    `%USERPROFILE%\.local\share\opencode\commandcode.key`, or the file named by
    `CIVICCAST_COMMANDCODE_KEY_FILE`)
-3. Claude: `claude-opus-5-6` for the story (tasks article and roundup) and every task of City
+3. OpenCode Go, `deepseek-v4.1-flash` (its key file is
+   `%USERPROFILE%\.local\share\opencode\opencodego.key`, or the file named by
+   `CIVICCAST_OPENCODE_KEY_FILE`)
+4. Claude: `claude-opus-5-6` for the story (tasks article and roundup) and every task of City
    Council; `claude-sonnet-5-6` for recap, judge and script of every other body.
 
 A rung is out when its call fails for any reason: a usage limit or its credits are spent (429,
@@ -316,20 +320,21 @@ ladder:
 }
 ```
 
-A pick is `provider:model`; providers are `ollama`, `commandcode` and `claude`.
+A pick is `provider:model`; providers are `ollama`, `commandcode`, `opencode` and `claude`.
 `claude:<model>` runs `claude -p` on your Claude subscription (signed in with `claude` or
 `claude setup-token`; no API key: CivicCast Brief removes any `ANTHROPIC_API_KEY` from the
 `claude` process). `ollama:<model>` runs through Ollama. `commandcode:<model>` runs Command
-Code's OpenAI-compatible DeepSeek endpoint with the key from its file. Code gets a writer for a
-task with `civiccast_brief.models.complete_for(city_dir, task, body)`, which returns a function
-that takes a prompt and returns the text and a receipt (provider, model, seconds).
+Code's OpenAI-compatible DeepSeek endpoint with the key from its file. `opencode:<model>` runs
+OpenCode Go's OpenAI-compatible DeepSeek endpoint with the key from its file. Code gets a writer
+for a task with `civiccast_brief.models.complete_for(city_dir, task, body)`, which returns a
+function that takes a prompt and returns the text and a receipt (provider, model, seconds).
 
 The model check (the second reader), which reads each finished story and audio script against
 the record, uses the same ladder for task `judge`, not a models.json pick: Ollama first, then
-Command Code, then Claude (Opus 5.6 for City Council, Sonnet 5.6 for other bodies). The story
-agent (`article skill`) uses the same ladder too: the `claude` CLI pointed at Ollama, then at
-Command Code, then Claude. The Claude sign-in token goes only to the Claude run and the Command
-Code key only to the Command Code run.
+Command Code, then OpenCode Go, then Claude (Opus 5.6 for City Council, Sonnet 5.6 for other
+bodies). The story agent (`article skill`) uses the same ladder too: the `claude` CLI pointed at
+Ollama, then at Command Code, then at OpenCode Go, then Claude. The Claude sign-in token goes
+only to the Claude run, and the Command Code and OpenCode Go keys only to their own runs.
 
 ## 2. The roster fills itself from the records
 

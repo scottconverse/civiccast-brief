@@ -16,12 +16,15 @@ A pick is ``provider:model``. Providers:
 - ``ollama``: the local Ollama chat in ``script/llm.py`` (DeepSeek by default).
 - ``commandcode``: Command Code's OpenAI-compatible DeepSeek (key file at
   ``%USERPROFILE%\\.local\\share\\opencode\\commandcode.key``, or ``CIVICCAST_COMMANDCODE_KEY_FILE``).
+- ``opencode``: OpenCode Go's OpenAI-compatible DeepSeek (key file at
+  ``%USERPROFILE%\\.local\\share\\opencode\\opencodego.key``, or ``CIVICCAST_OPENCODE_KEY_FILE``).
 - ``claude``: ``claude -p`` on the owner's Claude subscription (OAuth). The child process gets no
   ``ANTHROPIC_API_KEY`` or ``ANTHROPIC_AUTH_TOKEN``, so it can never bill an API key. The prompt
   goes on stdin and ``--output-format json`` returns the text.
 
-Every model step tries the ladder in order: Ollama DeepSeek, Command Code DeepSeek, then Claude
-(``claude-opus-5-6`` for the story tasks and City Council, ``claude-sonnet-5-6`` for the rest).
+Every model step tries the ladder in order: Ollama DeepSeek, Command Code DeepSeek, OpenCode Go
+DeepSeek, then Claude (``claude-opus-5-6`` for the story tasks and City Council,
+``claude-sonnet-5-6`` for the rest).
 With no file, or for a task the file leaves out, the ladder is the pick. A pick in the file is
 tried first, then the rest of the ladder. The story agent in ``article/skill.py`` uses the same
 ladder.
@@ -33,6 +36,7 @@ the shape ``meeting/pipeline.py`` takes. The receipt says provider, model and se
 from __future__ import annotations
 
 import http.client
+import inspect
 import json
 import os
 import re
@@ -43,6 +47,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -54,13 +59,15 @@ from civiccast_brief.script import llm
 from civiccast_brief.speech.windows_process import run_to_deadline
 
 TASKS: Final = ("recap", "judge", "article", "script", "roundup")
-PROVIDERS: Final = ("claude", "ollama", "commandcode")
+PROVIDERS: Final = ("claude", "ollama", "commandcode", "opencode")
 SETTINGS_NAME: Final = "models.json"
 FORMAT: Final = 1
 
 DEEPSEEK: Final = f"ollama:{llm.DEFAULT_MODEL}"
 COMMANDCODE_MODEL: Final = "deepseek/deepseek-v4.1-flash"
 COMMANDCODE: Final = f"commandcode:{COMMANDCODE_MODEL}"
+OPENCODE_MODEL: Final = "deepseek-v4.1-flash"
+OPENCODE: Final = f"opencode:{OPENCODE_MODEL}"
 CLAUDE: Final = "claude:claude-opus-5-6"
 CLAUDE_SONNET: Final = "claude:claude-sonnet-5-6"
 #: The story tasks always use Claude Opus when the Claude rung is reached.
@@ -74,6 +81,7 @@ CHOICES: Final = (
     "claude:claude-haiku-5-5",
     DEEPSEEK,
     COMMANDCODE,
+    OPENCODE,
 )
 CLAUDE_TIMEOUT_S: Final = 1800
 #: Command Code's OpenAI-compatible endpoint.
@@ -86,6 +94,18 @@ COMMANDCODE_TIMEOUT_S: Final = llm.TOTAL_TIMEOUT_S
 COMMANDCODE_KEY_FILE_ENV: Final = "CIVICCAST_COMMANDCODE_KEY_FILE"
 #: The default key file, under the user's profile.
 COMMANDCODE_KEY_RELATIVE: Final = Path(".local") / "share" / "opencode" / "commandcode.key"
+#: OpenCode Go's OpenAI-compatible endpoint.
+OPENCODE_URL: Final = "https://opencode.ai/inference/go/openai/v1/chat/completions"
+#: The Anthropic-style base the ``claude`` CLI uses for OpenCode Go.
+OPENCODE_ANTHROPIC_BASE_URL: Final = "https://opencode.ai/inference/go/anthropic"
+OPENCODE_USER_AGENT: Final = "civiccast-brief"
+OPENCODE_TIMEOUT_S: Final = llm.TOTAL_TIMEOUT_S
+#: The env variable that names another OpenCode Go key file.
+OPENCODE_KEY_FILE_ENV: Final = "CIVICCAST_OPENCODE_KEY_FILE"
+#: The default OpenCode Go key file, under the user's profile.
+OPENCODE_KEY_RELATIVE: Final = Path(".local") / "share" / "opencode" / "opencodego.key"
+#: OpenCode asks each client for one steady id per conversation or run.
+OPENCODE_SESSION_HEADER: Final = "x-opencode-session"
 #: Credentials that would make ``claude`` bill an API key instead of the subscription.
 API_KEY_VARS: Final = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 #: DeepSeek v4.1 Flash's real context window; the CLI would otherwise assume 200,000.
@@ -124,10 +144,14 @@ USAGE_LIMIT_RE: Final = re.compile(
     r"|reached your .{0,40}?limit"
     r"|usage limit"
     r"|out of usage credits"
+    r"|out of (?:usage )?credits?\b"
+    r"|run out of (?:usage )?credits?\b"
+    r"|no (?:more |remaining |usage )?credits?\b"
     r"|add usage credits"
     r"|credits spent"
+    r"|credits?\s+(?:have been|has been|are|is|were)?\s*(?:used up|exhausted|depleted|spent)"
     r"|credit balance is too low"
-    r"|insufficient credits"
+    r"|insufficient (?:credits?|credit|balance|funds|quota)\b"
     r"|payment required"
     r"|rate limit\s+(?:reached|exceeded)"
     r"|too many requests"
@@ -199,6 +223,8 @@ Runner = Callable[[list[str], str, Mapping[str, str]], tuple[int, str, str]]
 Chat = Callable[..., tuple[str, Any]]
 #: Command Code's chat; tests pass a stand-in with the same (prompt, *, model, key) shape.
 CommandCodeChat = Callable[..., tuple[str, Any]]
+#: OpenCode Go's chat; tests pass a stand-in with the same (prompt, *, model, key) shape.
+OpenCodeChat = Callable[..., tuple[str, Any]]
 
 
 class ModelSettingsError(ValueError):
@@ -454,14 +480,34 @@ def commandcode_key_file(environ: Mapping[str, str] | None = None) -> Path:
     return home / COMMANDCODE_KEY_RELATIVE
 
 
-def commandcode_key(environ: Mapping[str, str] | None = None) -> str:
-    """The key read from its file at call time; "" when the file is missing or empty."""
+def opencode_key_file(environ: Mapping[str, str] | None = None) -> Path:
+    """The OpenCode Go key file: the env override, else the user's default file."""
+    env = os.environ if environ is None else environ
+    named = env.get(OPENCODE_KEY_FILE_ENV, "").strip()
+    if named:
+        return Path(named)
+    profile = env.get("USERPROFILE")
+    home = Path(profile) if profile else Path.home()
+    return home / OPENCODE_KEY_RELATIVE
+
+
+def _read_key(path: Path) -> str:
     try:
-        text = commandcode_key_file(environ).read_text(encoding="utf-8-sig")
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return ""
     lines = text.splitlines()
     return lines[0].strip() if lines else ""
+
+
+def commandcode_key(environ: Mapping[str, str] | None = None) -> str:
+    """The key read from its file at call time; "" when the file is missing or empty."""
+    return _read_key(commandcode_key_file(environ))
+
+
+def opencode_key(environ: Mapping[str, str] | None = None) -> str:
+    """The OpenCode Go key read from its file at call time; "" when missing or empty."""
+    return _read_key(opencode_key_file(environ))
 
 
 def commandcode_child_env(
@@ -491,6 +537,45 @@ def commandcode_child_env(
             "CLAUDE_CODE_SUBAGENT_MODEL": model,
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(DEEPSEEK_CONTEXT_WINDOW),
+        }
+    )
+    return env
+
+
+def opencode_child_env(
+    base: Mapping[str, str] | None = None,
+    *,
+    model: str = OPENCODE_MODEL,
+    key: str | None = None,
+    session: str | None = None,
+) -> dict[str, str]:
+    """The environment that points the ``claude`` CLI at OpenCode Go's DeepSeek.
+
+    Every Anthropic-shaped model variable is set to the DeepSeek model, as for Ollama. The key
+    goes only this child's ``ANTHROPIC_AUTH_TOKEN``; the Claude sign-in token is removed. The
+    OpenCode session id and our User-Agent go in ``ANTHROPIC_CUSTOM_HEADERS``, one steady id for
+    this run.
+    """
+    env = child_env(base)
+    env.pop(SIGN_IN_TOKEN, None)
+    token = opencode_key() if key is None else key
+    session_id = session or str(uuid.uuid4())
+    env.update(
+        {
+            "ANTHROPIC_BASE_URL": OPENCODE_ANTHROPIC_BASE_URL,
+            "ANTHROPIC_AUTH_TOKEN": token,
+            "ANTHROPIC_API_KEY": "",
+            "ANTHROPIC_MODEL": model,
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+            "ANTHROPIC_SMALL_FAST_MODEL": model,
+            "CLAUDE_CODE_SUBAGENT_MODEL": model,
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(DEEPSEEK_CONTEXT_WINDOW),
+            "ANTHROPIC_CUSTOM_HEADERS": (
+                f"{OPENCODE_SESSION_HEADER}: {session_id}\nUser-Agent: {OPENCODE_USER_AGENT}"
+            ),
         }
     )
     return env
@@ -577,12 +662,10 @@ def error_text(out: str, err: str) -> str:
         data = json.loads(out)
     except (TypeError, ValueError):
         # Plain-text output: the message itself is the only error text there is.
-        return _redact(f"{out}\n{err}", commandcode_key())
+        return _redact(f"{out}\n{err}")
     if isinstance(data, dict) and data.get("is_error"):
-        return _redact(
-            f"{data.get('result') or data.get('subtype') or ''}\n{err}", commandcode_key()
-        )
-    return _redact(err, commandcode_key())
+        return _redact(f"{data.get('result') or data.get('subtype') or ''}\n{err}")
+    return _redact(err)
 
 
 def _reset_deadline(text: str, now: float | None = None) -> float:
@@ -657,6 +740,7 @@ def log_fallback(
     *,
     from_rung: Rung | None = None,
     to_rung: Rung | None = None,
+    detail: str = "",
 ) -> None:
     """The one line every step down prints, the same for a one-shot call and an agent run."""
     if from_rung is None or to_rung is None:
@@ -670,12 +754,25 @@ def log_fallback(
             file=sys.stderr,
         )
         return
+    why_detail = ""
+    if reason == "error":
+        short = _short_detail(detail)
+        if short:
+            why_detail = f" detail={short}"
     print(
-        f"model: {_out_why(from_rung, reason)}; this step falls back to "
+        f"model: {_out_why(from_rung, reason)}{why_detail}; this step falls back to "
         f"{to_rung.provider} ({to_rung.model}) "
         f"fallback_from={from_rung.provider}:{from_rung.model} reason={reason}",
         file=sys.stderr,
     )
+
+
+def _short_detail(text: str, limit: int = 240) -> str:
+    """A failure detail made one short redacted line for a log."""
+    cleaned = " ".join(_redact(str(text or "")).split())
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 3] + "..."
 
 
 def _out_why(rung: Rung, reason: str) -> str:
@@ -686,7 +783,7 @@ def _out_why(rung: Rung, reason: str) -> str:
     if reason == "usage_limit":
         return f"{rung.provider} usage limit"
     if reason == "no_key":
-        return "commandcode has no key file"
+        return f"{rung.provider} has no key file"
     if reason == "timeout":
         return f"{rung.provider} timed out"
     if reason == "unreachable":
@@ -701,12 +798,17 @@ def _out_why(rung: Rung, reason: str) -> str:
 def _redact(text: str, secret: str = "") -> str:
     """Remove secrets from CLI output before it is logged or raised.
 
-    Covers the given secret (the Command Code key), the Claude sign-in token's value, and any
-    API-key-shaped ``sk-ant-...`` value a CLI printed.
+    Covers the given secret, the Command Code and OpenCode Go keys, the Claude sign-in token's
+    value, and any API-key-shaped ``sk-ant-...`` value a CLI printed.
     """
     if not text:
         return text
-    for value in (secret, os.environ.get(SIGN_IN_TOKEN, "")):
+    for value in (
+        secret,
+        commandcode_key(),
+        opencode_key(),
+        os.environ.get(SIGN_IN_TOKEN, ""),
+    ):
         if value:
             text = text.replace(value, "***")
     return _ANTHROPIC_KEY_RE.sub("***", text)
@@ -724,6 +826,7 @@ def ladder(task: str, body: str = "", pick: str | None = None) -> tuple[Rung, ..
     base = (
         Rung("ollama", llm.DEFAULT_MODEL),
         Rung("commandcode", COMMANDCODE_MODEL),
+        Rung("opencode", OPENCODE_MODEL),
         Rung("claude", claude_model(task, body)),
     )
     if not pick:
@@ -734,16 +837,24 @@ def ladder(task: str, body: str = "", pick: str | None = None) -> tuple[Rung, ..
 
 
 def _outage_message(failures: list[RungFailure]) -> str:
-    key = commandcode_key()
     parts = []
     for failure in failures:
         text = f"{failure.rung.provider}:{failure.rung.model} reason={failure.reason}"
-        detail = _redact(" ".join((failure.detail or "").split()), key)
+        detail = _short_detail(failure.detail, limit=300)
         if detail and not detail.startswith("already skipped"):
-            parts.append(f"{text}: {detail[-300:]}")
+            parts.append(f"{text}: {detail}")
         else:
             parts.append(text)
     return "no model answered: " + "; ".join(parts)
+
+
+def _missing_key(rung: Rung) -> str:
+    """The no-key detail for a provider with no key file, or "" when it has one."""
+    if rung.provider == "commandcode" and not commandcode_key():
+        return "no Command Code key file"
+    if rung.provider == "opencode" and not opencode_key():
+        return "no OpenCode Go key file"
+    return ""
 
 
 def run_rungs(
@@ -754,8 +865,10 @@ def run_rungs(
     for index, rung in enumerate(rungs):
         reason = skipped_reason(rung.provider)
         detail = f"already skipped ({reason})" if reason else ""
-        if not reason and rung.provider == "commandcode" and not commandcode_key():
-            reason, detail = "no_key", "no Command Code key file"
+        if not reason:
+            missing = _missing_key(rung)
+            if missing:
+                reason, detail = "no_key", missing
         if reason:
             failures.append(RungFailure(rung, reason, detail))
         else:
@@ -775,7 +888,7 @@ def run_rungs(
                     if isinstance(exc, llm.ModelCutOff) and not isinstance(exc, ModelCallError):
                         raise BackupCutOff(str(exc)) from exc
                     raise
-                detail = _redact(str(exc), commandcode_key())
+                detail = _redact(str(exc))
                 if reason == "usage_limit":
                     note_usage_limit(detail, provider=rung.provider)
                 elif reason == "timeout":
@@ -784,7 +897,7 @@ def run_rungs(
             else:
                 return value, rung, failures
         if index + 1 < len(rungs):
-            log_fallback(reason, from_rung=rung, to_rung=rungs[index + 1])
+            log_fallback(reason, from_rung=rung, to_rung=rungs[index + 1], detail=detail)
     raise AllModelsOut(_outage_message(failures), tuple(failures))
 
 
@@ -893,18 +1006,17 @@ def _http_error_body(exc: urllib.error.HTTPError) -> str:
     return str(raw).strip()
 
 
-def commandcode_chat(
+def _openai_chat(
     prompt: str,
     *,
-    model: str = COMMANDCODE_MODEL,
-    key: str | None = None,
-    url: str | None = None,
+    provider: str,
+    target: str,
+    token: str,
+    headers: dict[str, str],
+    model: str,
+    timeout_s: float,
 ) -> tuple[str, llm.Receipt]:
-    """One Command Code chat call, OpenAI-compatible; returns (answer, receipt)."""
-    token = commandcode_key() if key is None else key
-    if not token:
-        raise RungOut("no_key", "no Command Code key file")
-    target = url or COMMANDCODE_URL
+    """One OpenAI-compatible chat call (Command Code or OpenCode Go); returns (answer, receipt)."""
     body = json.dumps(
         {
             "model": model,
@@ -916,47 +1028,43 @@ def commandcode_chat(
     request = urllib.request.Request(
         target,
         data=body,
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {token}",
-            "User-Agent": COMMANDCODE_USER_AGENT,
-        },
+        headers={"Content-Type": "application/json", **headers},
     )
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(request, timeout=COMMANDCODE_TIMEOUT_S) as response:
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
         detail = _redact(_http_error_body(exc), token)
-        message = f"commandcode call failed: HTTP {exc.code} {exc.reason}"
+        message = f"{provider} call failed: HTTP {exc.code} {exc.reason}"
         if detail:
             message += f": {detail}"
         raise llm.ModelHttpError(message, exc.code) from exc
     except urllib.error.URLError as exc:
         reason = _redact(str(getattr(exc, "reason", exc)), token)
         if isinstance(getattr(exc, "reason", exc), TimeoutError) or "timed out" in reason.lower():
-            raise llm.ModelTimeout(f"commandcode call timed out: {reason}") from exc
+            raise llm.ModelTimeout(f"{provider} call timed out: {reason}") from exc
         if llm._is_unreachable(exc):
             raise llm.ModelUnreachable(
-                f"commandcode server unreachable at {target} (model {model}): {reason}"
+                f"{provider} server unreachable at {target} (model {model}): {reason}"
             ) from exc
-        raise llm.ModelError(f"commandcode call failed: {reason}") from exc
+        raise llm.ModelError(f"{provider} call failed: {reason}") from exc
     except TimeoutError as exc:
-        raise llm.ModelTimeout(f"commandcode call timed out: {_redact(str(exc), token)}") from exc
+        raise llm.ModelTimeout(f"{provider} call timed out: {_redact(str(exc), token)}") from exc
     except (OSError, ValueError, http.client.HTTPException) as exc:
         message = _redact(str(exc), token)
         if llm._is_unreachable(exc):
             raise llm.ModelUnreachable(
-                f"commandcode server unreachable at {target} (model {model}): {message}"
+                f"{provider} server unreachable at {target} (model {model}): {message}"
             ) from exc
-        raise llm.ModelError(f"commandcode call failed: {message}") from exc
+        raise llm.ModelError(f"{provider} call failed: {message}") from exc
     seconds = time.monotonic() - started
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
-        raise llm.ModelError(f"commandcode returned an unreadable answer: {exc}") from exc
+        raise llm.ModelError(f"{provider} returned an unreadable answer: {exc}") from exc
     if not isinstance(data, dict):
-        raise llm.ModelError("commandcode returned an unreadable answer: not a JSON object")
+        raise llm.ModelError(f"{provider} returned an unreadable answer: not a JSON object")
     if data.get("error"):
         error = data["error"]
         message = _redact(str(error), token)
@@ -971,16 +1079,16 @@ def commandcode_chat(
                     status = int(value.strip())
                     break
         if status is not None:
-            raise llm.ModelHttpError(f"commandcode call failed: {message}", status)
-        raise llm.ModelError(f"commandcode call failed: {message}")
+            raise llm.ModelHttpError(f"{provider} call failed: {message}", status)
+        raise llm.ModelError(f"{provider} call failed: {message}")
     choices = data.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        raise llm.ModelError("commandcode call failed: the answer had no choices")
+        raise llm.ModelError(f"{provider} call failed: the answer had no choices")
     choice = choices[0]
     finish = str(choice.get("finish_reason") or "none")
     message = choice.get("message")
     if not isinstance(message, dict):
-        raise llm.ModelError("commandcode call failed: the choice had no message")
+        raise llm.ModelError(f"{provider} call failed: the choice had no message")
     content = message.get("content")
     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
     receipt = llm.Receipt(
@@ -992,10 +1100,84 @@ def commandcode_chat(
     if finish == "length":
         raise llm.ModelCutOff("model answer hit the output cap")
     if not isinstance(content, str):
-        raise llm.ModelError("commandcode call failed: the message had no content")
+        raise llm.ModelError(f"{provider} call failed: the message had no content")
     if not content.strip():
         raise BadAnswer("model answer was empty")
     return content, receipt
+
+
+def commandcode_chat(
+    prompt: str,
+    *,
+    model: str = COMMANDCODE_MODEL,
+    key: str | None = None,
+    url: str | None = None,
+) -> tuple[str, llm.Receipt]:
+    """One Command Code chat call, OpenAI-compatible; returns (answer, receipt)."""
+    token = commandcode_key() if key is None else key
+    if not token:
+        raise RungOut("no_key", "no Command Code key file")
+    return _openai_chat(
+        prompt,
+        provider="commandcode",
+        target=url or COMMANDCODE_URL,
+        token=token,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "User-Agent": COMMANDCODE_USER_AGENT,
+        },
+        model=model,
+        timeout_s=COMMANDCODE_TIMEOUT_S,
+    )
+
+
+def opencode_chat(
+    prompt: str,
+    *,
+    model: str = OPENCODE_MODEL,
+    key: str | None = None,
+    url: str | None = None,
+    session: str | None = None,
+) -> tuple[str, llm.Receipt]:
+    """One OpenCode Go chat call, OpenAI-compatible; returns (answer, receipt)."""
+    token = opencode_key() if key is None else key
+    if not token:
+        raise RungOut("no_key", "no OpenCode Go key file")
+    return _openai_chat(
+        prompt,
+        provider="opencode",
+        target=url or OPENCODE_URL,
+        token=token,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "User-Agent": OPENCODE_USER_AGENT,
+            OPENCODE_SESSION_HEADER: session or str(uuid.uuid4()),
+        },
+        model=model,
+        timeout_s=OPENCODE_TIMEOUT_S,
+    )
+
+
+def _redact_call_error(exc: Exception, token: str) -> Exception | None:
+    """The same exception with the key redacted, or None when its message did not change."""
+    message = _redact(str(exc), token)
+    if message == str(exc):
+        return None
+    if isinstance(exc, RungOut):
+        return RungOut(exc.reason, message)
+    if isinstance(exc, llm.BadAnswer):
+        return BadAnswer(message)
+    if isinstance(exc, llm.ModelHttpError):
+        return llm.ModelHttpError(message, exc.status)
+    if isinstance(exc, llm.ModelCutOff):
+        return llm.ModelCutOff(message)
+    if isinstance(exc, llm.ModelUnreachable):
+        return llm.ModelUnreachable(message)
+    if isinstance(exc, llm.ModelTimeout):
+        return llm.ModelTimeout(message)
+    if isinstance(exc, llm.ModelError):
+        return llm.ModelError(message)
+    return ModelCallError(message)
 
 
 def commandcode_complete(
@@ -1014,29 +1196,60 @@ def commandcode_complete(
         try:
             text, inner = (chat or commandcode_chat)(prompt, model=model, key=token)
         except Exception as exc:
-            message = _redact(str(exc), token)
-            if message == str(exc):
+            redacted = _redact_call_error(exc, token)
+            if redacted is None:
                 raise
-            if isinstance(exc, RungOut):
-                raise RungOut(exc.reason, message) from exc
-            if isinstance(exc, llm.BadAnswer):
-                raise BadAnswer(message) from exc
-            if isinstance(exc, llm.ModelHttpError):
-                raise llm.ModelHttpError(message, exc.status) from exc
-            if isinstance(exc, llm.ModelCutOff):
-                raise llm.ModelCutOff(message) from exc
-            if isinstance(exc, llm.ModelUnreachable):
-                raise llm.ModelUnreachable(message) from exc
-            if isinstance(exc, llm.ModelTimeout):
-                raise llm.ModelTimeout(message) from exc
-            if isinstance(exc, llm.ModelError):
-                raise llm.ModelError(message) from exc
-            raise ModelCallError(message) from exc
+            raise redacted from exc
         detail = inner.line().removeprefix("[receipt] ") if hasattr(inner, "line") else ""
         detail = _redact(detail, token)
         return text, ModelReceipt(
             "commandcode", model, time.monotonic() - started, task, body, detail
         )
+
+    return complete
+
+
+def _accepts_session(chat: Callable[..., Any]) -> bool:
+    try:
+        params = inspect.signature(chat).parameters
+    except (TypeError, ValueError):
+        return False
+    return "session" in params or any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+    )
+
+
+def opencode_complete(
+    model: str,
+    *,
+    chat: OpenCodeChat | None = None,
+    key: str | None = None,
+    task: str = "",
+    body: str = "",
+    session: str | None = None,
+) -> Complete:
+    session_id = session or str(uuid.uuid4())
+
+    def complete(prompt: str) -> tuple[str, ModelReceipt]:
+        started = time.monotonic()
+        token = opencode_key() if key is None else key
+        if not token:
+            raise RungOut("no_key", "no OpenCode Go key file")
+        try:
+            if chat is None:
+                text, inner = opencode_chat(prompt, model=model, key=token, session=session_id)
+            elif _accepts_session(chat):
+                text, inner = chat(prompt, model=model, key=token, session=session_id)
+            else:
+                text, inner = chat(prompt, model=model, key=token)
+        except Exception as exc:
+            redacted = _redact_call_error(exc, token)
+            if redacted is None:
+                raise
+            raise redacted from exc
+        detail = inner.line().removeprefix("[receipt] ") if hasattr(inner, "line") else ""
+        detail = _redact(detail, token)
+        return text, ModelReceipt("opencode", model, time.monotonic() - started, task, body, detail)
 
     return complete
 
@@ -1048,6 +1261,8 @@ def _call_rung(
     runner: Runner,
     chat: Chat | None,
     commandcode: CommandCodeChat | None,
+    opencode: OpenCodeChat | None,
+    opencode_session: str,
     task: str,
     body: str,
 ) -> tuple[str, ModelReceipt]:
@@ -1059,6 +1274,14 @@ def _call_rung(
         if commandcode is None:
             return commandcode_complete(rung.model, task=task, body=body)(prompt)
         return commandcode_complete(rung.model, chat=commandcode, task=task, body=body)(prompt)
+    if rung.provider == "opencode":
+        if opencode is None:
+            return opencode_complete(rung.model, task=task, body=body, session=opencode_session)(
+                prompt
+            )
+        return opencode_complete(
+            rung.model, chat=opencode, task=task, body=body, session=opencode_session
+        )(prompt)
     if runner is run_process:
         return claude_complete(rung.model, task=task, body=body)(prompt)
     return claude_complete(rung.model, runner=runner, task=task, body=body)(prompt)
@@ -1072,9 +1295,11 @@ def ladder_complete(
     runner: Runner = run_process,
     chat: Chat | None = None,
     commandcode: CommandCodeChat | None = None,
+    opencode: OpenCodeChat | None = None,
 ) -> Complete:
     """The writer for one task and body through the ladder (a given pick goes first)."""
     rungs = ladder(task, body, pick)
+    opencode_session = str(uuid.uuid4())
 
     def complete(prompt: str) -> tuple[str, ModelReceipt]:
         def call_rung(rung: Rung) -> tuple[str, ModelReceipt]:
@@ -1085,6 +1310,8 @@ def ladder_complete(
                     runner=runner,
                     chat=chat,
                     commandcode=commandcode,
+                    opencode=opencode,
+                    opencode_session=opencode_session,
                     task=task,
                     body=body,
                 )
@@ -1092,7 +1319,7 @@ def ladder_complete(
                 # An empty answer is still a failed call for the judge: a batch of them must not
                 # end as "0 claims kept" and a finished meeting. Other tasks keep their retry.
                 if task == "judge" and _is_bad_answer(exc):
-                    detail = _redact(str(exc), commandcode_key())
+                    detail = _redact(str(exc))
                     raise RungOut("error", detail) from exc
                 raise
 
@@ -1116,6 +1343,7 @@ def complete_for(
     runner: Runner = run_process,
     chat: Chat | None = None,
     commandcode: CommandCodeChat | None = None,
+    opencode: OpenCodeChat | None = None,
 ) -> Complete:
     """The writer for one task and body, as models.json picks it then the rest of the ladder."""
     pick = load_settings(city_dir).configured_pick(task, body)
@@ -1126,4 +1354,5 @@ def complete_for(
         runner=runner,
         chat=chat,
         commandcode=commandcode,
+        opencode=opencode,
     )

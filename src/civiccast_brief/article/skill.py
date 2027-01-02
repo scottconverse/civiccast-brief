@@ -347,7 +347,7 @@ def claude_agent_deepseek(
     """The same agent run, with the CLI pointed at local Ollama's DeepSeek.
 
     Same folder, same prompt, same lock. It has no use for the Claude sign-in token, so it does
-    not get it, and it gets no Command Code key.
+    not get it, and it gets no Command Code or OpenCode Go key.
     """
     env = agent_env()
     env.pop(SIGN_IN_TOKEN, None)
@@ -369,6 +369,23 @@ def claude_agent_commandcode(
     env = agent_env()
     env.pop(SIGN_IN_TOKEN, None)
     env = models.commandcode_child_env(env, model=model, key=key)
+    return run_claude(_agent_command(model), prompt, env, work_dir, timeout_s)
+
+
+def claude_agent_opencode(
+    prompt: str, work_dir: Path, model: str, timeout_s: int
+) -> tuple[int, str, str]:
+    """The same agent run, with the CLI pointed at OpenCode Go's DeepSeek.
+
+    The OpenCode Go key goes only this child's environment, with one session id for this run.
+    The Claude sign-in token does not go to it, and the key is never on the command line.
+    """
+    key = models.opencode_key()
+    if not key:
+        raise models.RungOut("no_key", "no OpenCode Go key file")
+    env = agent_env()
+    env.pop(SIGN_IN_TOKEN, None)
+    env = models.opencode_child_env(env, model=model, key=key)
     return run_claude(_agent_command(model), prompt, env, work_dir, timeout_s)
 
 
@@ -833,7 +850,7 @@ class SkillRun:
     model: str = ""
     #: Why it fell back to another rung; "" when the first rung answered.
     fallback_reason: str = ""
-    #: The provider that answered (ollama, commandcode or claude).
+    #: The provider that answered (ollama, commandcode, opencode or claude).
     provider: str = ""
     #: The rung that was out before the answer: provider:model; "" when none was.
     fallback_from: str = ""
@@ -924,7 +941,7 @@ def _failure_reason(out: str, err: str) -> str:
         text = str(envelope.get("result") or envelope.get("subtype") or "")
     except ValueError:
         text = (err or out).strip()[-300:]
-    return models._redact(text, models.commandcode_key())
+    return models._redact(text)
 
 
 def _call_failed(code: int, out: str) -> bool:
@@ -979,6 +996,7 @@ def run_skill(
     runner: AgentRunner | None = None,
     fallback_runner: AgentRunner | None = None,
     commandcode_runner: AgentRunner | None = None,
+    opencode_runner: AgentRunner | None = None,
     ollama_runner: AgentRunner | None = None,
     timeout_s: int = RUN_TIMEOUT_S,
 ) -> SkillRun:
@@ -1039,6 +1057,7 @@ def run_skill(
     runners = {
         "ollama": deepseek_runner,
         "commandcode": commandcode_runner or claude_agent_commandcode,
+        "opencode": opencode_runner or claude_agent_opencode,
         "claude": claude_runner,
     }
     try:
@@ -1062,18 +1081,18 @@ def run_skill(
         except (OSError, ModelCallError, models.RungOut) as exc:
             reason = models.out_reason(exc)
             if reason:
-                detail = models._redact(str(exc), models.commandcode_key())
+                detail = models._redact(str(exc))
                 raise models.RungOut(reason, detail) from exc
             raise
         if _call_failed(code, out):
             story_path.unlink(missing_ok=True)
             failure = error_text(out, err)
             reason = models.out_reason_text(failure) or "error"
-            detail = models._redact(failure or f"the CLI exited {code}", models.commandcode_key())
+            detail = models._redact(failure or f"the CLI exited {code}")
             raise models.RungOut(reason, detail)
         if _story_written(story_path):
             return _AgentAttempt(code, out, err)
-        failure_reason = models._redact(_failure_reason(out, err), models.commandcode_key())
+        failure_reason = models._redact(_failure_reason(out, err))
         return _AgentAttempt(code, out, err, failure_reason)
 
     try:
@@ -1082,7 +1101,7 @@ def run_skill(
         return SkillRun(
             False,
             folder,
-            error=models._redact(f"the writer failed: {exc}", models.commandcode_key()),
+            error=models._redact(f"the writer failed: {exc}"),
             seconds=time.monotonic() - started,
             version=skill_version(directory),
         )
@@ -1101,7 +1120,7 @@ def run_skill(
                 f"; fallback from {last.rung.provider}:{last.rung.model} "
                 f"(reason={last.reason}): {last.detail[-300:]}"
             )
-        error = models._redact(error, models.commandcode_key())
+        error = models._redact(error)
         return SkillRun(
             False,
             folder,

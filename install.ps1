@@ -274,7 +274,7 @@ try {
     if (@($tags.models | ForEach-Object { $_.name }) -contains $WriterModel) { Ok "Ollama with $WriterModel" }
     else { Warn "the writer model. Ollama is running but does not list $WriterModel. Run  ollama pull $WriterModel" }
 } catch {
-    Warn "Ollama at 127.0.0.1:11434 is not answering. It is the first writing rung; Command Code and Claude are tried after it if it is out. Install it from https://ollama.com/download, then run  ollama pull $WriterModel"
+    Warn "Ollama at 127.0.0.1:11434 is not answering. It is the first writing rung; Command Code, OpenCode Go and Claude are tried after it if it is out. Install it from https://ollama.com/download, then run  ollama pull $WriterModel"
 }
 
 # 7. A starter for the editor desk. Its data lives in Documents\CivicCast Brief, not with the code.

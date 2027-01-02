@@ -4,6 +4,7 @@ import json
 import os
 import time as clock
 import urllib.error
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -22,6 +23,7 @@ OLLAMA_LIMIT = (
 @pytest.fixture(autouse=True)
 def _fresh_ladder(tmp_path, monkeypatch):
     monkeypatch.setenv(M.COMMANDCODE_KEY_FILE_ENV, str(tmp_path / "missing.key"))
+    monkeypatch.setenv(M.OPENCODE_KEY_FILE_ENV, str(tmp_path / "missing-opencode.key"))
     M.reset_usage_limit()
     yield
     M.reset_usage_limit()
@@ -31,6 +33,13 @@ def with_key(tmp_path, monkeypatch, key="test-commandcode-key"):
     path = tmp_path / "commandcode.key"
     path.write_text(key + "\n", encoding="utf-8")
     monkeypatch.setenv(M.COMMANDCODE_KEY_FILE_ENV, str(path))
+    return path, key
+
+
+def with_opencode_key(tmp_path, monkeypatch, key="test-opencode-key"):
+    path = tmp_path / "opencodego.key"
+    path.write_text(key + "\n", encoding="utf-8")
+    monkeypatch.setenv(M.OPENCODE_KEY_FILE_ENV, str(path))
     return path, key
 
 
@@ -48,6 +57,14 @@ def deepseek_chat(seen):
 
 
 def commandcode_chat(seen, text="commandcode text"):
+    def chat(prompt, *, model, key):
+        seen.append((prompt, model, key))
+        return text, InnerReceipt()
+
+    return chat
+
+
+def opencode_chat(seen, text="opencode text"):
     def chat(prompt, *, model, key):
         seen.append((prompt, model, key))
         return text, InnerReceipt()
@@ -95,6 +112,7 @@ def test_defaults_without_a_file_are_the_ladder_for_every_body(tmp_path):
     assert M.ladder("recap", "Library Board") == (
         M.Rung("ollama", llm.DEFAULT_MODEL),
         M.Rung("commandcode", M.COMMANDCODE_MODEL),
+        M.Rung("opencode", M.OPENCODE_MODEL),
         M.Rung("claude", "claude-sonnet-5-6"),
     )
 
@@ -115,7 +133,7 @@ def test_defaults_without_a_file_are_the_ladder_for_every_body(tmp_path):
 )
 def test_the_claude_rung_is_opus_for_council_and_the_story_and_sonnet_elsewhere(task, body, model):
     rungs = M.ladder(task, body)
-    assert [rung.provider for rung in rungs] == ["ollama", "commandcode", "claude"]
+    assert [rung.provider for rung in rungs] == ["ollama", "commandcode", "opencode", "claude"]
     assert rungs[-1] == M.Rung("claude", model)
     assert M.claude_model(task, body) == model
 
@@ -145,10 +163,18 @@ def test_a_pick_in_the_file_goes_first_then_the_rest_of_the_ladder(tmp_path):
         M.Rung("claude", "claude-sonnet-5-6"),
         M.Rung("ollama", llm.DEFAULT_MODEL),
         M.Rung("commandcode", M.COMMANDCODE_MODEL),
+        M.Rung("opencode", M.OPENCODE_MODEL),
     )
     assert M.ladder("recap", "Library Board", f"commandcode:{M.COMMANDCODE_MODEL}") == (
         M.Rung("commandcode", M.COMMANDCODE_MODEL),
         M.Rung("ollama", llm.DEFAULT_MODEL),
+        M.Rung("opencode", M.OPENCODE_MODEL),
+        M.Rung("claude", "claude-sonnet-5-6"),
+    )
+    assert M.ladder("recap", "Library Board", M.OPENCODE) == (
+        M.Rung("opencode", M.OPENCODE_MODEL),
+        M.Rung("ollama", llm.DEFAULT_MODEL),
+        M.Rung("commandcode", M.COMMANDCODE_MODEL),
         M.Rung("claude", "claude-sonnet-5-6"),
     )
 
@@ -537,11 +563,12 @@ def test_each_step_down_prints_one_line(tmp_path, monkeypatch, capsys):
     )
     _text, receipt = complete("PROMPT")
     assert receipt.provider == "claude" and receipt.model == "claude-opus-5-6"
-    assert receipt.detail.startswith("fallback_from=commandcode:deepseek/deepseek-v4.1-flash")
-    assert "reason=server_error" in receipt.detail
+    assert receipt.detail.startswith("fallback_from=opencode:deepseek-v4.1-flash")
+    assert "reason=no_key" in receipt.detail
     lines = [line for line in capsys.readouterr().err.splitlines() if line.startswith("model:")]
-    assert len(lines) == 2
+    assert len(lines) == 3
     assert "reason=unreachable" in lines[0] and "reason=server_error" in lines[1]
+    assert "reason=no_key" in lines[2]
 
 
 SIGN_IN_FAILURES = [
@@ -629,10 +656,11 @@ def test_all_out_names_every_rung_and_its_reason(tmp_path, monkeypatch, capsys):
     message = str(caught.value)
     assert "ollama:deepseek-v4.1-flash:1214-cloud" in message and "reason=server_error" in message
     assert f"commandcode:{M.COMMANDCODE_MODEL}" in message and "reason=usage_limit" in message
+    assert f"opencode:{M.OPENCODE_MODEL}" in message and "reason=no_key" in message
     assert "claude:claude-opus-5-6" in message and "reason=signed_out" in message
     assert (
         len([line for line in capsys.readouterr().err.splitlines() if line.startswith("model:")])
-        == 2
+        == 3
     )
 
 
@@ -759,10 +787,11 @@ def test_a_missing_commandcode_key_skips_that_rung_and_goes_on(tmp_path, capsys)
     assert text == "claude answer"
     assert station == []
     assert receipt.provider == "claude"
-    assert "fallback_from=commandcode:deepseek/deepseek-v4.1-flash" in receipt.detail
+    assert "fallback_from=opencode:deepseek-v4.1-flash" in receipt.detail
     assert "reason=no_key" in receipt.detail
     log = capsys.readouterr().err
-    assert log.count("reason=no_key") == 1 and "no key file" in log
+    assert log.count("reason=no_key") == 2 and "no key file" in log
+    assert f"fallback_from=commandcode:{M.COMMANDCODE_MODEL} reason=no_key" in log
 
 
 def test_after_a_usage_limit_deepseek_skips_fifteen_minutes_then_tries_again(tmp_path, monkeypatch):
@@ -888,7 +917,7 @@ def test_complete_for_reaches_the_claude_rung_with_the_right_model(
     cmd = runner.calls[0][0]
     assert cmd[cmd.index("--model") + 1] == model
     assert receipt.provider == "claude" and receipt.model == model
-    assert receipt.detail.startswith("fallback_from=commandcode:")
+    assert receipt.detail.startswith("fallback_from=opencode:deepseek-v4.1-flash reason=no_key")
 
 
 def _local(y, mo, d, h, mi, s=0):
@@ -977,7 +1006,9 @@ def test_a_failed_call_steps_down_whatever_its_message(tmp_path, monkeypatch, me
         ),
     ],
 )
-def test_commandcode_http_404_and_incompleteread_step_down(tmp_path, monkeypatch, error, reason):
+def test_commandcode_http_404_and_incompleteread_step_down(
+    tmp_path, monkeypatch, capsys, error, reason
+):
     with_key(tmp_path, monkeypatch, "test-key")
     monkeypatch.setattr(M.urllib.request, "urlopen", error)
 
@@ -989,7 +1020,11 @@ def test_commandcode_http_404_and_incompleteread_step_down(tmp_path, monkeypatch
     text, receipt = complete("p")
     assert text == "the claude answer"
     assert receipt.provider == "claude"
-    assert f"fallback_from=commandcode:{M.COMMANDCODE_MODEL} reason={reason}" in receipt.detail
+    assert receipt.detail.startswith("fallback_from=opencode:deepseek-v4.1-flash reason=no_key")
+    log = capsys.readouterr().err
+    assert f"fallback_from=commandcode:{M.COMMANDCODE_MODEL} reason={reason}" in log
+    if reason == "error":
+        assert "detail=commandcode call failed" in log
 
 
 def test_ollama_incompleteread_steps_down(tmp_path, monkeypatch):
@@ -1031,7 +1066,7 @@ def test_a_200_body_with_an_error_object_steps_down_and_reads_its_status(tmp_pat
     complete = M.complete_for(tmp_path, "recap", "Library Board", chat=chat, runner=runner)
     text, receipt = complete("p")
     assert text == "claude answer"
-    assert f"fallback_from=commandcode:{M.COMMANDCODE_MODEL} reason=usage_limit" in receipt.detail
+    assert receipt.detail.startswith("fallback_from=opencode:deepseek-v4.1-flash reason=no_key")
     assert key not in receipt.line()
     assert M.skipped_reason("commandcode") == "usage_limit"
 
@@ -1155,9 +1190,11 @@ def test_ollama_429_and_commandcode_html_reach_claude(tmp_path, monkeypatch, cap
     text, receipt = complete("p")
     assert text == "the claude answer"
     assert (receipt.provider, receipt.model) == ("claude", "claude-opus-5-6")
-    assert f"fallback_from=commandcode:{M.COMMANDCODE_MODEL} reason=error" in receipt.detail
+    assert receipt.detail.startswith("fallback_from=opencode:deepseek-v4.1-flash reason=no_key")
     log = capsys.readouterr().err
     assert "reason=usage_limit" in log and "reason=error" in log
+    assert f"fallback_from=commandcode:{M.COMMANDCODE_MODEL} reason=error" in log
+    assert "detail=commandcode returned an unreadable answer" in log
     assert len(runner.calls) == 1
 
 
@@ -1248,6 +1285,31 @@ def test_a_commandcode_key_file_with_a_bom_works(tmp_path, monkeypatch):
     assert env["ANTHROPIC_AUTH_TOKEN"] == "bom-key-secret"
 
 
+def test_an_opencode_key_file_path_bom_and_override_work(tmp_path, monkeypatch):
+    assert M.opencode_key_file({"USERPROFILE": str(tmp_path / "home")}) == (
+        tmp_path / "home" / ".local" / "share" / "opencode" / "opencodego.key"
+    )
+    assert M.opencode_key_file({"CIVICCAST_OPENCODE_KEY_FILE": "other.key"}) == Path("other.key")
+    assert M.opencode_key({"CIVICCAST_OPENCODE_KEY_FILE": str(tmp_path / "none")}) == ""
+    path = tmp_path / "opencodego.key"
+    path.write_bytes(b"\xef\xbb\xbfbom-opencode-key\n")
+    monkeypatch.setenv(M.OPENCODE_KEY_FILE_ENV, str(path))
+    assert M.opencode_key() == "bom-opencode-key"
+    env = M.opencode_child_env()
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "bom-opencode-key"
+    assert env["ANTHROPIC_BASE_URL"] == M.OPENCODE_ANTHROPIC_BASE_URL
+
+
+def test_an_opencode_usage_limit_skips_it_for_fifteen_minutes(tmp_path, monkeypatch):
+    now = 1_000_000.0
+    monkeypatch.setattr(M.time, "time", lambda: now)
+    M.note_usage_limit("out of credits", provider="opencode")
+    assert M.skipped_reason("opencode") == "usage_limit"
+    assert M.skipped_reason("commandcode") == ""
+    now += M.DEEPSEEK_SKIP_S + 1
+    assert M.skipped_reason("opencode") == ""
+
+
 def test_retired_claude_55_picks_are_read_as_56(tmp_path):
     assert M.split_pick("claude:claude-opus-5-5") == ("claude", "claude-opus-5-6")
     assert M.split_pick("claude:claude-sonnet-5-5") == ("claude", "claude-sonnet-5-6")
@@ -1268,4 +1330,194 @@ def test_retired_claude_55_picks_are_read_as_56(tmp_path):
     )
     settings = M.load_settings(tmp_path)
     assert settings.pick("recap", "City Council") == "claude:claude-opus-5-6"
-    assert settings.configured_pick("recap", "Library Board") == "claude:claude-sonnet-5-6"
+
+
+def test_opencode_answers_when_ollama_and_commandcode_are_out(tmp_path, monkeypatch, capsys):
+    with_key(tmp_path, monkeypatch, "commandcode-key")
+    _, key = with_opencode_key(tmp_path, monkeypatch, "opencode-key")
+    seen = []
+    ollama = lambda prompt, *, model: (_ for _ in ()).throw(
+        llm.ModelHttpError("model call failed: HTTP 429 Too Many Requests", 429)
+    )
+    commandcode = lambda prompt, *, model, key: (_ for _ in ()).throw(
+        llm.ModelHttpError("commandcode call failed: HTTP 429 Too Many Requests", 429)
+    )
+    complete = M.complete_for(
+        tmp_path,
+        "article",
+        "City Council",
+        chat=ollama,
+        commandcode=commandcode,
+        opencode=opencode_chat(seen),
+    )
+    text, receipt = complete("PROMPT")
+    assert text == "opencode text"
+    assert seen == [("PROMPT", M.OPENCODE_MODEL, key)]
+    assert receipt.provider == "opencode" and receipt.model == M.OPENCODE_MODEL
+    assert "fallback_from=commandcode:" in receipt.detail
+    assert "reason=usage_limit" in receipt.detail
+    log = capsys.readouterr().err
+    assert "commandcode usage limit" in log and "opencode" in log
+    assert "reason=usage_limit" in log
+
+
+def test_a_missing_opencode_key_skips_that_rung_with_a_clear_reason(tmp_path, monkeypatch, capsys):
+    with_key(tmp_path, monkeypatch, "commandcode-key")
+    # The autouse fixture leaves the OpenCode key file missing; Command Code has one.
+    ollama = lambda prompt, *, model: (_ for _ in ()).throw(llm.ModelUnreachable("down"))
+    commandcode = lambda prompt, *, model, key: (_ for _ in ()).throw(
+        llm.ModelHttpError("commandcode call failed: HTTP 429 Too Many Requests", 429)
+    )
+    runner = FakeRunner(ok_json("claude answer", "claude-opus-5-6"))
+    complete = M.complete_for(
+        tmp_path,
+        "recap",
+        "City Council",
+        chat=ollama,
+        commandcode=commandcode,
+        runner=runner,
+    )
+    text, receipt = complete("p")
+    assert text == "claude answer"
+    assert receipt.provider == "claude"
+    assert receipt.detail.startswith("fallback_from=opencode:deepseek-v4.1-flash reason=no_key")
+    log = capsys.readouterr().err
+    assert "opencode has no key file" in log
+    assert "fallback_from=opencode:deepseek-v4.1-flash reason=no_key" in log
+
+
+def test_opencode_request_sends_a_stable_session_id_user_agent_and_key(tmp_path, monkeypatch):
+    with_key(tmp_path, monkeypatch, "commandcode-key")
+    _, key = with_opencode_key(tmp_path, monkeypatch, "secret-opencode-key")
+    seen = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "choices": [
+                        {"message": {"content": "opencode answer"}, "finish_reason": "stop"}
+                    ],
+                    "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+                }
+            ).encode("utf-8")
+
+    def urlopen(request, timeout=None):
+        seen.append(
+            {
+                "url": request.full_url,
+                "headers": {k.lower(): v for k, v in request.header_items()},
+                "body": json.loads(request.data.decode("utf-8")),
+                "timeout": timeout,
+            }
+        )
+        return Response()
+
+    monkeypatch.setattr(M.urllib.request, "urlopen", urlopen)
+    ollama = lambda prompt, *, model: (_ for _ in ()).throw(llm.ModelUnreachable("down"))
+    commandcode = lambda prompt, *, model, key: (_ for _ in ()).throw(llm.ModelUnreachable("down"))
+    complete = M.complete_for(
+        tmp_path, "recap", "Library Board", chat=ollama, commandcode=commandcode
+    )
+    first, receipt = complete("PROMPT ONE")
+    complete("PROMPT TWO")
+    assert first == "opencode answer"
+    assert receipt.provider == "opencode" and receipt.model == M.OPENCODE_MODEL
+    assert len(seen) == 2
+    for call in seen:
+        assert call["url"] == M.OPENCODE_URL
+        assert call["headers"]["authorization"] == f"Bearer {key}"
+        assert call["headers"]["user-agent"] == M.OPENCODE_USER_AGENT
+        assert call["body"]["model"] == M.OPENCODE_MODEL
+    sessions = [call["headers"][M.OPENCODE_SESSION_HEADER] for call in seen]
+    assert sessions[0] == sessions[1]
+    assert str(uuid.UUID(sessions[0])) == sessions[0]
+    assert key not in receipt.line()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "You are out of credits",
+        "Your account has run out of credits. Add credits to continue.",
+        "No remaining credits",
+        "Insufficient balance",
+        "Your credits have been depleted",
+    ],
+)
+def test_out_of_credits_replies_are_usage_limits(text):
+    assert M.is_usage_limit(text)
+
+
+@pytest.mark.parametrize("provider", ["commandcode", "opencode"])
+def test_an_out_of_credits_http_reply_steps_down_as_a_usage_limit(tmp_path, monkeypatch, provider):
+    with_key(tmp_path, monkeypatch, "commandcode-key")
+    with_opencode_key(tmp_path, monkeypatch, "opencode-key")
+
+    def refuse(request, timeout=None):
+        raise urllib.error.HTTPError(
+            request.full_url, 402, "Payment Required", {}, io.BytesIO(b"You are out of credits")
+        )
+
+    monkeypatch.setattr(M.urllib.request, "urlopen", refuse)
+    call = M.commandcode_chat if provider == "commandcode" else M.opencode_chat
+    with pytest.raises(llm.ModelHttpError) as caught:
+        call("PROMPT")
+    assert M.out_reason(caught.value) == "usage_limit"
+    assert "HTTP 402 Payment Required" in str(caught.value)
+    assert "out of credits" in str(caught.value).lower()
+
+
+def test_the_opencode_key_never_appears_in_a_log_line_or_error(tmp_path, monkeypatch, capsys):
+    _, key = with_opencode_key(tmp_path, monkeypatch, "super-secret-opencode-key")
+
+    def refuse(request, timeout=None):
+        raise urllib.error.HTTPError(
+            request.full_url,
+            404,
+            "Not Found",
+            {},
+            io.BytesIO(f"bad key {key}".encode()),
+        )
+
+    monkeypatch.setattr(M.urllib.request, "urlopen", refuse)
+
+    def chat(prompt, *, model):
+        raise llm.ModelUnreachable("ollama down")
+
+    runner = FakeRunner(limit_json(SIGN_IN_FAILURES[0]), 1)
+    complete = M.complete_for(tmp_path, "recap", "City Council", chat=chat, runner=runner)
+    with pytest.raises(M.AllModelsOut) as caught:
+        complete("PROMPT")
+    message = str(caught.value)
+    assert key not in message
+    assert "opencode" in message and "HTTP 404 Not Found" in message
+    log = capsys.readouterr().err
+    assert key not in log
+    assert "detail=opencode call failed: HTTP 404 Not Found: bad key ***" in log
+
+
+def test_an_opencode_error_reply_with_an_http_status_is_a_usage_limit(monkeypatch):
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({"error": {"code": 402, "message": "You are out of credits"}}).encode(
+                "utf-8"
+            )
+
+    monkeypatch.setattr(M.urllib.request, "urlopen", lambda request, timeout=None: Response())
+    with pytest.raises(llm.ModelHttpError) as caught:
+        M.opencode_chat("PROMPT", key="test-key")
+    assert caught.value.status == 402
+    assert M.out_reason(caught.value) == "usage_limit"

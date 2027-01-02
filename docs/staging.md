@@ -134,7 +134,8 @@ outbound calls while it works:
 - fetches the city's records, captions and media from its public portals;
 - calls the writer models: Ollama at its local address (`127.0.0.1:11434`), which sends a `-cloud`
   model's text to Ollama's cloud; Command Code's endpoint (`api.commandcode.ai`) when its key file is
-  present; and Claude through the `claude` CLI;
+  present; OpenCode Go's endpoint (`opencode.ai`) when its key file is present; and Claude through
+  the `claude` CLI;
 - calls Gemini TTS when the Gemini engine is selected (Dev with `-RealVoice`, and Test);
 - lets the article step run its agent, which works only in its run folder, has no web or MCP
   tools, and is told to use the supplied material only and to send no email or message;
